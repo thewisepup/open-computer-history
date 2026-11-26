@@ -12,7 +12,8 @@ app.py         the command table (one Command record per command: help, handler,
   +-- status.py    the status report formatted: the given database's ingest,
   |                freshness, coverage gaps, row counts and backups, then the
   |                stable install's version and last update, its LaunchAgents and
-  |                the watchdog's findings
+  |                the watchdog's findings, or with --json the same report as one
+  |                object through status_json.py (UTC ISO times, raw counts and sizes)
   +-- rebuild.py   rebuild-signals
   +-- backfill.py  plan, then ingest history chunk by chunk through the runner
   +-- install.py   install and uninstall the stable install, through the host adapter

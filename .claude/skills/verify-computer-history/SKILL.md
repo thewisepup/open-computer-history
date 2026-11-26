@@ -23,6 +23,7 @@ so a run never writes the live log or posts a notification.
 
 ```bash
 C=.claude/skills/verify-computer-history/scripts/chv
+$C help                # every command, one line each; an unknown command names the valid ones
 ```
 
 ## Launch
@@ -36,7 +37,25 @@ eval "$($C up)"        # sets CHV_RUN in this shell; prints "chv: run <id> ready
 Ready means `up` printed that line: it waits until the fake ActivityWatch
 answers `/api/0/info` with this run's id. The database does not exist yet;
 the first `ingest` (or `backfill`) creates and migrates it, exactly as for a
-new user. `CHV_RUN` must be set in every later shell (`export CHV_RUN=<id>`),
+new user.
+
+To start from a synthetic history instead of an empty database:
+
+```bash
+eval "$($C up --dataset developer/typical/day --seed 1)"   # --seed defaults to 1
+```
+
+`--dataset <persona>/<scenario>/<tier>` runs `computer-history dev build-db`
+with those inputs and `--out` set to the run's state folder, through the same
+isolated environment as every other command, so the run's `history.db` and
+`manifest.json` (the dataset's true answers) are the dataset's. It writes the
+build as the run's first transcript (`01-build-db.txt`), adds `dataset:` and
+`manifest:` lines to `run.txt`, and `down` copies the manifest into the
+evidence folder. The fake ActivityWatch starts as usual, so a later `ingest`
+adds its recent events on top. A spec not of that form is refused before
+anything starts; a name `build-db` does not know (it lists them in
+`.venv/bin/computer-history dev build-db --help`) stops the fake and deletes
+the run. `CHV_RUN` must be set in every later shell (`export CHV_RUN=<id>`),
 since each Bash call starts fresh.
 
 The fake ActivityWatch (`scripts/fake_aw.py`) serves the endpoints the CLI
@@ -64,6 +83,23 @@ database inside the run folder (not the live one), CLI imported from this
 checkout, checkout still at the revision the run started on, and any
 `ingest --watch` pid ours. Run it first, and again whenever output looks
 wrong. On any `FAIL`, run `$C down` and `$C up` again rather than driving.
+It exits 1 on any failure.
+
+`$C doctor --json` prints the same checks as one object, each with the fix
+to apply when it fails:
+
+```json
+{
+  "ok": true,
+  "checks": [
+    {
+      "check": "port is not ActivityWatch's 5600",
+      "ok": true,
+      "fix": "the run would read the real ActivityWatch: run chv down, then chv up again"
+    }
+  ]
+}
+```
 
 ## Drive
 
@@ -74,7 +110,8 @@ wrong. On any `FAIL`, run `$C down` and `$C up` again rather than driving.
 | `$C spool-seed --now` | Writes one fresh `capture` record timestamped now (makes the agent's check read `ok: recording`). |
 | `$C spool-seed --bad` | Writes a file with 2 valid records and one torn line (the ingest must reject the line and set the file aside). |
 | `$C spool-ls` | Lists the spool tree, `unreadable/` included. |
-| `$C sql "<SELECT ...>"` | Query on the run's database with `PRAGMA query_only=1` (writes are refused); refuses when the database does not exist yet. |
+| `$C sql [--json] "<SELECT ...>"` | Query on the run's database with `PRAGMA query_only=1` (writes are refused); refuses when the database does not exist yet. `--json` prints the rows as a JSON array (`sqlite3 -json`; nothing for no rows). |
+| `$C cli status --json` | The status report as one JSON object (the CLI README's `status` section); with `doctor --json` and `sql --json`, the way to check a run's state without parsing text. |
 | `$C aw-advance` | Closes the growing ActivityWatch events (see Launch). |
 | `$C watch-start` / `$C watch-stop` | Runs `ingest --watch` in the background (60s cycles, first cycle immediately) / stops it with SIGINT. |
 | `$C runs` | Lists run folders on this machine as `live` or `stale`. |
@@ -86,8 +123,10 @@ file for what you are verifying, and cover every entry point it lists.
 ## Evidence
 
 Every `chv` command except `up`, `doctor` and `runs` writes a numbered
-transcript to `output/verify/<CHV_RUN>/NN-<label>.txt` (gitignored): run id,
-UTC time, the exact command, exit code, stdout, stderr. `run.txt` there
+transcript to `output/verify/<CHV_RUN>/NN-<label>.txt` (gitignored;
+`$CHV_EVIDENCE_ROOT` moves it, as `tests/chv_run.py` does), and `up --dataset`
+writes its build as `01-build-db.txt`. Each holds the run id, UTC time, the
+exact command, exit code, stdout and stderr. `run.txt` there
 records the revision and the fake's URL; `down` adds `aw-requests.log`, every
 request the CLI made to the fake. The watch log is `NN-watch.txt`.
 
@@ -115,6 +154,16 @@ deletes the run's state folder (`$TMPDIR/chv/<CHV_RUN>`: database, spool,
 pids). The evidence folder stays and `down` lists it. Run `down` after a
 failed attempt too. `$C runs` finds stranded runs; for a `stale` one, delete
 its folder under `$TMPDIR/chv/`; for a `live` one, `CHV_RUN=<id> $C down`.
+
+## Overrides
+
+`CHV_STATE_ROOT` (default `$TMPDIR`) and `CHV_EVIDENCE_ROOT` (default
+`output/verify`) move the run's state and evidence; `CHV_PYTHON` and
+`CHV_CLI` (default this checkout's `.venv/bin/`) name the Python and CLI to
+drive, for a checkout installed elsewhere (CI installs into the system
+Python). `doctor` still requires that Python to import this checkout's code.
+`tests/unit/test_chv.py` and `tests/data/test_chv_dataset.py` drive `chv`
+this way.
 
 ## Other surfaces
 

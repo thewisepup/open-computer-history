@@ -9,6 +9,7 @@ from typing import TypeAlias, cast
 
 from computer_history.cli.formatting import db_bytes
 from computer_history.sources import CaptureHealth, health_path
+from computer_history.sources.activitywatch import AFK_SOURCE
 from computer_history.sources.capture_spool import WINDOW_TEXT_SOURCE
 from computer_history.stable import AgentStatus, BackupInventory, KeptBackup
 from computer_history.status import (
@@ -177,7 +178,7 @@ def _gaps(details: StoreDetails) -> JSONObject:
             checked.append(
                 {
                     "source": WINDOW_TEXT_SOURCE,
-                    "judged_from": "aw-afk",
+                    "judged_from": AFK_SOURCE,
                     "span": None if coverage is None else _span(coverage.start, coverage.end),
                     "gaps": [_gap(gap, cause) for gap, cause in found.gaps],
                 }

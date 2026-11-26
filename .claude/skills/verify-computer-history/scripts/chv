@@ -241,7 +241,13 @@ cmd_sql() {
   need_run
   [ $# -eq 1 ] || die "usage: chv sql [--json] \"<SELECT ...>\""
   [ -f "$DB" ] || die "no database at $DB yet"
-  record sql sqlite3 -cmd "PRAGMA query_only=1" "${mode[@]}" "$DB" "$1"
+  if [ "${mode[0]}" = -json ]; then
+    # sqlite3 -json prints nothing for zero rows; callers parse [] instead.
+    record sql sh -c 'out="$(sqlite3 -cmd "PRAGMA query_only=1" -json "$1" "$2")" || exit; printf "%s\n" "${out:-[]}"' \
+      sh "$DB" "$1"
+  else
+    record sql sqlite3 -cmd "PRAGMA query_only=1" "${mode[@]}" "$DB" "$1"
+  fi
 }
 
 cmd_aw_advance() { need_run; record aw-advance curl -sf -X POST "${AW_URL%/api/0}/__chv/advance"; }

@@ -154,7 +154,7 @@ def _print_store(
 
 
 def _exit_code(store: OpenedStore, details: StoreDetails | None) -> int:
-    """0 with store details or a database not created or migrated yet; else why, and 1."""
+    """0 unless the database exists but cannot be read, when it prints why and returns 1."""
     if details is not None or store.state in (StoreState.MISSING, StoreState.OUTDATED):
         return 0
     return store_unavailable(store)

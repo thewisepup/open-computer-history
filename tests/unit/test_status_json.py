@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from aw_watchers import AFK_BUCKET, WINDOW_BUCKET
 from cli_output import RunCli, run_here
 from db_states import SUPPORTED, newer_db, outdated_db
 from fake_aw import FakeAW
@@ -16,11 +17,10 @@ from fake_aw import FakeAW
 from computer_history.cli import formatting
 from computer_history.cli import ingest as cli_ingest
 from computer_history.cli import status as cli_status
+from computer_history.sources.activitywatch import AFK_SOURCE, WINDOW_SOURCE
 from computer_history.store import MIN_GAP_SECONDS, connect
 from computer_history.watchdog import Check
 
-WINDOW_BUCKET = "aw-watcher-window_test-host.local"
-AFK_BUCKET = "aw-watcher-afk_test-host.local"
 SECTIONS = {
     "generated_at",
     "database",
@@ -81,7 +81,7 @@ def test_status_json_is_one_object_with_the_text_reports_facts(
     assert doc["database"]["schema_version"] == SUPPORTED
     assert doc["database"]["size_bytes"] == db_path.stat().st_size
     assert doc["activitywatch"]["reachable"] is True
-    assert doc["activitywatch"]["sources"] == ["aw-afk", "aw-window"]
+    assert doc["activitywatch"]["sources"] == [AFK_SOURCE, WINDOW_SOURCE]
     checks = {found["check"]: found for found in doc["watchdog_checks"]}
     assert set(checks) == {check.name.lower() for check in Check}
     assert all(
@@ -94,11 +94,11 @@ def test_status_json_is_one_object_with_the_text_reports_facts(
     for table, n in doc["rows"].items():
         assert re.search(rf"\n  {table}\s+{n:,}\n", text)
     gaps = {checked["source"]: checked["gaps"] for checked in doc["coverage_gaps"]["sources"]}
-    [gap] = gaps["aw-window"]
+    [gap] = gaps[WINDOW_SOURCE]
     assert gap["state"] == "unobserved"
     assert gap["seconds"] == 1800 >= MIN_GAP_SECONDS
     assert utc(gap["end"]) - utc(gap["start"]) == timedelta(minutes=30)
-    assert gaps["aw-afk"] == []
+    assert gaps[AFK_SOURCE] == []
     assert doc["capture_agent"]["reported"] is False
     assert doc["screenshots"]["reported"] is False
 

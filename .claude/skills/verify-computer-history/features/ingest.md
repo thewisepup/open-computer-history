@@ -47,7 +47,7 @@ Preconditions:
   `ok, last cycle ...` and the checks `backend  ok: recording, last seen ...`),
   then `$C watch-stop`. The `NN-watch.txt` transcript has
   `INFO    cli.ingest  watching (Ctrl-C to stop)  ... interval_s=60` and one line
-  `INFO    sources.cycle_report  cycle ok: aw-afk +0 (1 dup, 1 held); ...; screenshot +0 (0 dup, 0 held)`.
+  `INFO    sources.cycle_report  cycle ok: aw-afk +0 (<n> dup, 1 held); ...; screenshot +0 (0 dup, 0 held)`.
 
 ## Gotchas
 
@@ -57,6 +57,10 @@ Preconditions:
   Use `$C spool-seed --now` for that.
 - `aw-window` reports `skipped 3` on repeat polls: the resume reads 10 minutes
   back and re-sees stored events. Assert `inserted 0`, not `skipped 0`.
+  After `aw-advance` the skipped and dup counts depend on when it ran: within
+  about 10 minutes of `up` the rewind still reaches the seed's last events, so
+  later polls read `aw-afk ... 2 dup` and `aw-window ... 4 dup` (seen
+  2026-11-29). Assert `+0` and `1 held`, not the dup count.
 - Stdout pads its counts (`inserted      4  skipped      0  held back   1`);
   match the words and numbers, not the spacing.
 - `rejected` counts only well-formed records of the stream's kinds with a bad

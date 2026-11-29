@@ -24,6 +24,11 @@ Preconditions:
   records go to stdout, among them
   `WARNING sources.capture_spool.adapter [ingest <id>]  spool file set aside  file=...`,
   where `<id>` is that ingest's own 8-hex run id (not `CHV_RUN`).
+- **Run and logger.** Run `$C cli logs --run <id>` with that id. Only that
+  ingest's records: the `spool file set aside` warning and its
+  `INFO    sources.cycle_report [ingest <id>]  cycle ok: ...` line. Then
+  `$C cli logs --since 1h --logger sources.capture_spool`: only the warning,
+  since `--logger` keeps that logger and the ones below it.
 - **JSON.** Run `$C cli logs --since 1h --json`. One JSON object per line.
 
 ## Gotchas

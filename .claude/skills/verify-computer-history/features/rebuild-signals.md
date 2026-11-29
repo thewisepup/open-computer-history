@@ -36,9 +36,11 @@ Preconditions:
 ## Gotchas
 
 - Signals cover captures, slept and woke records only for ax-text (excluded,
-  paused and resumed records project to nothing), and `aw-afk` events project
-  to nothing, so signals < observations is expected: the fixture run stores 37
-  observations and 30 signals.
+  paused and resumed records project to nothing), every screenshot record
+  whatever its status, and no `aw-afk` event, so signals < observations is
+  expected: the fixture run stores 37 observations and 30 signals (aw-web 2,
+  aw-window 17, ax-text 6, screenshot 5; check with
+  `$C sql "SELECT source, COUNT(*) FROM signals GROUP BY source"`).
 - The shrink guard fires only when there were at least 50 signals before and
   the rebuild keeps under half of them; the seed's 30 never reach 50, and
   unchanged projectors keep every signal. Reaching `--allow-shrink` needs a

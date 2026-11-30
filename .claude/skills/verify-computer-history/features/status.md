@@ -79,7 +79,15 @@ Preconditions:
 
 ## Gotchas
 
-- `status` never migrates: on an outdated schema it prints a `note:` and stops.
+- `status` never migrates: on an outdated schema it prints a `note:` after the
+  Ingest line, then the checks and the stable sections, skipping Sources
+  through Rows (exit `0`).
+- A check reads `ok: recording` only while its subject was seen in the last 5
+  minutes (the watchdog's default threshold). Run the Agent alive steps in one
+  Bash call: a record seeded 12 minutes before the `status` read
+  `capture agent  PROBLEM: silent while you were active` (seen 2026-11-30).
+- Labels and counts are padded (`today         1 captures stored`,
+  `aw-afk            4 observations`); match the words and numbers, not the spacing.
 - On a missing database `status` prints the database, ActivityWatch and
   Ingest lines, the checks and the stable sections; Sources through Rows need
   a database to exist.

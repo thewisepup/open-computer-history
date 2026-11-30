@@ -45,4 +45,7 @@ Preconditions:
 - `restore` stops and restarts the stable LaunchAgents only when its target is
   the live database; on a run's database it touches no agent, so no
   `stopped, then started again` lines appear.
+- `restore` refuses while `$C watch-start` is running: exit `1`,
+  `restore failed: another process has <run db> open; stop the commands using it, such as ingest --watch, and try again (nothing was changed)`.
+  Run `$C watch-stop` first.
 - The backups live in the run's state folder, so `$C down` deletes them.

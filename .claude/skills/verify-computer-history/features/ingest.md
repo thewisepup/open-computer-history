@@ -52,7 +52,8 @@ Preconditions:
 ## Gotchas
 
 - The fixture records in `spool-seed` share fixed ids; seeding them twice
-  stores them once (`skipped` on ax-text), which is correct, not a failure.
+  stores them once (`skipped` on ax-text and screenshot), which is correct,
+  not a failure.
 - The fixed-id records are 2026-11-18; they do not make the agent `alive`.
   Use `$C spool-seed --now` for that.
 - `aw-window` reports `skipped 3` on repeat polls: the resume reads 10 minutes

@@ -18,6 +18,7 @@ class Check(Enum):
 class Verdict(Enum):
     OK = "ok"
     PROBLEM = "PROBLEM"
+    FAILING = "FAILING"
     UNKNOWN = "cannot tell"
 
 
@@ -76,8 +77,8 @@ def judge_backend(
     watched_since: datetime,
     silent_after: timedelta,
 ) -> Finding:
-    """Judge the backend from its last cycle: a problem only when it has finished none for longer
-    than the threshold, since a backend whose cycles fail alerts on its own failure streak."""
+    """Judge the backend from its last cycle: a problem when it has finished none for longer than
+    the threshold, and failing when its recent cycles fail."""
     last = None if health is None else health.cycle_at
     alive = liveness(
         watched_since if last is None else max(last, watched_since),
@@ -92,7 +93,7 @@ def judge_backend(
         if health.ok:
             return Finding(Check.BACKEND, Verdict.OK, Reason.RECORDING, health.cycle_at)
         return Finding(
-            Check.BACKEND, Verdict.OK, Reason.FAILING, health.cycle_at, health.last_error
+            Check.BACKEND, Verdict.FAILING, Reason.FAILING, health.cycle_at, health.last_error
         )
     if alive is Liveness.ALIVE:
         reason = Reason.NEVER_SEEN if last is None else Reason.RESUMED

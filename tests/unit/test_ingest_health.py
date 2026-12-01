@@ -337,7 +337,7 @@ def test_status_reports_a_failing_ingest_first(
     assert lines[0].endswith(f"(1,071 cycles): aw-afk: {NO_TABLE}")
     ingest = ingest_line(lines)
     assert "FAILING since" in ingest and "last cycle" in ingest
-    assert "ok: running, but its cycles fail" in live_check(lines, Check.BACKEND)
+    assert "FAILING: running, but its cycles fail" in live_check(lines, Check.BACKEND)
     assert any(line.startswith("  last success  ") for line in lines)
 
 

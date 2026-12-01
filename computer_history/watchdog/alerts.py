@@ -40,7 +40,7 @@ def notices(
     found: list[Notice] = []
     for finding in findings:
         check = finding.check
-        if finding.verdict is Verdict.OK and check in open_problems:
+        if finding.verdict in (Verdict.OK, Verdict.FAILING) and check in open_problems:
             found.append(Notice(check, True, CLEARED[check]))
         last = notified.get(check)
         if finding.verdict is Verdict.PROBLEM and (last is None or now - last >= ALERT_REPEAT):

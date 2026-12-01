@@ -451,7 +451,7 @@ Ingest:        FAILING since 2026-11-23 16:14 (1 cycles), last cycle 2026-11-23 
 Watchdog checks (run now, nothing notified):
   capture agent  ok: recording, last seen 2026-11-23 16:13 (1m 1s ago)
   ActivityWatch  cannot tell: no AFK or window bucket for this host
-  backend        ok: running, but its cycles fail (ingest alerts on that), last seen 2026-11-23 16:14 (1s ago) (aw-afk: no such table: ingest_progress)
+  backend        FAILING: running, but its cycles fail (ingest alerts on that), last seen 2026-11-23 16:14 (1s ago) (aw-afk: no such table: ingest_progress)
 ```
 
 Before the agent has stored anything, or with no screenshot records, its
@@ -466,7 +466,7 @@ Screenshots: none stored yet (no screenshot records)
 `status --json` prints the same report as one JSON object on stdout (the
 profile line moves to stderr), with the same exit code. Times are UTC ISO
 8601, sizes and durations raw numbers, enum values lowercase names
-(`ok`/`problem`/`unknown`), and every coverage gap carries `"state":
+(`ok`/`problem`/`failing`/`unknown`), and every coverage gap carries `"state":
 "unobserved"`. Sections the database cannot answer yet (`sources`,
 `coverage_gaps`, `capture_agent`, `screenshots`, `rows`) are `null`, and a
 database not created yet reads `"state": "missing", "created": false`. Real

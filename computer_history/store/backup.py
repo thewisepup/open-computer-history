@@ -1,5 +1,3 @@
-"""Copies of a database taken with SQLite's online backup while other connections keep writing."""
-
 from __future__ import annotations
 
 import os
@@ -19,21 +17,19 @@ REPLACED_SUFFIX = ".replaced"
 
 
 class DatabaseExists(FileExistsError):
-    """The copy's target already holds a database, or its sidecar files."""
+    pass
 
 
 class DatabaseInUse(RuntimeError):
-    """Another connection has the database the copy would replace open."""
+    pass
 
 
 class IntegrityCheckFailed(RuntimeError):
-    """The copy did not pass SQLite's integrity check."""
+    pass
 
 
 @dataclass(frozen=True)
 class DatabaseCopy:
-    """Where a database was copied, its schema version and its size."""
-
     target: Path
     schema: int
     size: int
@@ -41,17 +37,13 @@ class DatabaseCopy:
 
 @dataclass(frozen=True)
 class RestoredCopy:
-    """The copy put in place, and where the database it replaced was moved, when there was one."""
-
     copy: DatabaseCopy
     aside: Path | None
 
 
 def backup_database(source: Path, target: Path, *, replace: bool = False) -> DatabaseCopy:
-    """Copy the committed contents of source into target, reading source without locking it.
-
-    The copy is checked for integrity before it takes target's place, and an existing target is
-    replaced only when asked and when nothing has it open.
+    """Copy source's committed contents into target, checking integrity before it takes target's
+    place.
     """
     if not source.is_file():
         raise FileNotFoundError(f"no database at {source}")
@@ -121,9 +113,8 @@ def _refuse_in_use(target: Path) -> None:
 
 @contextmanager
 def _held(target: Path, *, fold_wal: bool = False) -> Generator[None]:
-    """Hold target's exclusive lock, or raise DatabaseInUse while another connection has it open.
-
-    With fold_wal the WAL is checkpointed into the file and removed.
+    """Hold target's exclusive lock or raise DatabaseInUse, folding the WAL into the file when
+    fold_wal is set.
     """
     if not target.is_file():
         yield

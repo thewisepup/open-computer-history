@@ -55,7 +55,6 @@ class Finding:
 def judge_capture_agent(
     found: CaptureLiveness, *, now: datetime, silent_after: timedelta
 ) -> Finding:
-    """Judge the capture agent from its newest record and how alive it looks."""
     last = found.last_record
     if last is None:
         return Finding(

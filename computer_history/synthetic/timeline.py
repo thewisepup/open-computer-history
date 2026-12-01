@@ -1,5 +1,3 @@
-"""A source-neutral account of what happened on the Mac: stretches covering a range, plus faults."""
-
 from __future__ import annotations
 
 from bisect import bisect_right
@@ -18,15 +16,12 @@ PRECISION = timedelta(milliseconds=1)
 
 class StretchKind(Enum):
     ACTIVE = "active"  # an app is in front, whether or not the user is there
-    ASLEEP = "asleep"  # the Mac is asleep
+    ASLEEP = "asleep"
 
 
 @dataclass(frozen=True)
 class Stretch:
-    """A span of time with one app and window in front, or the Mac asleep.
-
-    A url means the app is a browser showing that page, and afk means the user is away.
-    """
+    """A span of time with one app and window in front, or the Mac asleep."""
 
     start: datetime
     end: datetime
@@ -49,7 +44,7 @@ class FaultKind(Enum):
     AGENT_DOWN = "capture agent down"
     PERMISSION_LOST = "accessibility permission lost"
     PAUSED = "capture paused"
-    EXCLUDED = "app excluded"  # the app in front is denylisted
+    EXCLUDED = "app excluded"
 
 
 AFFECTED_STREAMS: dict[FaultKind, tuple[str, ...]] = {
@@ -71,8 +66,6 @@ AGENT_FAULTS = (
 
 @dataclass(frozen=True)
 class Fault:
-    """Something going wrong with one or more sources over a span of time."""
-
     start: datetime
     end: datetime
     kind: FaultKind
@@ -90,8 +83,6 @@ class Fault:
 
 @dataclass(frozen=True)
 class Timeline:
-    """Ordered stretches exactly covering the range from start to end, and the faults over them."""
-
     start: datetime
     end: datetime
     timezone: str
@@ -119,7 +110,6 @@ class Timeline:
                 raise ValueError(f"{moment!r} is not a UTC time to the millisecond")
 
     def faults_of(self, *kinds: FaultKind, stream: str | None = None) -> list[Fault]:
-        """The faults of the given kinds, affecting the stream if one is given, oldest first."""
         return sorted(
             (f for f in self.faults if f.kind in kinds and (stream is None or stream in f.streams)),
             key=lambda fault: (fault.start, fault.end),
@@ -135,7 +125,6 @@ def stretch_at(stretches: Sequence[Stretch], moment: datetime) -> Stretch:
 
 
 def observed_periods(timeline: Timeline, stream: str) -> Iterator[list[Stretch]]:
-    """Each run of awake stretches an ActivityWatch stream records, cut where it is down."""
     down = timeline.faults_of(FaultKind.AW_DOWN, stream=stream)
     pieces = fault_pieces(timeline.stretches, down)
     for observed, run in groupby(pieces, key=lambda piece: piece[0].active and not piece[1]):
@@ -146,7 +135,6 @@ def observed_periods(timeline: Timeline, stream: str) -> Iterator[list[Stretch]]
 def fault_pieces(
     stretches: Sequence[Stretch], faults: Sequence[Fault]
 ) -> Iterator[tuple[Stretch, tuple[Fault, ...]]]:
-    """The stretches cut at every fault edge, each piece with the faults over it."""
     edges = sorted({moment for fault in faults for moment in (fault.start, fault.end)})
     index = 0
     for stretch in stretches:
@@ -165,5 +153,4 @@ def fault_pieces(
 
 
 def local_midnight(day: date, zone: ZoneInfo) -> datetime:
-    """The UTC time at which the day begins in the zone."""
     return datetime.combine(day, time(), zone).astimezone(UTC)

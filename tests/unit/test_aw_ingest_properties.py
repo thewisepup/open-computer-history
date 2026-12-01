@@ -44,7 +44,6 @@ days = st.builds(
 
 @contextmanager
 def ingest(day: Day) -> Iterator[tuple[HeartbeatAW, sqlite3.Connection]]:
-    """Live through the day with ingest polling into a fresh store."""
     with tempfile.TemporaryDirectory() as folder:
         aw = HeartbeatAW()
         conn = connect(Path(folder) / "history.db")
@@ -59,7 +58,6 @@ def ingest(day: Day) -> Iterator[tuple[HeartbeatAW, sqlite3.Connection]]:
 def missing_and_cut_off(
     aw: HeartbeatAW, conn: sqlite3.Connection, stream: str, bucket_id: str
 ) -> tuple[set[str], dict[str, tuple]]:
-    """The events never stored, and the stored ones that differ from what ActivityWatch holds."""
     held, stored = bucket_events(aw, bucket_id), stored_events(conn, stream)
     missing = set(held) - set(stored)
     cut_off = {i: (stored[i], held[i]) for i in stored.keys() & held.keys() if stored[i] != held[i]}

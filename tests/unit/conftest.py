@@ -42,8 +42,6 @@ def checkout(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def run(capsys: pytest.CaptureFixture[str]) -> RunCli:
-    """Run the CLI with its code at the given location (and a host adapter, if given)."""
-
     def run_cli(code: Path, *argv: str, host: Host | None = None) -> tuple[int, list[str], str]:
         exit_code = cli.main(list(argv), code=code, host=host)
         captured = capsys.readouterr()

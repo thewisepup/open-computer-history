@@ -200,15 +200,12 @@ def active_spans(
     start: datetime,
     end: datetime,
 ) -> list[Span]:
-    """Collect the stretches aw-afk shows the user active, stored and in ActivityWatch's newest."""
     afk = _afk_spans(conn, client, buckets, start, end)
     return [(span.start, span.end) for span in afk if not span.afk]
 
 
 @dataclass(frozen=True)
 class NewestRecord:
-    """When the agent's newest record, stored or still in the spool, was captured, and its kind."""
-
     at: datetime
     kind: str | None
 
@@ -228,8 +225,9 @@ def newest_record(
 def active_time(
     conn: sqlite3.Connection | None, client: AWApi, start: datetime, end: datetime
 ) -> timedelta | None:
-    """How long aw-afk shows the user active between two times, or None when ActivityWatch is
-    unreachable or has no aw-afk bucket."""
+    """How long aw-afk shows the user active between two times, or None without a reachable aw-afk
+    bucket.
+    """
     try:
         buckets = client.get_buckets()
     except SourceUnavailable:
@@ -248,7 +246,6 @@ def capture_liveness(
     watched_since: datetime,
     alive_within: timedelta,
 ) -> CaptureLiveness:
-    """Judge the agent alive from its newest record, counting silence from watched_since on."""
     now = to_utc(now)
     newest, spool_error = _stored_or_spooled(conn, spool_folder, now)
     if newest is None:

@@ -73,8 +73,6 @@ class CaptureGaps:
 
 @dataclass(frozen=True)
 class JudgedElsewhere:
-    """A source whose coverage is judged from another source's records."""
-
     source: str
     by: str
 
@@ -84,8 +82,6 @@ SourceGaps: TypeAlias = SourceCoverage | CaptureGaps | JudgedElsewhere
 
 @dataclass(frozen=True)
 class StoreDetails:
-    """What a ready database holds, for status."""
-
     sources: list[SourceSummary]
     gaps: list[SourceGaps]
     capture: CaptureHealth
@@ -95,9 +91,6 @@ class StoreDetails:
 
 @dataclass(frozen=True)
 class InstallDetails:
-    """The stable install's current and previous versions, its agent and why its record could not
-    be read, and its update log."""
-
     current: InstalledVersion | None
     previous: InstalledVersion | None
     agent: InstalledAgent | None
@@ -120,8 +113,6 @@ class SavedWatchdog:
 
 @dataclass(frozen=True)
 class StatusReport:
-    """Everything the status command shows."""
-
     assessment: Assessment
     store: StoreDetails | None
     backups: BackupInventory
@@ -144,7 +135,6 @@ def status_report(
     hostname: str,
     day_start: datetime,
 ) -> StatusReport:
-    """Read and judge everything status shows, writing nothing."""
     db_path = store.path
     conn = store.conn if store.state is StoreState.READY else None
     saved, saved_error = read_state_or_fresh(stable_state)

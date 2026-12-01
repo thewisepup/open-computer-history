@@ -22,7 +22,7 @@ from computer_history.store import stored_schema_version
 
 
 class RollbackFailed(Exception):
-    """Rollback stopped; the message says why and what it left."""
+    pass
 
 
 @dataclass(frozen=True)

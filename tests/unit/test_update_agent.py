@@ -1,5 +1,3 @@
-"""How update readies the capture agent: built when its source changed, copied when not."""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -49,7 +47,6 @@ def old_version(layout: Layout) -> Path:
 
 
 def agent_installed(layout: Layout, built_from: str, *, in_old_version: bool = True) -> None:
-    """The app built from a commit at the fixed path, recorded, and carried by the old version."""
     lay_out_agent(layout.capture_agent_app, built_from)
     record_installed_agent(layout, built_from, datetime(2026, 11, 20, tzinfo=UTC))
     if in_old_version:

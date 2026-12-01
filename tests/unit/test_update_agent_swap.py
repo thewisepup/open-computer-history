@@ -1,5 +1,3 @@
-"""How update swaps in a changed capture agent, checks it records, and puts the old one back."""
-
 from __future__ import annotations
 
 import os
@@ -107,7 +105,6 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
 
 @pytest.fixture
 def aw(monkeypatch: pytest.MonkeyPatch) -> FakeAW:
-    """An ActivityWatch whose aw-afk shows the user active from the start for an hour."""
     aw = FakeAW({AFK_BUCKET: "afkstatus"}, t0=START)
     monkeypatch.setattr(cli_update, "AWClient", lambda *args, **kwargs: aw)
     return aw

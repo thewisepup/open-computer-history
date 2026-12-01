@@ -1,5 +1,3 @@
-"""The inputs that pick a dataset, and the timeline they always produce."""
-
 from __future__ import annotations
 
 import math
@@ -28,10 +26,7 @@ DEFAULT_TIMEZONE = "America/Los_Angeles"
 
 @dataclass(frozen=True)
 class DatasetInputs:
-    """Who the user is, what happens, how many days and the seed, plus where the range starts.
-
-    A heavy factor above 1, usually HEAVY, makes the persona a heavier user.
-    """
+    """The inputs that pick a dataset, where a heavy factor above 1 makes the persona busier."""
 
     persona: str
     scenario: str
@@ -56,7 +51,6 @@ class DatasetInputs:
 
 
 def generate_timeline(inputs: DatasetInputs) -> Timeline:
-    """The persona's ordinary days over the tier's range, with the scenario's happenings placed."""
     days = TIERS[inputs.tier]
     zone = ZoneInfo(inputs.timezone)
     start = local_midnight(inputs.start, zone)

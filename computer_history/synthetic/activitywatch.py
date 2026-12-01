@@ -1,5 +1,3 @@
-"""The ActivityWatch renderer: window, AFK and web buckets as the watchers leave them."""
-
 from __future__ import annotations
 
 import random
@@ -36,8 +34,6 @@ EventSpan = tuple[datetime, datetime, Mapping[str, Any]]
 
 @dataclass(frozen=True)
 class RenderedActivityWatch:
-    """The buckets ActivityWatch would list and the events each holds, oldest first."""
-
     buckets: Mapping[str, Mapping[str, Any]]
     events: Mapping[str, tuple[AWEvent, ...]]
 
@@ -54,7 +50,6 @@ class ActivityWatchRenderer:
     streams = (WINDOW_SOURCE, AFK_SOURCE, WEB_SOURCE)
 
     def render(self, timeline: Timeline, rng: random.Random) -> RenderedActivityWatch:
-        """Window, web and AFK events, one per run of unchanged data, none while down."""
         window: list[EventSpan] = []
         web: list[EventSpan] = []
         for period in observed_periods(timeline, WINDOW_SOURCE):

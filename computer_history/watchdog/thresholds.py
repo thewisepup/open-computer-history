@@ -25,14 +25,11 @@ def _defaults() -> dict[Check, timedelta]:
 
 @dataclass(frozen=True)
 class Thresholds:
-    """How long each check's subject may stay silent before the watchdog calls it a problem."""
-
     silent_after: dict[Check, timedelta] = field(default_factory=_defaults)
     problems: tuple[str, ...] = ()
 
 
 def read_thresholds(config: Path) -> Thresholds:
-    """Read each threshold from the config file's watchdog object, falling back to the default."""
     silent_after = _defaults()
     try:
         whole = json.loads(config.read_text(encoding="utf-8"))

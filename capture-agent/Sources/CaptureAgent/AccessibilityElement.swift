@@ -1,13 +1,11 @@
 import ApplicationServices
 
-/// The outcome of one accessibility call.
 public enum AccessibilityResult<Value> {
     case value(Value)
     case missing
     case timedOut
 }
 
-/// One element of an application's accessibility tree, read one attribute at a time.
 public protocol AccessibilityElement: Hashable {
     /// A text attribute, or a URL attribute as its address.
     func string(_ attribute: String) -> AccessibilityResult<String>
@@ -17,7 +15,6 @@ public protocol AccessibilityElement: Hashable {
     func frame() -> AccessibilityResult<CGRect>
 }
 
-/// An accessibility element of a running application, read through the macOS Accessibility API.
 public struct LiveAccessibilityElement: AccessibilityElement {
     let raw: AXUIElement
 
@@ -29,17 +26,14 @@ public struct LiveAccessibilityElement: AccessibilityElement {
         hasher.combine(CFHash(raw))
     }
 
-    /// Sets how long every accessibility call this process makes waits for an answer.
     public static func setProcessCallTimeout(_ timeout: TimeInterval) {
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Float(timeout))
     }
 
-    /// The element for a running application.
     public static func application(_ processIdentifier: pid_t) -> Self {
         Self(raw: AXUIElementCreateApplication(processIdentifier))
     }
 
-    /// The system-wide element.
     public static var systemWide: Self {
         Self(raw: AXUIElementCreateSystemWide())
     }

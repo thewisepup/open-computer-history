@@ -22,7 +22,7 @@ SHORT_COMMIT_HASH = re.compile(f"[0-9a-f]{{{SHORT_COMMIT_LENGTH}}}")
 
 
 class UnsafeVersionFolder(ValueError):
-    """A version name that is not a short commit hash, or whose folder lies outside versions."""
+    pass
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,6 @@ def version_name(commit: str) -> str:
 
 
 def version_folder(layout: Layout, name: str) -> Path:
-    """The folder a version of this name is built in, refused unless it sits right in versions."""
     if not SHORT_COMMIT_HASH.fullmatch(name):
         raise UnsafeVersionFolder(f"refused version {name!r:.60}: not a short commit hash")
     folder = layout.versions / name
@@ -48,7 +47,6 @@ def version_folder(layout: Layout, name: str) -> Path:
 
 
 def pointed(pointer: Path) -> InstalledVersion | None:
-    """The marked version a pointer links to, or None when it is missing or links elsewhere."""
     if not pointer.is_symlink():
         return None
     marker = pointer.resolve() / INSTALL_MARKER_NAME
@@ -77,12 +75,10 @@ def supported_schema(layout: Layout, name: str) -> int:
 
 
 def replace_symlink(link: Path, target: Path) -> None:
-    """Point a symlink at a target in one step, leaving nothing behind when that fails."""
     replace_atomically(link, lambda staged: staged.symlink_to(target))
 
 
 def point(pointer: Path, name: str) -> None:
-    """Point current or previous at a version folder, by a path relative to the live folder."""
     replace_symlink(pointer, Path(VERSIONS_FOLDER_NAME) / name)
 
 
@@ -105,9 +101,8 @@ def build_version(host: Host, layout: Layout, commit: str) -> bool:
 
 
 def make_current(host: Host, layout: Layout, commit: str) -> None:
-    """Build a commit into its version folder unless it is marked already, then point current at it.
-
-    On any failure everything this created is removed again before the error goes on.
+    """Build a commit into its version folder unless marked already and point current at it,
+    removing what it created on failure.
     """
     name = version_name(commit)
     created = [path for path in (layout.live, layout.versions) if not path.exists()]

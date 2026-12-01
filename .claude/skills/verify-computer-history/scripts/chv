@@ -112,7 +112,7 @@ cmd_cli() {
   [ $# -ge 1 ] || die "usage: chv cli <command> [flags]"
   local sub="$1"; shift
   local aw=()
-  case "$sub" in ingest|status|backfill) aw=(--aw-url "$AW_URL") ;; esac
+  case "$sub" in ingest|status|backfill|watchdog) aw=(--aw-url "$AW_URL") ;; esac
   # The run id in --db-path is what lets `ours` recognise a watch process.
   record "$sub" "$CLI" --db-path "$DB" "$sub" ${aw[@]+"${aw[@]}"} "$@"
 }

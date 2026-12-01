@@ -48,3 +48,5 @@ then `Sub-features`, `How to get to it (user POV)`, `Driving it with chv`
 - [Backup and restore](./backup.md): the daily backup beside the database and
   putting one back.
 - [Logs](./logs.md): reading the run's JSON log back, filtered.
+- [Watchdog](./watchdog.md): the capture agent, ActivityWatch and backend
+  checks the stable install runs every minute.

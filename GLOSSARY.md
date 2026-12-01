@@ -361,11 +361,3 @@ _Avoid_: Exporter, writer
 **Manifest**:
 The true answers for a dataset, computed from its timeline and never its database: time per app and domain, AFK, unobserved time, explained gaps and counts.
 _Avoid_: Snapshot, golden file, expected output
-
-**Cost counter**:
-One deterministic measure of the SQLite work an operation does: statements run, VM steps, full scans or database pages.
-_Avoid_: Metric, timing, benchmark
-
-**Baseline**:
-The committed cost counters per operation and dataset that the performance gate compares against (`computer_history/cli/README.md`, `dev perf`). It changes only on purpose, with the reason in the pull request.
-_Avoid_: Budget, threshold

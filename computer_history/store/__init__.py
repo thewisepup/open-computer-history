@@ -31,12 +31,6 @@ from computer_history.store.db import (
     supported_version,
     transaction,
 )
-from computer_history.store.introspection import (
-    SqliteBuild,
-    page_counts,
-    scanned_tables,
-    sqlite_build,
-)
 from computer_history.store.observations import InsertResult, Observation, insert_observations
 from computer_history.store.opening import OpenedStore, Purpose, StoreState, open_store
 from computer_history.store.paths import (
@@ -127,7 +121,6 @@ __all__ = [
     "SourceCoverage",
     "SourceSummary",
     "SpoolHold",
-    "SqliteBuild",
     "StoreState",
     "UnclaimedSource",
     "backup_database",
@@ -148,7 +141,6 @@ __all__ = [
     "migrate",
     "newest_screenshot",
     "open_store",
-    "page_counts",
     "payload_values",
     "rebuild_signals",
     "refuse_live",
@@ -158,13 +150,11 @@ __all__ = [
     "resolve_dev_db_path",
     "restore_database",
     "running_code",
-    "scanned_tables",
     "schema_version",
     "screenshot_totals",
     "sidecars",
     "source_summary",
     "spool_hold_path",
-    "sqlite_build",
     "status_reads",
     "stored_schema_version",
     "supported_version",

@@ -10,7 +10,6 @@ from aw_http import served_over_http
 from cli_output import PinNow, RunCli
 from fake_aw import FakeAW
 
-from computer_history.cli import dev as cli_dev
 from computer_history.cli.profile import INSTALLED_COPY, NOT_A_CHECKOUT
 from computer_history.sources.capture_spool import SPOOL_ENV_VAR
 from computer_history.sources.capture_spool.paths import SPOOL_FOLDER_NAME
@@ -229,25 +228,36 @@ def committed_repo(tmp_path: Path) -> tuple[Path, str]:
     return repo, git(repo, "rev-parse", "--short", "HEAD")
 
 
+def invalid_build(run: RunCli, code: Path, out_folder: Path) -> tuple[int, list[str], str]:
+    return run(
+        code,
+        "dev",
+        "build-db",
+        *DEVELOPER_DAY,
+        "--timezone",
+        "Nowhere/Nope",
+        "--out",
+        str(out_folder),
+    )
+
+
 def test_an_unborn_branch_is_named_with_no_commit(
     run: RunCli,
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     live: Path,
 ) -> None:
     repo = tmp_path / "repo"
     (repo / "computer_history").mkdir(parents=True)
     git(repo, "init", "-q", "-b", "feature")
-    monkeypatch.setattr(cli_dev, "run_gate", failing_gate)
+    out_folder = tmp_path / "out"
 
-    _, out, _ = run(repo / "computer_history", "dev", "perf")
+    _, out, _ = invalid_build(run, repo / "computer_history", out_folder)
 
-    assert out[0] == "Profile dev (branch feature, no commits yet)"
+    assert out[0] == f"Profile dev (branch feature, no commits yet), output {out_folder}"
 
 
 def test_a_worktree_names_its_branch_even_once_refs_are_packed(
     run: RunCli,
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     live: Path,
 ) -> None:
@@ -256,32 +266,27 @@ def test_a_worktree_names_its_branch_even_once_refs_are_packed(
     git(repo, "worktree", "add", "-q", "-b", "side", str(tree))
     git(repo, "pack-refs", "--all")
     (tree / "computer_history").mkdir()
-    monkeypatch.setattr(cli_dev, "run_gate", failing_gate)
+    out_folder = tmp_path / "out"
 
-    _, out, _ = run(tree / "computer_history", "dev", "perf")
+    _, out, _ = invalid_build(run, tree / "computer_history", out_folder)
 
     assert not (repo / ".git" / "refs" / "heads" / "side").exists()
-    assert out[0] == f"Profile dev (branch side at {commit})"
+    assert out[0] == f"Profile dev (branch side at {commit}), output {out_folder}"
 
 
 def test_a_copy_installed_into_a_venv_inside_a_checkout_is_not_named_as_the_checkout(
     run: RunCli,
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     live: Path,
 ) -> None:
     repo, _ = committed_repo(tmp_path)
     code = repo / ".venv" / "lib" / "python3.12" / "site-packages" / "computer_history"
     code.mkdir(parents=True)
-    monkeypatch.setattr(cli_dev, "run_gate", failing_gate)
+    out_folder = tmp_path / "out"
 
-    _, out, _ = run(code, "dev", "perf")
+    _, out, _ = invalid_build(run, code, out_folder)
 
-    assert out[0] == f"Profile dev ({INSTALLED_COPY})"
-
-
-def failing_gate(*args: object, **kwargs: object) -> None:
-    raise OSError("no gate in this test")
+    assert out[0] == f"Profile dev ({INSTALLED_COPY}), output {out_folder}"
 
 
 def test_dev_tools_that_open_no_database_neither_resolve_nor_name_one(
@@ -293,23 +298,10 @@ def test_dev_tools_that_open_no_database_neither_resolve_nor_name_one(
 ) -> None:
     monkeypatch.setenv(DB_ENV_VAR, str(live / DATABASE_NAME))
     monkeypatch.setenv(SPOOL_ENV_VAR, str(live / SPOOL_FOLDER_NAME))
-    monkeypatch.setattr(cli_dev, "run_gate", failing_gate)
     out_folder = tmp_path / "out"
 
-    perf, perf_out, perf_err = run(checkout, "dev", "perf")
-    build, build_out, build_err = run(
-        checkout,
-        "dev",
-        "build-db",
-        *DEVELOPER_DAY,
-        "--timezone",
-        "Nowhere/Nope",
-        "--out",
-        str(out_folder),
-    )
+    build, build_out, build_err = invalid_build(run, checkout, out_folder)
 
-    assert (perf, perf_out) == (1, [f"Profile dev ({NOT_A_CHECKOUT})"])
-    assert perf_err == "dev perf failed: OSError: no gate in this test\n"
     assert build == 2
     assert build_out == [f"Profile dev ({NOT_A_CHECKOUT}), output {out_folder}"]
     assert "refused" not in build_err and "invalid dataset inputs" in build_err

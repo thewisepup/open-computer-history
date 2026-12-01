@@ -53,9 +53,9 @@ Review findings ratchet into rules:
 - **S8** A value that picks behaviour is an Enum member, never a free string
   compared in branches (`FindingKind`, not `counter == "full scan"`).
 - **S9** Setup and teardown that two modules repeat becomes one context manager
-  beside the owner of the resource (`started` in `synthetic/operations.py`).
+  beside the owner of the resource (`transaction` in `store/db.py`).
 - **S10** A threshold constant is named for what it bounds
-  (`VM_STEP_TOLERANCE`, `WINDOWED_GROWTH`), never as an adjective.
+  (`STABILITY_MARGIN_SECONDS`, `CAPTURE_TOLERANCE`), never as an adjective.
 - **S11** A name joins a package's `__all__` only when code outside its
   module uses it (tests count); a helper only its own module calls stays
   `_private` (`_within` in `store/paths.py`).
@@ -176,9 +176,8 @@ Review findings ratchet into rules:
   heartbeat, the format version, the record kinds) is imported from `sources/`
   by `synthetic/`, never restated.
 - **H8** **[checked]** in `tests/data/test_synthetic_coverage.py`: a new stream,
-  table, timeline field or public store function on a connection lands with
-  synthetic coverage in the same change (a renderer, generated rows, a
-  rendered or manifest effect, a gate operation that runs it), or with an
+  table or timeline field lands with synthetic coverage in the same change (a
+  renderer, generated rows, a rendered or manifest effect), or with an
   exemption in that test giving the reason.
 - **H9** Each CLI command has one section in `computer_history/cli/README.md`:
   its invocation, one happy-path example and one non-obvious case (an error,

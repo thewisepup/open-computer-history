@@ -178,4 +178,4 @@ this way.
   agent session into a temp spool and ingests it (needs `swift`).
 - Not in this map: `install`, `uninstall`, `update`, `rollback`,
   `check-agent-install` and `dev snapshot` act on or read the live install,
-  so a run never drives them; `dev build-db` and `dev perf` are covered by `tests/data/`.
+  so a run never drives them; `dev build-db` is covered by `tests/data/`.

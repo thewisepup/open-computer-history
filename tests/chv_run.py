@@ -71,14 +71,14 @@ class Chv:
 
     def json(self, *args: str) -> Any:
         done = self(*args)
-        assert done.returncode == 0, done.stderr
+        assert done.returncode == 0, f"exit {done.returncode}\n{done.stdout}\n{done.stderr}"
         return json.loads(done.stdout)
 
     @contextlib.contextmanager
     def up(self, *args: str) -> Iterator[Chv]:
         """Start a run, and always tear it down, killing its fake ActivityWatch if down cannot."""
         done = self("up", *args)
-        assert done.returncode == 0, done.stderr
+        assert done.returncode == 0, f"exit {done.returncode}\n{done.stdout}\n{done.stderr}"
         exported = done.stdout.strip()
         assert exported.startswith("export CHV_RUN="), done.stdout
         self.run_id = exported.removeprefix("export CHV_RUN=")

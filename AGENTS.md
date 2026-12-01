@@ -127,11 +127,13 @@ capture-agent/scripts/e2e.sh    # scripted agent session -> spool -> ingest -> s
   Anything else that runs the code on made-up data passes its own `--db-path`
   and `--spool-path`.
 - Coding agents never write to or run commands against the live data folder
-  either. `.claude/hooks/guard-live-data.py` blocks Bash and edit calls that
-  name it, and Bash calls that run a bare `computer-history` (the stable
-  install, on live data: use `.venv/bin/computer-history`); it guards against
-  accidents and is not a security boundary. When it
-  blocks a call Brandon asked for, tell him and let him run it himself.
+  either, except the stable install's read-only `status` and `logs`.
+  `.claude/hooks/guard-live-data.py` blocks Bash and edit calls that name the
+  folder, and Bash calls that run a bare `computer-history` (the stable
+  install, on live data) for any other command: use
+  `.venv/bin/computer-history`. It guards against accidents and is not a
+  security boundary. When it blocks a call Brandon asked for, tell him and let
+  him run it himself.
 - Raw observations are immutable; signals are derived and rebuildable.
 - Read-only toward ActivityWatch.
 - Coverage gaps are reported as "unobserved", never assumed idle.
@@ -140,6 +142,22 @@ capture-agent/scripts/e2e.sh    # scripted agent session -> spool -> ingest -> s
 - Never commit API keys or org IDs.
 - Commit subjects are plain descriptions with no ticket or milestone prefix
   (`.githooks/commit-msg` refuses one).
+
+## Debugging with status and logs
+
+The binary picks the data; the commands are the same:
+
+```bash
+computer-history status                          # stable, live data: what is recording right now
+computer-history logs --since 3h --level warning # stable's own log
+.venv/bin/computer-history dev snapshot          # copy the live database into dev
+.venv/bin/computer-history status                # dev: the snapshot copy
+.venv/bin/computer-history status --db-path /tmp/x/history.db   # a synthetic dataset
+```
+
+Stable runs the released commit, so a flag added on a branch reaches it only
+after the next update. Output from live data holds real titles and URLs:
+quote only what the debugging needs.
 
 ## Synthetic datasets
 

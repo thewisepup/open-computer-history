@@ -127,8 +127,11 @@ class Timeline:
 
 
 def stretch_at(stretches: Sequence[Stretch], moment: datetime) -> Stretch:
-    """The stretch the moment falls in, or the first one for a moment before them all."""
-    return stretches[max(0, bisect_right(stretches, moment, key=lambda s: s.start) - 1)]
+    """The stretch the moment falls in, refusing a moment before them all."""
+    index = bisect_right(stretches, moment, key=lambda s: s.start) - 1
+    if index < 0:
+        raise ValueError(f"{moment} is before the first stretch")
+    return stretches[index]
 
 
 def observed_periods(timeline: Timeline, stream: str) -> Iterator[list[Stretch]]:

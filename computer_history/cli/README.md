@@ -225,20 +225,31 @@ Agent install refused: 3 unmet conditions for HEAD 572c48b (pass --force to inst
 With every condition met it prints `Agent install allowed: every condition
 holds for HEAD 572c48b` and exits 0.
 
-Once the guard allows it and the build is done, the script runs
-`install-agent` on the built app:
+## install-agent — putting the hand-built capture agent in place
 
 ```bash
 .venv/bin/computer-history install-agent capture-agent/.build/ComputerHistoryAgent.app
 ```
 
-It unregisters the installed agent, copies the app to
-`~/Applications/ComputerHistoryAgent.app`, registers it and waits up to 3s for
-launchd to show it running. An agent that does not start is kickstarted,
-unregistered and registered again, up to twice, each time logged as a warning
-with the kickstart's error. It prints `Running from <app>` and exits 0, or
-`install-agent failed: <reason>` and exits 1. It holds the install lock, so it
-never runs beside an `update` that swaps the agent.
+The capture agent's install script runs this once the guard allows it and the
+build is done. It is the same host adapter call `update` swaps the agent with:
+it unregisters the installed agent, copies the build to
+`~/Applications/ComputerHistoryAgent.app`, registers it and waits for launchd
+to show it running. An agent that does not start is kickstarted, unregistered
+and registered again a few times, each retry logged as a warning with the
+kickstart's error. It holds the install lock, so it never runs beside an
+`update`. Illustrative output:
+
+```
+$ .venv/bin/computer-history install-agent capture-agent/.build/ComputerHistoryAgent.app
+Profile dev (branch main at 572c48b), stable install .../ComputerHistory
+Running from ~/Applications/ComputerHistoryAgent.app
+```
+
+An agent that never starts exits 1 with `install-agent failed: the capture
+agent is registered but did not start (check: launchctl print
+gui/501/io.github.thewisepup.computer-history.agent)`. Passing the installed
+app itself is refused before anything changes.
 
 ## backup and restore — the daily backup and putting one back
 

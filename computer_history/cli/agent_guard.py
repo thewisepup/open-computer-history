@@ -57,13 +57,16 @@ def cmd_check_agent_install(args: argparse.Namespace) -> int:
 
 def cmd_install_agent(args: argparse.Namespace) -> int:
     fixed = stable_layout().capture_agent_app
+    if args.app.resolve() == fixed.resolve():
+        print(
+            f"install-agent failed: {args.app} is the installed app; pass a build", file=sys.stderr
+        )
+        return 1
     try:
         args.host.install_agent(args.app.absolute(), fixed)
     except HostError as exc:
-        log.info("agent install failed", extra={"error": str(exc)})
         print(f"install-agent failed: {exc}", file=sys.stderr)
         return 1
-    log.info("agent installed", extra={"path": str(fixed)})
     print(f"Running from {fixed}")
     return 0
 

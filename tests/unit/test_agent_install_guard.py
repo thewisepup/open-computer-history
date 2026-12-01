@@ -454,6 +454,21 @@ def test_install_agent_that_does_not_start_exits_1_with_the_reason(
     assert err == "install-agent failed: the capture agent is registered but did not start\n"
 
 
+def test_install_agent_refuses_the_installed_app_itself(
+    run: RunCli, live: Path, checkout: Path
+) -> None:
+    fixed = stable_layout().capture_agent_app
+    lay_out_agent(fixed, HEAD)
+    host = FakeHost()
+
+    code, _, err = run(checkout, INSTALL_AGENT, str(fixed), host=host)
+
+    assert code == 1
+    assert err == f"install-agent failed: {fixed} is the installed app; pass a build\n"
+    assert host.calls == []
+    assert fixed.is_dir()
+
+
 def fake_command(path: Path, body: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f"#!/bin/sh\n{body}\n")

@@ -93,7 +93,7 @@ class Host(Protocol):
         """Put an app over the agent's fixed path, register it and wait for it to run, registering
         it again up to twice, and return when it was first registered. Raise AgentNotUnregistered
         when the old app could not be unregistered, before anything changed, and HostError when
-        the new one never runs."""
+        a step fails or the new one never runs."""
         ...
 
     def job(self, label: str) -> JobState:

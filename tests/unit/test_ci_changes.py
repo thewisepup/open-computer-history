@@ -36,6 +36,7 @@ def reaches(*paths: str) -> dict[str, bool]:
         (("computer_history/stable/install.py",), True, True, False),
         (("computer_history/host/live.py",), True, True, False),
         (("computer_history/cli/update.py", "README.md"), True, False, False),
+        (("scripts/preflight", "tests/unit/test_preflight.py"), True, False, False),
         (("computer_history/cli/status.py",), True, True, False),
         (("computer_history/sources/capture_spool/adapter.py",), True, True, False),
         (("tests/data/test_synthetic_spool.py",), True, True, False),

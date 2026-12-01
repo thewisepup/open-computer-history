@@ -57,6 +57,10 @@ uv pip install --python .venv/bin/python -e '.[test,dev]'
 git config core.hooksPath .githooks
 ```
 
+Start each worktree session with `scripts/preflight`: it checks the hooks
+path, the worktree, its venv and the tools without changing anything, and prints the
+fix for each failure.
+
 Every run from a checkout or worktree is **dev**: it uses
 `~/Library/Application Support/ComputerHistory-dev/` and is refused the live
 folder's database, spool and screenshots however they are passed;

@@ -67,12 +67,18 @@ def printable(value: str) -> str:
     return "".join(c for c in value if c.isprintable())
 
 
-def db_size(path: Path) -> str:
-    size = human_size(path.stat().st_size)
+def db_bytes(path: Path) -> tuple[int, int]:
+    """The database file's size and its write-ahead log's, 0 when there is none."""
     wal = path.with_name(path.name + "-wal")
-    if wal.exists() and wal.stat().st_size:
-        size += f" + {human_size(wal.stat().st_size)} WAL"
-    return size
+    return path.stat().st_size, wal.stat().st_size if wal.exists() else 0
+
+
+def db_size(path: Path) -> str:
+    size, wal = db_bytes(path)
+    shown = human_size(size)
+    if wal:
+        shown += f" + {human_size(wal)} WAL"
+    return shown
 
 
 def human_size(n: int) -> str:

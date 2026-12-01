@@ -3,6 +3,7 @@ from pathlib import Path
 
 import live_data_guard  # noqa: F401
 import pytest
+from chv_run import Chv, needs_tools
 from fake_aw import UnreachableAW
 from fake_host import FakeHost
 from hypothesis import HealthCheck, settings
@@ -66,6 +67,12 @@ def dataset_cache(
     folder = tmp_path_factory.mktemp("datasets")
     monkeypatch.setenv(CACHE_ENV_VAR, str(folder))
     return folder
+
+
+@pytest.fixture
+def chv(tmp_path: Path) -> Chv:
+    needs_tools()
+    return Chv(tmp_path)
 
 
 @pytest.fixture

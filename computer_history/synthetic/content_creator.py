@@ -1,5 +1,3 @@
-"""The content-creator persona: a video editor, a browser on video and social sites, and notes."""
-
 from __future__ import annotations
 
 from datetime import time

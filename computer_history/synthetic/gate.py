@@ -1,5 +1,3 @@
-"""The performance gate: each operation's costs on fixed datasets against a committed baseline."""
-
 from __future__ import annotations
 
 import re
@@ -53,7 +51,6 @@ PERF_DATASETS: Mapping[str, DatasetInputs] = MappingProxyType({**GATE_DATASETS, 
 
 
 def perf_datasets(labels: Sequence[str] | None) -> dict[str, DatasetInputs]:
-    """The datasets named, each once in the order given, or the pull-request gate's by default."""
     return {label: PERF_DATASETS[label] for label in dict.fromkeys(labels or GATE_DATASETS)}
 
 
@@ -96,8 +93,6 @@ class FindingKind(Enum):
 
 @dataclass(frozen=True)
 class Finding:
-    """One way an operation's costs on a dataset differ from what the gate allows."""
-
     kind: FindingKind
     operation: str
     dataset: str
@@ -108,7 +103,6 @@ class Finding:
     grew: tuple[str, ...] = ()
 
     def describe(self) -> str:
-        """The finding as lines a person reads in a failed check."""
         where = f"{self.operation} on {self.dataset}:"
         if self.kind is FindingKind.NO_BASELINE:
             lines = [f"{where} no baseline yet: {UPDATE_HINT}"]
@@ -148,14 +142,12 @@ def _change(before: object, after: object) -> str:
 
 
 def allowed(statement: str) -> bool:
-    """Whether the statement may scan a whole table by design."""
     return any(pattern.match(statement) for pattern in SCAN_ALLOWLIST)
 
 
 def compare(
     operation: Operation, dataset: str, measured: Costs, baseline: Costs | None
 ) -> list[Finding]:
-    """Every way the costs differ from the baseline past tolerance, and every scan not allowed."""
     name = operation.name
     found = [
         Finding(
@@ -237,7 +229,6 @@ def scaling(
     smallest: tuple[Costs, int],
     larger: tuple[Costs, int],
 ) -> Finding | None:
-    """A finding if the operation's VM steps grow faster from the smallest dataset than allowed."""
     (small, small_events), (large, large_events) = smallest, larger
     before, after = _scaled(operation, small), _scaled(operation, large)
     steps = sum(cost.vm_steps for cost in before.values())
@@ -267,8 +258,6 @@ def _scaled(operation: Operation, costs: Costs) -> Mapping[str, StatementCost]:
 
 @dataclass(frozen=True)
 class GateReport:
-    """What one gate run measured, on which SQLite, and every finding against the baseline."""
-
     build: SqliteBuild
     baseline: Path
     baseline_sqlite: str
@@ -280,12 +269,10 @@ class GateReport:
 
     @property
     def failures(self) -> tuple[Finding, ...]:
-        """Findings that fail the gate: baseline differences and unexpected scaling."""
         return self.findings + self.scaling
 
     @property
     def unexpected_passes(self) -> tuple[Key, ...]:
-        """Operations and datasets expected to fail the scaling check that passed it."""
         return tuple(key for key, finding in self.expected.items() if finding is None)
 
     @property

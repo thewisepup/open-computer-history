@@ -12,7 +12,7 @@ UNREADABLE_FOLDER = "unreadable"
 
 
 class SpoolError(SourceUnavailable):
-    """The spool folder could not be listed or changed."""
+    pass
 
 
 def finished_files(folder: Path) -> list[Path]:
@@ -37,7 +37,6 @@ FileIdentity = tuple[int, int, int, int]
 
 
 def read_lines(path: Path) -> list[bytes]:
-    """The file's lines without their line endings."""
     return read_file(path)[0]
 
 
@@ -52,7 +51,6 @@ def read_file(path: Path) -> tuple[list[bytes], FileIdentity]:
 
 
 def remove_finished(path: Path) -> None:
-    """Delete a finished file once it is stored."""
     try:
         path.unlink(missing_ok=True)
     except OSError as exc:
@@ -60,10 +58,7 @@ def remove_finished(path: Path) -> None:
 
 
 def set_aside(path: Path) -> Path | None:
-    """Move a file into the spool's unreadable folder under a name no other file there has.
-
-    Returns where it went, or None if the file was already gone.
-    """
+    """Move a file into the spool's unreadable folder, or return None if it is already gone."""
     folder = path.parent / UNREADABLE_FOLDER
     target = folder / path.name
     copy = 0

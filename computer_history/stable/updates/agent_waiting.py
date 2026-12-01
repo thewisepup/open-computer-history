@@ -45,9 +45,7 @@ def wait_for_agent_record(
     sleep: Callable[[float], None],
     monotonic: Callable[[], float],
 ) -> AgentCheck:
-    """Wait for a record captured since the swap, counting only time the user is active; a pause
-    before it, unknown activity or too little of it within the wall-clock bound leaves it
-    unverified."""
+    """Wait for a record captured since the swap, counting only time the user is active."""
     deadline = monotonic() + AGENT_WAIT_SECONDS
     while True:
         seen = _newest(newest_record)

@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
-# Model-check formal/spool/SpoolHandoff.tla with TLC on each config.
-# Manual only: agents do not run this on their own (see .claude/skills/verify-spool-handoff).
-#   formal/check.sh               every config except the on-request ones (about 2 minutes)
-#   formal/check.sh --all         every config in formal/spool/, on-request ones too (about 6 minutes)
+# Model-check formal/spool/SpoolHandoff.tla with TLC, exiting 0 when every config gives its expected result.
+#   formal/check.sh               every config except the on-request ones
+#   formal/check.sh --all         every config
 #   formal/check.sh one_ingest    one config, by name
-# Exit 0 when every config gives its expected result (see EXPECT below).
-# TLC's full output for each config lands in formal/spool/out/<config>.out.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -26,7 +23,6 @@ case "$(uname -s)-$(uname -m)" in
   *) JRE_URL=""; JRE_SHA="" ;;
 esac
 
-# Configs left out unless named or --all is given.
 ON_REQUEST=" two_ingests_steady_clock "
 
 # Expected result per config: "pass", or "fail <Invariant>" for a known

@@ -81,7 +81,6 @@ def _posts_notification(args: tuple[object, ...]) -> bool:
 
 
 def install() -> Path:
-    """Sandbox HOME and arm the audit hook; returns the sandbox folder."""
     sandbox = Path(tempfile.mkdtemp(prefix="computer-history-test-home-"))
     os.environ["HOME"] = str(sandbox)
     for name in GUARDED_ENV_VARS:

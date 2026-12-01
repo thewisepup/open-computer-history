@@ -1,5 +1,3 @@
-"""A dev database: a cached dataset copied out for local use, never over the live database."""
-
 from __future__ import annotations
 
 import os
@@ -27,23 +25,20 @@ KNOWN_NAMES = (MANIFEST_NAME, *KNOWN_DATABASE_NAMES)
 
 
 class OutputNotAFolder(NotADirectoryError):
-    """The output path is a file, not a folder."""
+    pass
 
 
 class OutputExists(FileExistsError):
-    """The output folder already holds files the dataset would replace."""
+    pass
 
 
 @dataclass(frozen=True)
 class DevDatabase:
-    """Where a dataset was copied, and the cache entry it came from."""
-
     dataset: CachedDataset
     copied: tuple[Path, ...]
 
 
 def live_folders(explicit_db: str | os.PathLike[str] | None, profile: Profile) -> tuple[Path, ...]:
-    """The live folder, the default, configured and given databases' folders, and the spool."""
     default = default_db_path(profile)
     configured = (configured_db_path(None, profile), configured_db_path(explicit_db, profile))
     folders = {live_folder(), default.parent, *(db.parent for db in configured)}
@@ -59,10 +54,7 @@ def make_dev_database(
     live: Sequence[Path],
     force: bool = False,
 ) -> DevDatabase:
-    """Build or reuse the cached dataset and copy its files into the out folder.
-
-    Refuses to write into a live folder, and replaces files already there only when forced.
-    """
+    """Build or reuse the cached dataset and copy its files into the out folder."""
     target = out.expanduser().resolve()
     refuse_live([target], live)
     if target.exists() and not target.is_dir():

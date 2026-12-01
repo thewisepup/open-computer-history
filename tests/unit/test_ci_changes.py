@@ -1,5 +1,3 @@
-"""scripts/ci-changes: which CI jobs a pull request's changed files reach."""
-
 from __future__ import annotations
 
 import ast

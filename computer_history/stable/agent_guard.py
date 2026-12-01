@@ -23,8 +23,6 @@ class GuardCondition(Enum):
 
 @dataclass(frozen=True)
 class Unmet:
-    """A guard condition that does not hold, why not, and what to do about it."""
-
     condition: GuardCondition
     reason: str
     fix: str
@@ -32,14 +30,12 @@ class Unmet:
 
 @dataclass(frozen=True)
 class GuardVerdict:
-    """The commit the checkout is at, and every condition its agent install does not meet."""
-
     head: str
     unmet: tuple[Unmet, ...]
 
 
 class GuardFailed(Exception):
-    """The guard could not read the checkout's git state; the message says why."""
+    """The guard could not read the checkout's git state."""
 
 
 def check_agent_install(host: Host, layout: Layout, checkout: Path) -> GuardVerdict:

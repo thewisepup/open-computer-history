@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Check this checkout is safe to work in before an agent starts: one line per check.
+
+Read-only and offline: it reads git config and local refs and never creates the
+venv. Exits 1 when any check fails; a warning alone exits 0.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REQUIRED_TOOLS = ("gitleaks", "uv")
+SPEC_PROBE = (
+    "import importlib.util, json;"
+    "s = importlib.util.find_spec('computer_history');"
+    "print(json.dumps({'origin': s and s.origin,"
+    " 'setproctitle': importlib.util.find_spec('setproctitle') is not None}))"
+)
+
+
+@dataclass(frozen=True)
+class Check:
+    status: str
+    message: str
+    fix: str = ""
+
+    def line(self) -> str:
+        return f"{self.status:<4}  {self.message}" + (f"; fix: {self.fix}" if self.fix else "")
+
+
+def ok(message: str) -> Check:
+    return Check("ok", message)
+
+
+def judge_hooks_path(value: str) -> Check:
+    if value.rstrip("/") in (".githooks", "./.githooks"):
+        return ok("core.hooksPath is .githooks")
+    shown = value or "unset"
+    return Check(
+        "FAIL", f"core.hooksPath is {shown}, not .githooks", "git config core.hooksPath .githooks"
+    )
+
+
+def judge_bare(value: str) -> Check:
+    if value != "true":
+        return ok("core.bare is false")
+    return Check("FAIL", "core.bare is true", "git config core.bare false")
+
+
+def judge_worktree(git_dir: str, common_dir: str) -> Check:
+    if git_dir != common_dir:
+        return ok("inside a linked worktree")
+    return Check(
+        "FAIL",
+        "this is the main checkout; agents edit only in a linked worktree",
+        "git worktree add -b <branch> <path> origin/main",
+    )
+
+
+def judge_venv(root: Path, has_python: bool, origin: str | None, setproctitle: bool) -> list[Check]:
+    if not has_python:
+        return [Check("FAIL", f"no venv at {root / '.venv'}", "scripts/venv-python")]
+    reinstall = "uv pip install -q --python .venv/bin/python -e '.[test,dev]'"
+    checks: list[Check] = []
+    if origin is None:
+        checks.append(Check("FAIL", "computer_history is not installed in .venv", reinstall))
+    elif not Path(origin).resolve().is_relative_to(root / "computer_history"):
+        checks.append(
+            Check("FAIL", f"computer_history imports from {origin}, not this checkout", reinstall)
+        )
+    else:
+        checks.append(ok("computer_history imports from this checkout"))
+    if setproctitle:
+        checks.append(
+            Check(
+                "FAIL",
+                "setproctitle is installed (xdist renames freeze macOS)",
+                "uv pip uninstall --python .venv/bin/python setproctitle",
+            )
+        )
+    else:
+        checks.append(ok("setproctitle is not installed"))
+    return checks
+
+
+def judge_tools(missing: list[str]) -> Check:
+    if not missing:
+        return ok(f"{' and '.join(REQUIRED_TOOLS)} are on PATH")
+    return Check("FAIL", f"not on PATH: {', '.join(missing)}", f"brew install {' '.join(missing)}")
+
+
+def judge_behind(count: int | None) -> Check:
+    if count is None:
+        return Check("warn", "no local origin/main ref", "git fetch origin")
+    if count == 0:
+        return ok("HEAD has every commit of local origin/main")
+    return Check(
+        "warn",
+        f"origin/main has {count} commit(s) not in HEAD (local ref, not fetched)",
+        "git merge origin/main",
+    )
+
+
+def git(*args: str) -> str:
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), *args], capture_output=True, text=True, env=env
+    )
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def behind_count() -> int | None:
+    if not git("rev-parse", "-q", "--verify", "refs/remotes/origin/main"):
+        return None
+    return int(git("rev-list", "--count", "HEAD..refs/remotes/origin/main") or 0)
+
+
+def probe_venv(python: Path) -> tuple[str | None, bool]:
+    result = subprocess.run(
+        [str(python), "-I", "-c", SPEC_PROBE], capture_output=True, text=True, cwd="/"
+    )
+    if result.returncode != 0:
+        return None, False
+    found = json.loads(result.stdout)
+    return found["origin"], found["setproctitle"]
+
+
+def main() -> int:
+    python = ROOT / ".venv" / "bin" / "python"
+    has_python = os.access(python, os.X_OK)
+    origin, setproctitle = probe_venv(python) if has_python else (None, False)
+    checks = [
+        judge_hooks_path(git("config", "core.hooksPath")),
+        judge_bare(git("config", "--bool", "core.bare")),
+        judge_worktree(
+            git("rev-parse", "--path-format=absolute", "--git-dir"),
+            git("rev-parse", "--path-format=absolute", "--git-common-dir"),
+        ),
+        *judge_venv(ROOT, has_python, origin, setproctitle),
+        judge_tools([tool for tool in REQUIRED_TOOLS if shutil.which(tool) is None]),
+        judge_behind(behind_count()),
+    ]
+    for check in checks:
+        print(check.line())
+    return 1 if any(check.status == "FAIL" for check in checks) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

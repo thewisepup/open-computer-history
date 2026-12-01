@@ -41,14 +41,14 @@ def _bash(command: str) -> str:
 
 BARE_CLI = [
     "computer-history ingest",
-    "  computer-history status",
+    "  computer-history ingest",
     "cd /tmp && computer-history restore --from x.db",
     "true; computer-history ingest",
     "false || computer-history ingest",
     "echo hi | computer-history ingest",
-    "echo $(computer-history status)",
-    'echo "$(computer-history status)"',
-    "echo `computer-history status`",
+    "echo $(computer-history ingest)",
+    'echo "$(computer-history ingest)"',
+    "echo `computer-history ingest`",
     "FOO=1 computer-history ingest",
     "env FOO=1 computer-history ingest",
     "env -i PATH=/usr/bin computer-history ingest",
@@ -61,7 +61,7 @@ BARE_CLI = [
     "(computer-history ingest)",
     "{ computer-history ingest; }",
     "if true; then computer-history ingest; fi",
-    "diff <(computer-history status) /dev/null",
+    "diff <(computer-history ingest) /dev/null",
     '"computer-history" ingest',
     "\\computer-history ingest",
     ">/dev/null computer-history ingest",
@@ -71,19 +71,19 @@ BARE_CLI = [
     "ls\ncomputer-history ingest",
     "~/.local/bin/computer-history ingest",
     "$HOME/.local/bin/computer-history ingest",
-    "/usr/bin/env computer-history status",
+    "/usr/bin/env computer-history ingest",
     "/usr/bin/time -l computer-history ingest",
     "bash -o pipefail -c 'computer-history ingest'",
     "sh -e -o pipefail -c 'computer-history ingest'",
-    "x=$(cat <<EOF\nhi\nEOF)\ncomputer-history status",
-    "watch -n 5 computer-history status",
-    "watch 'computer-history status'",
+    "x=$(cat <<EOF\nhi\nEOF)\ncomputer-history ingest",
+    "watch -n 5 computer-history ingest",
+    "watch 'computer-history ingest'",
     "arch -arm64 computer-history ingest",
     "stdbuf -oL computer-history ingest",
     "script -q /dev/null computer-history ingest",
-    "$(which computer-history) status",
-    "`command -v computer-history` status",
-    "2>/dev/null computer-history status",
+    "$(which computer-history) ingest",
+    "`command -v computer-history` ingest",
+    "2>/dev/null computer-history ingest",
 ]
 
 ALLOWED = [
@@ -115,6 +115,44 @@ ALLOWED = [
     "ls 2>/dev/null computer-history",
     "",
 ]
+
+
+READ_ONLY = [
+    "computer-history status",
+    "computer-history logs --since 3h --level warning",
+    "computer-history --log-level DEBUG status",
+    "computer-history --db-path /tmp/x.db status",
+    "computer-history --db-path=/tmp/x.db logs --json",
+    "~/.local/bin/computer-history status",
+    "computer-history status | head -20",
+    "echo $(computer-history status)",
+    "watch -n 5 computer-history status",
+    "bash -c 'computer-history logs --level error'",
+]
+
+NOT_READ_ONLY = [
+    "computer-history",
+    "computer-history --help",
+    "computer-history ingest status",
+    "computer-history --db status ingest",
+    "computer-history --db-path status ingest",
+    "computer-history --log-level status ingest",
+    "computer-history -- ingest",
+    "computer-history $CMD",
+    "echo ingest | xargs computer-history",
+    "computer-history status; computer-history ingest",
+    "computer-history status | xargs computer-history",
+]
+
+
+@pytest.mark.parametrize("command", READ_ONLY)
+def test_the_stable_cli_may_run_its_read_only_commands(command: str) -> None:
+    assert not guard.runs_cli_from_path(command)
+
+
+@pytest.mark.parametrize("command", NOT_READ_ONLY)
+def test_anything_but_a_read_only_command_stays_blocked(command: str) -> None:
+    assert guard.runs_cli_from_path(command)
 
 
 @pytest.mark.parametrize("command", BARE_CLI)

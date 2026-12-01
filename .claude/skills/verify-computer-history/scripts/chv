@@ -3,34 +3,63 @@
 # Every run has its own database, spool, log folder and fake ActivityWatch port; nothing here
 # reads or writes ~/Library/Application Support/ComputerHistory, ~/Library/Logs/computer-history
 # or 127.0.0.1:5600, and no run posts a notification.
+# doctor's checks are eval'd strings, and env -u lists are split on purpose.
+# shellcheck disable=SC2016,SC2034,SC2046
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$SCRIPTS/../../../.." && pwd)"
-PY="$REPO/.venv/bin/python"
-CLI="$REPO/.venv/bin/computer-history"
+PY="${CHV_PYTHON:-$REPO/.venv/bin/python}"
+CLI="${CHV_CLI:-$REPO/.venv/bin/computer-history}"
 STATE_ROOT="${CHV_STATE_ROOT:-${TMPDIR:-/tmp}}"; STATE_ROOT="${STATE_ROOT%/}/chv"
-EVIDENCE_ROOT="$REPO/output/verify"
+EVIDENCE_ROOT="${CHV_EVIDENCE_ROOT:-$REPO/output/verify}"
+COMMANDS="up doctor cli spool-seed spool-ls sql aw-advance watch-start watch-stop down runs help"
+DATASET_CACHE_ENV=COMPUTER_HISTORY_DATASET_CACHE
 FIXTURE="$REPO/fixtures/spool/records.jsonl"
 LIVE_DB="$HOME/Library/Application Support/ComputerHistory/history.db"
 
 die() { echo "chv: $*" >&2; exit 2; }
 
-need_run() {
-  [ -n "${CHV_RUN:-}" ] || die "CHV_RUN is not set; run: eval \"\$($0 up)\""
+usage() {
+  sed -n '2,5p' "$0"
+  cat <<'EOF'
+
+usage: chv <command> [args]
+  up [--dataset <persona>/<scenario>/<tier>] [--seed N]
+                     start a run (eval its output); --dataset seeds it with a synthetic dataset
+  doctor [--json]    check the run is isolated and ours; exits 1 on any failure
+  cli <command> ...  run computer-history against the run's database and fake ActivityWatch
+  spool-seed [--bad|--now]  write fixture records into the run's spool
+  spool-ls           list the run's spool
+  sql [--json] "<SELECT ...>"  read-only query on the run's database
+  aw-advance         close the fake ActivityWatch's growing events
+  watch-start        run ingest --watch in the background
+  watch-stop         stop it
+  down               stop the run's processes and delete its state, keeping the evidence
+  runs               list run folders as live or stale
+  help               this list
+EOF
+}
+
+run_paths() {
   STATE="$STATE_ROOT/$CHV_RUN"
   EVIDENCE="$EVIDENCE_ROOT/$CHV_RUN"
-  [ -d "$STATE" ] || die "no state for run $CHV_RUN at $STATE (already torn down?)"
   DB="$STATE/history.db"
   SPOOL="$STATE/spool"
-  AW_URL="http://127.0.0.1:$(cat "$STATE/aw.port")/api/0"
   ISOLATED=(COMPUTER_HISTORY_LOG_DIR="$EVIDENCE/logs" COMPUTER_HISTORY_NOTIFY=0)
+}
+
+need_run() {
+  [ -n "${CHV_RUN:-}" ] || die "CHV_RUN is not set; run: eval \"\$($0 up)\""
+  run_paths
+  [ -d "$STATE" ] || die "no state for run $CHV_RUN at $STATE (already torn down?)"
+  AW_URL="http://127.0.0.1:$(cat "$STATE/aw.port")/api/0"
 }
 
 # A pid is ours only if it is alive and its command line names this run.
 ours() {
   local pid="$1"
-  [ -n "$pid" ] && ps -p "$pid" -o command= 2>/dev/null | grep -q -- "$CHV_RUN"
+  [ -n "$pid" ] && ps -ww -p "$pid" -o command= 2>/dev/null | grep -q -- "$CHV_RUN"
 }
 
 next_evidence() {
@@ -63,45 +92,112 @@ record() {
   return "$code"
 }
 
+stop_aw() {
+  local pid; pid="$(cat "$STATE/aw.pid" 2>/dev/null || true)"
+  if ours "$pid"; then kill -TERM "$pid"; for _ in $(seq 50); do ours "$pid" || break; sleep 0.1; done; fi
+  ! ours "$pid"
+}
+
 cmd_up() {
-  [ -x "$CLI" ] || die "missing $CLI; run the setup in AGENTS.md first"
+  local dataset="" seed=1 persona scenario tier extra
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dataset) [ $# -ge 2 ] || die "--dataset needs <persona>/<scenario>/<tier>"; dataset="$2"; shift 2 ;;
+      --seed) [ $# -ge 2 ] || die "--seed needs a whole number"; seed="$2"; shift 2 ;;
+      *) die "usage: chv up [--dataset <persona>/<scenario>/<tier>] [--seed N]" ;;
+    esac
+  done
+  case "$seed" in ''|*[!0-9]*) die "--seed must be a whole number, not '$seed'" ;; esac
+  if [ -n "$dataset" ]; then
+    IFS=/ read -r persona scenario tier extra <<<"$dataset"
+    if [ -z "$persona" ] || [ -z "$scenario" ] || [ -z "$tier" ] || [ -n "${extra:-}" ]; then
+      die "--dataset takes <persona>/<scenario>/<tier>, e.g. developer/typical/day, not '$dataset'; the names are listed by: $CLI dev build-db --help"
+    fi
+  fi
+  [ -x "$CLI" ] || die "missing $CLI; in a worktree run \"\$(scripts/venv-python)\" -c pass once to create its .venv (about a minute), otherwise run the setup in AGENTS.md (or set CHV_CLI)"
   CHV_RUN="chv-$(date -u +%Y%m%dT%H%M%SZ)-$$"
-  STATE="$STATE_ROOT/$CHV_RUN"
-  EVIDENCE="$EVIDENCE_ROOT/$CHV_RUN"
+  run_paths
   mkdir -p "$STATE" "$EVIDENCE"
   git -C "$REPO" rev-parse HEAD >"$STATE/revision"
   nohup "$PY" -I "$SCRIPTS/fake_aw.py" --run-id "$CHV_RUN" \
     --port-file "$STATE/aw.port" --log "$STATE/aw.log" >"$STATE/aw.out" 2>&1 &
   echo $! >"$STATE/aw.pid"
-  for _ in $(seq 50); do
-    [ -s "$STATE/aw.port" ] && curl -sf "http://127.0.0.1:$(cat "$STATE/aw.port")/api/0/info" \
-      | grep -q "$CHV_RUN" && break
+  disown "$!"
+  local ready=0
+  for _ in $(seq 150); do
+    if [ -s "$STATE/aw.port" ] && curl -sf -m 2 "http://127.0.0.1:$(cat "$STATE/aw.port")/api/0/info" \
+      | grep -q "$CHV_RUN"; then ready=1; break; fi
     sleep 0.1
   done
-  [ -s "$STATE/aw.port" ] || { cat "$STATE/aw.out" >&2; die "fake ActivityWatch did not start"; }
+  if [ "$ready" = 0 ]; then
+    cat "$STATE/aw.out" >&2
+    stop_aw || true
+    rm -rf "$STATE"
+    die "fake ActivityWatch did not answer /info for $CHV_RUN within 15s; its output is above. Run chv up again, and if it keeps failing check for a busy machine or a broken $SCRIPTS/fake_aw.py"
+  fi
   {
     echo "run:       $CHV_RUN"
     echo "revision:  $(cat "$STATE/revision")"
     echo "state:     $STATE"
     echo "aw:        http://127.0.0.1:$(cat "$STATE/aw.port")/api/0 (pid $(cat "$STATE/aw.pid"))"
   } >"$EVIDENCE/run.txt"
+  if [ -n "$dataset" ]; then
+    local cache=()
+    [ -z "${!DATASET_CACHE_ENV:-}" ] || cache=("$DATASET_CACHE_ENV=${!DATASET_CACHE_ENV}")
+    ISOLATED+=(${cache[@]+"${cache[@]}"})
+    if ! record build-db "$CLI" dev build-db --persona "$persona" --scenario "$scenario" \
+      --tier "$tier" --seed "$seed" --out "$STATE" >&2; then
+      stop_aw || true
+      rm -rf "$STATE"
+      die "dev build-db refused dataset '$dataset' (seed $seed); the valid personas, scenarios and tiers are listed by: $CLI dev build-db --help"
+    fi
+    {
+      echo "dataset:   $dataset, seed $seed"
+      echo "manifest:  $STATE/manifest.json"
+    } >>"$EVIDENCE/run.txt"
+  fi
   echo "export CHV_RUN=$CHV_RUN"
   echo "chv: run $CHV_RUN ready; evidence in $EVIDENCE" >&2
 }
 
 cmd_doctor() {
+  local json=0 ok=1 info results=""
+  case "${1:-}" in "") ;; --json) json=1 ;; *) die "usage: chv doctor [--json]" ;; esac
   need_run
-  local ok=1 info
-  check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; ok=0; fi; }
-  check "fake ActivityWatch pid $(cat "$STATE/aw.pid") is ours" 'ours "$(cat "$STATE/aw.pid")"'
-  info="$(curl -sf -m 2 "$AW_URL/info" || true)"
-  check "$AW_URL/info answers for this run" 'printf %s "$info" | grep -q "\"run_id\": \"$CHV_RUN\""'
-  check "port is not ActivityWatch's 5600" '[ "$(cat "$STATE/aw.port")" != 5600 ]'
-  check "database is in the run folder ($DB)" '[ "$DB" != "$LIVE_DB" ] && case "$DB" in "$STATE"/*) true;; *) false;; esac'
-  check "CLI is this checkout's ($CLI)" '"$PY" -I -c "import computer_history,sys; sys.exit(0 if computer_history.__file__.startswith(\"$REPO/\") else 1)"'
-  check "checkout is at the run's revision $(cut -c1-12 "$STATE/revision")" '[ "$(git -C "$REPO" rev-parse HEAD)" = "$(cat "$STATE/revision")" ]'
+  check() {
+    local passed=1
+    eval "$2" || passed=0
+    [ "$passed" = 1 ] || ok=0
+    results+="$passed"$'\t'"$1"$'\t'"$3"$'\n'
+    [ "$json" = 1 ] && return 0
+    if [ "$passed" = 1 ]; then echo "ok    $1"; else echo "FAIL  $1"; fi
+  }
+  local again="run chv down, then chv up again"
+  check "fake ActivityWatch pid $(cat "$STATE/aw.pid") is ours" 'ours "$(cat "$STATE/aw.pid")"' \
+    "the fake ActivityWatch is gone or not this run's: $again"
+  info="$(curl -sf -m 5 "$AW_URL/info" || true)"
+  check "$AW_URL/info answers for this run" 'printf %s "$info" | grep -q "\"run_id\": \"$CHV_RUN\""' \
+    "something else answers on the run's port: $again"
+  check "port is not ActivityWatch's 5600" '[ "$(cat "$STATE/aw.port")" != 5600 ]' \
+    "the run would read the real ActivityWatch: $again"
+  check "database is in the run folder ($DB)" '[ "$DB" != "$LIVE_DB" ] && case "$DB" in "$STATE"/*) true;; *) false;; esac' \
+    "the run would use a database outside its folder: unset CHV_STATE_ROOT if it points at a data folder, then $again"
+  check "CLI is this checkout's ($CLI)" '"$PY" -I -c "import computer_history,sys; sys.exit(0 if computer_history.__file__.startswith(\"$REPO/\") else 1)"' \
+    "reinstall this checkout's venv (the setup in AGENTS.md), or point CHV_PYTHON and CHV_CLI at an install of $REPO"
+  check "checkout is at the run's revision $(cut -c1-12 "$STATE/revision")" '[ "$(git -C "$REPO" rev-parse HEAD)" = "$(cat "$STATE/revision")" ]' \
+    "the checkout moved since chv up: $again"
   if [ -f "$STATE/watch.pid" ]; then
-    check "ingest --watch pid $(cat "$STATE/watch.pid") is ours" 'ours "$(cat "$STATE/watch.pid")"'
+    check "ingest --watch pid $(cat "$STATE/watch.pid") is ours" 'ours "$(cat "$STATE/watch.pid")"' \
+      "the recorded watch is gone or not this run's: run chv watch-stop, then chv watch-start"
+  fi
+  if [ "$json" = 1 ]; then
+    printf %s "$results" | "$PY" -I -c '
+import json, sys
+checks = [line.split("\t", 2) for line in sys.stdin.read().splitlines()]
+shown = [{"check": name, "ok": passed == "1", "fix": fix} for passed, name, fix in checks]
+print(json.dumps({"ok": all(c["ok"] for c in shown), "checks": shown}, indent=2))'
+    [ "$ok" = 1 ] || exit 1
+    return 0
   fi
   [ "$ok" = 1 ] || { echo "doctor: this run is not safe to drive; run chv down and chv up again"; exit 1; }
   echo "doctor: run $CHV_RUN is healthy"
@@ -112,7 +208,7 @@ cmd_cli() {
   [ $# -ge 1 ] || die "usage: chv cli <command> [flags]"
   local sub="$1"; shift
   local aw=()
-  case "$sub" in ingest|status|backfill) aw=(--aw-url "$AW_URL") ;; esac
+  case "$sub" in ingest|status|backfill|watchdog) aw=(--aw-url "$AW_URL") ;; esac
   # The run id in --db-path is what lets `ours` recognise a watch process.
   record "$sub" "$CLI" --db-path "$DB" "$sub" ${aw[@]+"${aw[@]}"} "$@"
 }
@@ -146,10 +242,18 @@ for line in open(sys.argv[1], encoding="utf-8"):
 cmd_spool_ls() { need_run; record spool-ls ls -laR "$SPOOL"; }
 
 cmd_sql() {
+  local mode=(-header -column)
+  if [ "${1:-}" = --json ]; then mode=(-json); shift; fi
   need_run
-  [ $# -eq 1 ] || die "usage: chv sql \"<SELECT ...>\""
+  [ $# -eq 1 ] || die "usage: chv sql [--json] \"<SELECT ...>\""
   [ -f "$DB" ] || die "no database at $DB yet"
-  record sql sqlite3 -cmd "PRAGMA query_only=1" -header -column "$DB" "$1"
+  if [ "${mode[0]}" = -json ]; then
+    # sqlite3 -json prints nothing for zero rows; callers parse [] instead.
+    record sql sh -c 'out="$(sqlite3 -cmd "PRAGMA query_only=1" -json "$1" "$2")" || exit; printf "%s\n" "${out:-[]}"' \
+      sh "$DB" "$1"
+  else
+    record sql sqlite3 -cmd "PRAGMA query_only=1" "${mode[@]}" "$DB" "$1"
+  fi
 }
 
 cmd_aw_advance() { need_run; record aw-advance curl -sf -X POST "${AW_URL%/api/0}/__chv/advance"; }
@@ -161,6 +265,9 @@ cmd_watch_start() {
   env $(env | awk -F= '/^COMPUTER_HISTORY_/{printf "-u %s ", $1}') "${ISOLATED[@]}" \
     nohup "$CLI" --db-path "$DB" ingest --aw-url "$AW_URL" --watch >"$log" 2>&1 &
   echo $! >"$STATE/watch.pid"
+  # Wait for the first cycle line here: a separate shell `sleep` can stall in agent harnesses.
+  for _ in $(seq 100); do grep -q 'cycle ' "$log" 2>/dev/null && break; sleep 0.1; done
+  grep -q 'cycle ' "$log" || echo "chv: no cycle line in $log after 10s" >&2
   echo "chv: ingest --watch pid $(cat "$STATE/watch.pid") logging to $log" >&2
 }
 
@@ -179,12 +286,10 @@ cmd_watch_stop() {
 
 cmd_down() {
   need_run
-  local pid
   [ -f "$STATE/watch.pid" ] && cmd_watch_stop
-  pid="$(cat "$STATE/aw.pid")"
-  if ours "$pid"; then kill -TERM "$pid"; for _ in $(seq 50); do ours "$pid" || break; sleep 0.1; done; fi
-  ours "$pid" && die "fake ActivityWatch pid $pid did not exit; state kept at $STATE"
+  stop_aw || die "fake ActivityWatch pid $(cat "$STATE/aw.pid") did not exit; state kept at $STATE"
   cp "$STATE/aw.log" "$EVIDENCE/aw-requests.log" 2>/dev/null || true
+  cp "$STATE/manifest.json" "$EVIDENCE/manifest.json" 2>/dev/null || true
   rm -rf "$STATE"
   echo "chv: run $CHV_RUN torn down; evidence kept in $EVIDENCE" >&2
   ls "$EVIDENCE" >&2
@@ -200,8 +305,9 @@ cmd_runs() {
 }
 
 case "${1:-}" in
+  ""|help|-h|--help) usage ;;
   up) shift; cmd_up "$@" ;;
-  doctor) shift; cmd_doctor ;;
+  doctor) shift; cmd_doctor "$@" ;;
   cli) shift; cmd_cli "$@" ;;
   spool-seed) shift; cmd_spool_seed "$@" ;;
   spool-ls) shift; cmd_spool_ls ;;
@@ -211,5 +317,5 @@ case "${1:-}" in
   watch-stop) shift; cmd_watch_stop ;;
   down) shift; cmd_down ;;
   runs) shift; cmd_runs ;;
-  *) sed -n '2,4p' "$0"; echo "commands: up doctor cli spool-seed spool-ls sql aw-advance watch-start watch-stop down runs"; exit 2 ;;
+  *) die "unknown command '$1'; the commands are: $COMMANDS (chv help describes each)" ;;
 esac

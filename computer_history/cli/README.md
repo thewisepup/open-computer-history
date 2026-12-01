@@ -358,6 +358,7 @@ ends with `spool files kept: ...`.
 ```bash
 computer-history status
 computer-history status --spool-path /tmp/spool   # or $COMPUTER_HISTORY_SPOOL
+computer-history status --json                     # the same report as one JSON object
 ```
 
 ```
@@ -460,6 +461,83 @@ section is one line:
 Capture agent: has not reported yet (no ax-text records stored)
   spool         3 finished files waiting (oldest 2m 30s), 0 in unreadable/  (.../ComputerHistory/spool)
 Screenshots: none stored yet (no screenshot records)
+```
+
+`status --json` prints the same report as one JSON object on stdout (the
+profile line moves to stderr), with the same exit code. Times are UTC ISO
+8601, sizes and durations raw numbers, enum values lowercase names
+(`ok`/`problem`/`unknown`), and every coverage gap carries `"state":
+"unobserved"`. Sections the database cannot answer yet (`sources`,
+`coverage_gaps`, `capture_agent`, `screenshots`, `rows`) are `null`, and a
+database not created yet reads `"state": "missing", "created": false`. Real
+output on a `dev build-db` day dataset with ActivityWatch down, trimmed to
+one entry per list:
+
+```bash
+computer-history status --db-path /tmp/dev/history.db --aw-url http://127.0.0.1:1/api/0 --json
+```
+
+```json
+{
+  "generated_at": "2026-11-26T21:33:32.899417+00:00",
+  "database": {
+    "path": "/tmp/dev/history.db",
+    "state": "ready",
+    "created": true,
+    "size_bytes": 20090880,
+    "wal_bytes": 0,
+    "schema_version": 5,
+    "supported_schema_version": 5,
+    "error": null
+  },
+  "activitywatch": {"url": "http://127.0.0.1:1/api/0", "reachable": false, "sources": null},
+  "watchdog_checks": [
+    {
+      "check": "activitywatch",
+      "state": "unknown",
+      "reason": "unreachable",
+      "last_seen": "2026-11-26T21:33:32.899417+00:00",
+      "detail": "ActivityWatch unreachable at http://127.0.0.1:1/api/0: <urlopen error [Errno 61] Connection refused>",
+      "notified_at": null
+    }
+  ],
+  "sources": [
+    {
+      "source": "aw-web",
+      "observations": 1122,
+      "earliest_started_at": "2026-01-05T16:47:55.918000+00:00",
+      "latest_ended_at": "2026-01-06T01:17:26.337000+00:00",
+      "settled_until": "2026-01-06T08:03:00+00:00",
+      "advanced_at": "2026-01-06T08:03:00+00:00"
+    }
+  ],
+  "coverage_gaps": {
+    "min_gap_seconds": 300,
+    "window_seconds": 86400.0,
+    "sources": [
+      {
+        "source": "aw-web",
+        "span": {"start": "2026-01-05T16:47:55.918000+00:00", "end": "2026-01-06T08:03:00+00:00"},
+        "checkable": true,
+        "gaps": [
+          {
+            "state": "unobserved",
+            "start": "2026-01-05T17:29:15.084000+00:00",
+            "end": "2026-01-05T17:34:44.558000+00:00",
+            "seconds": 329.474
+          }
+        ]
+      }
+    ]
+  },
+  "capture_agent": {"reported": true, "spool": {"waiting": 0, "...": "..."}, "...": "..."},
+  "screenshots": {"reported": true, "...": "..."},
+  "rows": {"observations": 6564, "signals": 6515, "...": "..."},
+  "backups": {"overdue": true, "daily": [], "pre_update": [], "...": "..."},
+  "stable_install": {"this_run": "dev", "...": "..."},
+  "launch_agents": {"error": null, "agents": ["..."]},
+  "stable_watchdog": {"last_run": "...", "findings": ["..."], "stopped": false, "...": "..."}
+}
 ```
 
 ## backfill — one-time history import

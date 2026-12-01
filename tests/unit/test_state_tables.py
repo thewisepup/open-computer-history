@@ -11,9 +11,9 @@ import pytest
 from computer_history.sources.capture_spool.adapter import FILE_STATES, FileState
 from computer_history.sources.ingest_health import (
     STREAK_STATES,
+    HealthFile,
     IngestHealth,
     StreakState,
-    read_health,
     streak_state,
 )
 from computer_history.sources.progress_moves import (
@@ -136,4 +136,4 @@ def test_a_health_file_with_a_streak_but_no_failures_is_refused(tmp_path: Path, 
     doc = {"cycle_at": NOW.isoformat(), "consecutive_failures": 0, field: since}
     path.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(ValueError, match="a failure streak with no failures"):
-        read_health(path)
+        HealthFile(path).read()

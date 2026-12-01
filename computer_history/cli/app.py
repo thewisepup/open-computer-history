@@ -149,6 +149,13 @@ def _spool_path_argument(sub: argparse.ArgumentParser) -> None:
     )
 
 
+def _status_arguments(sub: argparse.ArgumentParser) -> None:
+    _spool_path_argument(sub)
+    sub.add_argument(
+        "--json", action="store_true", help="print the report as one JSON object (UTC ISO times)"
+    )
+
+
 def _ingest_arguments(sub: argparse.ArgumentParser) -> None:
     _spool_path_argument(sub)
     sub.add_argument(
@@ -270,7 +277,7 @@ COMMANDS: dict[str, Command] = {
             "status",
             "Show store and source status.",
             cmd_status,
-            _spool_path_argument,
+            _status_arguments,
             needs_db=True,
             reads_aw=True,
         ),
@@ -403,7 +410,9 @@ def main(
     try:
         args.database = _database(args, command)
     except LiveDatabaseRefused as exc:
-        print(profile_line(running, code, "database refused"), flush=True)
+        print(
+            profile_line(running, code, "database refused"), file=_profile_stream(args), flush=True
+        )
         return _refused(exc)
     if args.database is not None:
         uses = f"database {args.database}"
@@ -411,7 +420,7 @@ def main(
         uses = f"stable install {live_folder()}"
     elif args.command == "dev" and args.dev_command == "build-db":
         uses = f"output {args.out}"
-    print(profile_line(running, code, uses), file=_profile_stream(args.command), flush=True)
+    print(profile_line(running, code, uses), file=_profile_stream(args), flush=True)
     try:
         if not _changes_the_install(args, command):
             return command.run(args)
@@ -443,9 +452,12 @@ def _database(args: argparse.Namespace, command: Command) -> Path | None:
     return None
 
 
-def _profile_stream(command: str) -> TextIO:
-    """stderr for logs, whose stdout is the records themselves (raw JSON lines with --json)."""
-    return sys.stderr if command == "logs" else sys.stdout
+def _profile_stream(args: argparse.Namespace) -> TextIO:
+    """stderr for logs, whose stdout is its records, and for status --json, whose stdout is one
+    JSON object."""
+    if args.command == "logs" or (args.command == "status" and args.json):
+        return sys.stderr
+    return sys.stdout
 
 
 def _refused(exc: LiveDatabaseRefused) -> int:

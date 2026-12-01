@@ -282,6 +282,22 @@ _Avoid_: Reclassify, refresh
 The one-time re-label of every uncorrected block when the user adds their first work type.
 _Avoid_: Backfill
 
+**Spend cap**:
+The most the classifier may spend on the model: $20 a calendar month, with a $2 limit on any one day. At either limit classification stops until the next day or month; nothing already labelled is lost.
+_Avoid_: Budget (the planned spend), quota, rate limit
+
+**Labelled window**:
+A classification window carrying the project and work type a person checked by hand, used to score models against. Real labelled windows come from the user's own history; synthetic ones are written for other kinds of work and audited.
+_Avoid_: Gold, golden set, ground truth (the manifest is a synthetic dataset's truth)
+
+**Planted check**:
+A deliberately wrong suggested label hidden among labelled windows under review, to measure whether the reviewer is catching mistakes or only accepting.
+_Avoid_: Honeypot, trap, canary
+
+**Hidden project**:
+A real project left out of the list a model is given during an eval, so its windows test whether the model says no listed project fits.
+_Avoid_: Held-out project, unknown project
+
 ### Review
 
 **Weekly review**:

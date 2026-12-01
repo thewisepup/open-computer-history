@@ -23,6 +23,12 @@ summaries.
 - `computer_history/synthetic/` — synthetic datasets: a persona's timeline,
   rendered per source and built through the real backfill and poll, with a
   manifest of true answers that tests check against.
+- `.claude/skills/verify-computer-history/scripts/chv` — the CLI for
+  driving the real app: `up` starts an isolated run (its own database, spool
+  and fake ActivityWatch), then `doctor`, `cli <command>`, `spool-seed`,
+  `sql`, `down`; a whole session takes a few seconds. Use it to prove or
+  debug a change to `ingest`, `status`, `backfill`, `rebuild-signals`,
+  `backup`, `restore` or `logs` end to end; the `verify-computer-history` skill has the commands.
 - `capture-agent/` — the signed Swift capture agent macOS starts at login;
   its README has the build, install, test and log commands, and the spool
   record format.
@@ -46,8 +52,8 @@ summaries.
 
 ```bash
 brew install gitleaks uv
-/opt/homebrew/bin/python3.12 -m venv .venv
-.venv/bin/python -m pip install -e '.[test,dev]'
+uv venv --seed --python /opt/homebrew/bin/python3.12 .venv
+uv pip install --python .venv/bin/python -e '.[test,dev]'
 git config core.hooksPath .githooks
 ```
 
@@ -68,7 +74,7 @@ computer_history tests` and `pyright --pythonpath .venv/bin/python` (strict on
 it resolves imports against whatever `python` is first on `PATH`) must pass,
 each run as `.venv/bin/python -m <tool>`. In a worktree, use
 `"$(scripts/venv-python)"` instead: it creates the worktree's own `.venv` on
-first use (about a minute), since the main checkout's venv imports the main
+first use (a few seconds, with uv), since the main checkout's venv imports the main
 checkout's source. `docs/agents/checks.md` lists what the pre-commit hook and
 each CI job run, which checks `main` requires, and where a new check belongs.
 
@@ -121,11 +127,13 @@ capture-agent/scripts/e2e.sh    # scripted agent session -> spool -> ingest -> s
   Anything else that runs the code on made-up data passes its own `--db-path`
   and `--spool-path`.
 - Coding agents never write to or run commands against the live data folder
-  either. `.claude/hooks/guard-live-data.py` blocks Bash and edit calls that
-  name it, and Bash calls that run a bare `computer-history` (the stable
-  install, on live data: use `.venv/bin/computer-history`); it guards against
-  accidents and is not a security boundary. When it
-  blocks a call Brandon asked for, tell him and let him run it himself.
+  either, except the stable install's read-only `status` and `logs`.
+  `.claude/hooks/guard-live-data.py` blocks Bash and edit calls that name the
+  folder, and Bash calls that run a bare `computer-history` (the stable
+  install, on live data) for any other command: use
+  `.venv/bin/computer-history`. It guards against accidents and is not a
+  security boundary. When it blocks a call Brandon asked for, tell him and let
+  him run it himself.
 - Raw observations are immutable; signals are derived and rebuildable.
 - Read-only toward ActivityWatch.
 - Coverage gaps are reported as "unobserved", never assumed idle.
@@ -134,6 +142,22 @@ capture-agent/scripts/e2e.sh    # scripted agent session -> spool -> ingest -> s
 - Never commit API keys or org IDs.
 - Commit subjects are plain descriptions with no ticket or milestone prefix
   (`.githooks/commit-msg` refuses one).
+
+## Debugging with status and logs
+
+The binary picks the data; the commands are the same:
+
+```bash
+computer-history status                          # stable, live data: what is recording right now
+computer-history logs --since 3h --level warning # stable's own log
+.venv/bin/computer-history dev snapshot          # copy the live database into dev
+.venv/bin/computer-history status                # dev: the snapshot copy
+.venv/bin/computer-history status --db-path /tmp/x/history.db   # a synthetic dataset
+```
+
+Stable runs the released commit, so a flag added on a branch reaches it only
+after the next update. Output from live data holds real titles and URLs:
+quote only what the debugging needs.
 
 ## Synthetic datasets
 
@@ -171,7 +195,7 @@ alone: the CLI README's `dev perf` section.
 
 ### Issue tracker
 
-Issues live in GitHub Issues for `thewisepup/computer-history` (via the `gh` CLI). See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues for `thewisepup/open-computer-history` (via the `gh` CLI). See `docs/agents/issue-tracker.md`.
 
 ### Pull requests
 

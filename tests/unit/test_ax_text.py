@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from cli_output import PinNow
 from db_states import stored_progress
 from fake_aw import FakeAW
 from hypothesis import example, given
@@ -638,8 +639,9 @@ def test_the_spool_path_is_the_flag_then_the_env_var_then_beside_the_database(
 
 
 @pytest.fixture
-def cli_aw(monkeypatch: pytest.MonkeyPatch):
+def cli_aw(monkeypatch: pytest.MonkeyPatch, pin_now: PinNow):
     monkeypatch.delenv(SPOOL_ENV_VAR, raising=False)
+    pin_now(NOW)
 
     def install(fake: FakeAW) -> None:
         monkeypatch.setattr(cli_ingest, "AWClient", lambda *args, **kwargs: fake)
@@ -650,7 +652,7 @@ def cli_aw(monkeypatch: pytest.MonkeyPatch):
 def test_cli_ingest_reads_the_spool_beside_the_database(
     capsys: pytest.CaptureFixture[str], cli_aw, tmp_path: Path
 ) -> None:
-    cli_aw(healthy_aw(datetime.now(UTC)))
+    cli_aw(healthy_aw())
     db_path = tmp_path / "history.db"
     (tmp_path / "spool").mkdir()
     write_file(tmp_path / "spool", file_name(1), FIXTURE_LINES)
@@ -678,7 +680,7 @@ def test_cli_ingest_honors_the_spool_flag_and_prints_rejected_records(
     cli_aw,
     tmp_path: Path,
 ) -> None:
-    cli_aw(healthy_aw(datetime.now(UTC)))
+    cli_aw(healthy_aw())
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     write_file(elsewhere, file_name(1), [record(1, T0), record(2, T0, timed_out="no"), "{broken"])
@@ -749,7 +751,7 @@ def test_cli_ingest_with_a_bug_in_activitywatch_still_stores_the_spool(
 def test_cli_ingest_with_an_unlistable_spool_gives_the_spool_hint(
     capsys: pytest.CaptureFixture[str], cli_aw, tmp_path: Path
 ) -> None:
-    cli_aw(healthy_aw(datetime.now(UTC)))
+    cli_aw(healthy_aw())
     (tmp_path / "spool").write_text("not a folder")
 
     code = cli.main(["--db-path", str(tmp_path / "h.db"), "ingest"])

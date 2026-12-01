@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from cli_output import RunCli, live_check, status_out
+from cli_output import PinNow, RunCli, live_check, status_out
 from fake_aw import FakeAW
 from projectors import AW
 from spool_records import spool_line
@@ -661,8 +661,9 @@ def test_coverage_stops_at_stored_progress_while_the_spool_holds_records(
 
 
 @pytest.fixture
-def status_aw(monkeypatch: pytest.MonkeyPatch):
+def status_aw(monkeypatch: pytest.MonkeyPatch, pin_now: PinNow):
     monkeypatch.delenv(SPOOL_ENV_VAR, raising=False)
+    pin_now(NOW)
 
     def install(fake: FakeAW) -> None:
         monkeypatch.setattr(cli_status, "AWClient", lambda *args, **kwargs: fake)
@@ -681,9 +682,8 @@ def test_status_before_the_agent_reports(run: RunCli, status_aw, db_path: Path) 
 
 
 def test_status_reports_every_capture_agent_line(run: RunCli, status_aw, db_path: Path) -> None:
-    now = datetime.now(UTC)
-    local_midnight = now.astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
-    times = [max(now - timedelta(seconds=90 - i * 10), local_midnight) for i in range(4)]
+    local_midnight = NOW.astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    times = [max(NOW - timedelta(seconds=90 - i * 10), local_midnight) for i in range(4)]
     conn = connect(db_path)
     store_records(
         conn,
@@ -697,10 +697,10 @@ def test_status_reports_every_capture_agent_line(run: RunCli, status_aw, db_path
     conn.close()
     spool = db_path.parent / "spool"
     (spool / UNREADABLE_FOLDER).mkdir(parents=True)
-    touch(spool / finished_name(now - timedelta(minutes=3)), now - timedelta(minutes=3))
-    touch(spool / finished_name(now - timedelta(minutes=2)), now - timedelta(minutes=2))
-    touch(spool / "open.part", now, spool_line(9, now, kind=EXCLUDED_KIND) + "\n")
-    touch(spool / UNREADABLE_FOLDER / "bad.jsonl", now)
+    touch(spool / finished_name(NOW - timedelta(minutes=3)), NOW - timedelta(minutes=3))
+    touch(spool / finished_name(NOW - timedelta(minutes=2)), NOW - timedelta(minutes=2))
+    touch(spool / "open.part", NOW, spool_line(9, NOW, kind=EXCLUDED_KIND) + "\n")
+    touch(spool / UNREADABLE_FOLDER / "bad.jsonl", NOW)
     status_aw(FakeAW({}))
 
     out = status_out(run, "--db-path", str(db_path))
@@ -724,12 +724,12 @@ def test_status_shows_a_file_named_after_now_as_ahead(
     run: RunCli, status_aw, db_path: Path
 ) -> None:
     conn = connect(db_path)
-    store_records(conn, [spool_line(1, datetime.now(UTC) - timedelta(minutes=1))])
+    store_records(conn, [spool_line(1, NOW - timedelta(minutes=1))])
     conn.close()
     spool = db_path.parent / "spool"
     spool.mkdir()
-    later = datetime.now(UTC) + timedelta(hours=2)
-    touch(spool / finished_name(later), datetime.now(UTC))
+    later = NOW + timedelta(hours=2)
+    touch(spool / finished_name(later), NOW)
     status_aw(FakeAW({}))
     out = status_out(run, "--db-path", str(db_path))
     assert re.search(r"1 finished file waiting \(oldest (1h 59m|2h) ahead of now\)", out)
@@ -739,7 +739,7 @@ def test_status_reads_the_spool_flag(run: RunCli, status_aw, db_path: Path, tmp_
     connect(db_path).close()
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    touch(elsewhere / finished_name(datetime.now(UTC)), datetime.now(UTC))
+    touch(elsewhere / finished_name(NOW), NOW)
     status_aw(FakeAW({}))
     out = status_out(run, "--db-path", str(db_path), "--spool-path", str(elsewhere))
     assert re.search(rf"1 finished file waiting .*\({re.escape(str(elsewhere))}\)", out)
@@ -748,11 +748,10 @@ def test_status_reads_the_spool_flag(run: RunCli, status_aw, db_path: Path, tmp_
 def test_status_reports_paused_and_unobserved_capture_gaps(
     run: RunCli, status_aw, db_path: Path
 ) -> None:
-    now = datetime.now(UTC)
     conn = connect(db_path)
-    store_records(conn, [spool_line(i, now - timedelta(minutes=90 - i / 2)) for i in range(20)])
-    store_afk(conn, [(now - timedelta(minutes=90), now - timedelta(minutes=30), "not-afk")])
-    store_records(conn, [spool_line(99, now - timedelta(minutes=20), kind=PAUSED_KIND)])
+    store_records(conn, [spool_line(i, NOW - timedelta(minutes=90 - i / 2)) for i in range(20)])
+    store_afk(conn, [(NOW - timedelta(minutes=90), NOW - timedelta(minutes=30), "not-afk")])
+    store_records(conn, [spool_line(99, NOW - timedelta(minutes=20), kind=PAUSED_KIND)])
     conn.close()
     status_aw(FakeAW({}))
 
@@ -771,24 +770,23 @@ def test_status_reports_paused_and_unobserved_capture_gaps(
 def test_status_counts_a_sleep_and_reports_no_gap_for_it(
     run: RunCli, status_aw, db_path: Path
 ) -> None:
-    now = datetime.now(UTC)
 
     def ago(minutes: float) -> datetime:
-        return now - timedelta(minutes=minutes)
+        return NOW - timedelta(minutes=minutes)
 
     awake = [ago(60 - i / 2) for i in range(20)] + [ago(20 - i / 2) for i in range(39)]
     conn = connect(db_path)
     store_records(conn, [spool_line(i, when) for i, when in enumerate(awake)])
     store_records(conn, [spool_line(98, ago(50), kind=SLEPT_KIND)])
     store_records(conn, [spool_line(99, ago(20), kind=WOKE_KIND)])
-    store_afk(conn, [(ago(60), ago(50), "not-afk"), (ago(20), now, "not-afk")])
+    store_afk(conn, [(ago(60), ago(50), "not-afk"), (ago(20), NOW, "not-afk")])
     conn.close()
     status_aw(FakeAW({}))
 
     out = status_out(run, "--db-path", str(db_path))
 
     assert "not paused or asleep):\n  ax-text: no gaps since " in out
-    midnight = now.astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    midnight = NOW.astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
     captures = sum(when >= midnight for when in awake)
     slept, woke = int(ago(50) >= midnight), int(ago(20) >= midnight)
     assert re.search(rf"today\s+{captures} captures stored, .*, {slept} slept, {woke} woke\n", out)
@@ -798,8 +796,7 @@ def test_status_counts_a_sleep_and_reports_no_gap_for_it(
 def test_status_reports_app_agreement_with_names_only(
     run: RunCli, status_aw, db_path: Path
 ) -> None:
-    now = datetime.now(UTC)
-    minutes = [now - timedelta(minutes=50 - i) for i in range(10)]
+    minutes = [NOW - timedelta(minutes=50 - i) for i in range(10)]
     apps = ["Cursor"] * 5 + ["Notes"] * 3 + ["Mail", "Slack"]
     conn = connect(db_path)
     store_records(
@@ -828,8 +825,8 @@ def test_status_without_window_data_cannot_judge_app_agreement(
     run: RunCli, status_aw, db_path: Path
 ) -> None:
     conn = connect(db_path)
-    store_records(conn, [spool_line(1, datetime.now(UTC) - timedelta(minutes=5))])
-    store_records(conn, [spool_line(2, datetime.now(UTC) - timedelta(minutes=4))])
+    store_records(conn, [spool_line(1, NOW - timedelta(minutes=5))])
+    store_records(conn, [spool_line(2, NOW - timedelta(minutes=4))])
     conn.close()
     status_aw(FakeAW({}))
     out = status_out(run, "--db-path", str(db_path))
@@ -839,11 +836,10 @@ def test_status_without_window_data_cannot_judge_app_agreement(
 def test_status_tells_window_data_far_from_every_capture_apart(
     run: RunCli, status_aw, db_path: Path
 ) -> None:
-    now = datetime.now(UTC)
     conn = connect(db_path)
-    store_records(conn, [spool_line(1, now - timedelta(minutes=50))])
-    store_records(conn, [spool_line(2, now - timedelta(minutes=5))])
-    store_window(conn, [(now - timedelta(minutes=40), now - timedelta(minutes=30), "Cursor")])
+    store_records(conn, [spool_line(1, NOW - timedelta(minutes=50))])
+    store_records(conn, [spool_line(2, NOW - timedelta(minutes=5))])
+    store_window(conn, [(NOW - timedelta(minutes=40), NOW - timedelta(minutes=30), "Cursor")])
     conn.close()
     status_aw(FakeAW({}))
     out = status_out(run, "--db-path", str(db_path))

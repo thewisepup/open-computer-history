@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from cli_output import PinNow
 from fake_aw import FakeAW
 
 from computer_history import cli
@@ -19,6 +20,7 @@ WEB_BUCKET = "aw-watcher-web-chrome"
 HELD_TITLE = "Draft: offer letter for Jordan"
 AW_TITLES = ["Q3 salaries.xlsx", "Inbox (3) - private@example.com", HELD_TITLE]
 SECRET_URL = "https://bank.example.com/accounts/4417"
+NOW = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
 
 
 def captured_text() -> set[str]:
@@ -46,10 +48,15 @@ def ingest_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *flags: str) ->
     (spool / "20261118T090000.000Z.jsonl").write_text(
         "\n".join([*FIXTURE_LINES, json.dumps(bad), "{broken"]) + "\n", encoding="utf-8"
     )
-    fake = aw_with_titles(datetime.now(UTC))
+    fake = aw_with_titles(NOW)
     monkeypatch.setattr(cli_ingest, "AWClient", lambda *args, **kwargs: fake)
     db = tmp_path / "history.db"
     cli.main([*flags, "--db-path", str(db), "ingest", "--spool-path", str(spool)])
+
+
+@pytest.fixture(autouse=True)
+def fixed_now(pin_now: PinNow) -> None:
+    pin_now(NOW)
 
 
 def leaks(records: list[dict[str, object]]) -> list[tuple[str, str]]:

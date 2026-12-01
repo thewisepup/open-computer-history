@@ -3,9 +3,9 @@ from __future__ import annotations
 import argparse
 import sqlite3
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 
+from computer_history.cli import formatting
 from computer_history.cli.db import db_busy_hint, store_unavailable
 from computer_history.cli.formatting import duration, plural, when
 from computer_history.cli.sources import source_failed
@@ -33,7 +33,7 @@ from computer_history.store import (
 def cmd_backfill(args: argparse.Namespace) -> int:
     db_path: Path = args.database
     source = ActivityWatch(AWClient(args.aw_url))
-    now = datetime.now(UTC)
+    now = formatting.utc_now()
     if args.start is not None and args.end is not None and args.start >= args.end:
         print("--start must be before --end", file=sys.stderr)
         return 2
@@ -67,7 +67,14 @@ def cmd_backfill(args: argparse.Namespace) -> int:
 def _backfill(
     conn: sqlite3.Connection, source: ActivityWatch, plans: list[BackfillPlan], db_path: Path
 ) -> int:
-    run = run_backfill(conn, source, plans, on_chunk=_print_chunk, on_stream=_print_done)
+    run = run_backfill(
+        conn,
+        source,
+        plans,
+        clock=formatting.utc_now,
+        on_chunk=_print_chunk,
+        on_stream=_print_done,
+    )
     if run.ok:
         print()
         _print_backfill_totals(run.results)

@@ -49,7 +49,7 @@ from computer_history.store import (
 )
 from computer_history.watchdog import Check
 
-NOW = datetime(2026, 11, 18, 18, 0, tzinfo=UTC)
+NOW = datetime(2026, 11, 18, 18, 20, tzinfo=UTC)
 DAY_START = datetime(2026, 11, 18, 8, 0, tzinfo=UTC)
 HOST = "test-host.local"
 AFK_BUCKET = f"aw-watcher-afk_{HOST}"

@@ -401,6 +401,31 @@ def test_rollback_with_no_record_of_the_agent_says_its_build_is_unknown(
     assert out[3] == "  agent         left as it is (its build unknown)"
 
 
+def test_rollback_and_status_name_a_corrupt_record_of_the_agent(
+    run: RunCli, layout: Layout
+) -> None:
+    assert (
+        run(
+            stable_code(layout), "update", host=updating(layout, completes_a_cycle(health(layout)))
+        )[0]
+        == 0
+    )
+    layout.installed_agent.write_text("[]\n")
+    host = FakeHost(loaded=[BACKEND.label])
+
+    code, out, err = run(stable_code(layout), "rollback", host=host)
+
+    assert code == 0, err
+    assert out[3] == "  agent         left as it is (its build unknown)"
+    assert f"  warning: {layout.installed_agent} is corrupt (TypeError(" in out[-1]
+    assert out[-1].endswith("), so the installed agent's build is unknown")
+    _, out, _ = run(stable_code(layout), *STATUS, host=host)
+    [agent] = [line for line in section(out, INSTALL) if line.startswith("  agent ")]
+    assert agent.startswith(
+        f"  agent         built from unknown ({layout.installed_agent} is corrupt"
+    )
+
+
 def test_status_skips_update_log_lines_whose_action_it_does_not_know(
     run: RunCli, layout: Layout
 ) -> None:

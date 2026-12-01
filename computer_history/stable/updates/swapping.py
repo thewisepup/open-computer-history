@@ -7,6 +7,7 @@ from pathlib import Path
 
 from computer_history.host import AgentNotUnregistered, Host, HostError
 from computer_history.stable.capture_agent import (
+    InstalledAgent,
     carried_agent,
     installed_agent,
     keep_installed_app,
@@ -58,7 +59,7 @@ def swap_agent(host: Host, layout: Layout, prepared: Prepared) -> AgentSwap:
         problems = [
             f"the installed capture agent could not be unregistered, so it keeps running: {exc}"
         ]
-        if installed is not None:
+        if isinstance(installed, InstalledAgent):
             record_installed_agent_or_note(
                 layout, installed.built_from, installed.installed_at, problems
             )

@@ -8,7 +8,7 @@ from datetime import datetime
 
 from computer_history.host import Host, HostError
 from computer_history.stable.backups import pre_update_backup_of
-from computer_history.stable.capture_agent import installed_agent
+from computer_history.stable.capture_agent import InstalledAgent, installed_agent
 from computer_history.stable.launch_agents import BACKEND, load_agent
 from computer_history.stable.layout import NOTHING_CHANGED, Layout
 from computer_history.stable.update_log import UpdateAction, UpdateLogEntry, append_or_note
@@ -70,7 +70,11 @@ def rollback(
     entry = UpdateLogEntry(now(), UpdateAction.ROLLED_BACK, current.name, previous.name)
     append_or_note(layout.update_log, entry, problems)
     agent = installed_agent(layout)
-    built_from = None if agent is None else agent.built_from
+    built_from = None
+    if isinstance(agent, InstalledAgent):
+        built_from = agent.built_from
+    elif agent is not None:
+        problems.append(f"{agent.error}, so the installed agent's build is unknown")
     return RollbackReport(previous.name, current.name, built_from, tuple(problems))
 
 

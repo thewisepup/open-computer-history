@@ -125,12 +125,14 @@ def update(
         prepared = prepare(host, layout, commit, old, now=now, sleep=sleep)
         run = UpdateRun(host, layout, commit, search.skipped, prepared, now, sleep, monotonic)
         first = _switch(run, last_cycle, wait_seconds)
+    noted = _record_problems(prepared)
     if first.problem is not None:
         with _signals_deferred() as deferred:
             report = _fell_back(run, first.problem, first.interrupted)
+        report = replace(report, problems=(*noted, *report.problems))
         return replace(report, interrupted=True) if deferred else report
     with _signals_deferred() as deferred:
-        problems = _release_hold(prepared)
+        problems = noted + _release_hold(prepared)
         swap = swap_agent(host, layout, prepared) if prepared.agent.changed else None
     interrupted = bool(deferred)
     if swap is None:
@@ -163,6 +165,13 @@ def _fell_back(run: UpdateRun, problem: str, interrupted: bool) -> UpdateReport:
         interrupted=interrupted,
         problems=fell_back.problems,
     )
+
+
+def _record_problems(prepared: Prepared) -> list[str]:
+    unreadable = prepared.agent.unreadable_record
+    if unreadable is None:
+        return []
+    return [f"{unreadable}, so the capture agent's source was taken as changed"]
 
 
 def _release_hold(prepared: Prepared) -> list[str]:

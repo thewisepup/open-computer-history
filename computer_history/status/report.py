@@ -25,6 +25,7 @@ from computer_history.stable import (
     InstalledAgent,
     InstalledVersion,
     Layout,
+    UnreadableAgentRecord,
     UpdateLogEntry,
     agent_statuses,
     backup_inventory,
@@ -94,7 +95,8 @@ class StoreDetails:
 
 @dataclass(frozen=True)
 class InstallDetails:
-    """The stable install's current and previous versions, its agent, and its update log."""
+    """The stable install's current and previous versions, its agent and why its record could not
+    be read, and its update log."""
 
     current: InstalledVersion | None
     previous: InstalledVersion | None
@@ -102,6 +104,7 @@ class InstallDetails:
     agent_fallback: UpdateLogEntry | None
     last_update: UpdateLogEntry | None
     update_log_error: str | None = None
+    agent_record_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -244,13 +247,17 @@ def _install(layout: Layout) -> InstallDetails:
         last, error = last_update_log_entry(layout.update_log), None
     except (OSError, ValueError) as exc:
         last, error = None, str(exc)
+    agent, record_error = installed_agent(layout), None
+    if isinstance(agent, UnreadableAgentRecord):
+        agent, record_error = None, agent.error
     return InstallDetails(
         pointed(layout.current),
         pointed(layout.previous),
-        installed_agent(layout),
+        agent,
         fallback,
         last,
         error,
+        record_error,
     )
 
 

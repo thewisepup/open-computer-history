@@ -50,7 +50,9 @@ from computer_history.stable import (
     AGENT_ACTIVE_SECONDS,
     AGENT_WAIT_SECONDS,
     BACKEND,
+    InstalledAgent,
     Layout,
+    UnreadableAgentRecord,
     installed_agent,
     record_installed_agent,
     version_name,
@@ -149,12 +151,15 @@ def installs(host: FakeHost) -> list[str]:
     return [label for call, label in host.calls if call == "install_agent"]
 
 
-def test_an_installed_agent_record_nested_past_the_parser_limit_reads_as_unknown(
+def test_an_installed_agent_record_nested_past_the_parser_limit_reads_as_corrupt(
     layout: Layout,
 ) -> None:
     layout.installed_agent.write_text("[" * 100_000)
 
-    assert installed_agent(layout) is None
+    found = installed_agent(layout)
+
+    assert isinstance(found, UnreadableAgentRecord)
+    assert found.error.startswith(f"{layout.installed_agent} is corrupt (RecursionError(")
 
 
 def test_a_record_from_the_new_agent_verifies_it_and_the_update_line_says_so(
@@ -169,7 +174,7 @@ def test_a_record_from_the_new_agent_verifies_it_and_the_update_line_says_so(
     assert agent_line(out) == "  agent         updated and verified: the new capture agent records"
     assert agent_built_from(layout.capture_agent_app) == NEWER
     found = installed_agent(layout)
-    assert found is not None and found.built_from == NEWER
+    assert isinstance(found, InstalledAgent) and found.built_from == NEWER
     assert installs(host) == [str(layout.agent_app(layout.versions / NEW))]
     assert host.notifications == []
     (entry,) = log_lines(layout)
@@ -222,7 +227,7 @@ def test_a_failed_copy_of_the_installed_app_leaves_it_running_and_the_old_copy_a
     (updated,) = log_lines(layout)
     assert (updated["action"], updated["agent"]) == ("updated", "not swapped")
     found = installed_agent(layout)
-    assert found is not None and found.built_from == OLDER
+    assert isinstance(found, InstalledAgent) and found.built_from == OLDER
     assert agent_built_from(layout.agent_app(old_folder)) == OLDEST
     assert not (layout.agent_app(old_folder) / "Contents" / "Resources").exists()
     assert layout.agent_commit(old_folder).read_text() == f"{OLDEST}\n"
@@ -248,7 +253,7 @@ def test_an_installed_agent_that_cannot_be_unregistered_is_left_running_and_not_
     ]
     assert agent_built_from(layout.capture_agent_app) == OLDER
     found = installed_agent(layout)
-    assert found is not None and found.built_from == OLDER
+    assert isinstance(found, InstalledAgent) and found.built_from == OLDER
     assert host.notifications == []
 
 
@@ -338,7 +343,7 @@ def test_a_record_written_while_launchd_is_still_checking_the_agent_verifies_it(
     assert code == 0, err
     assert agent_line(out) == "  agent         updated and verified: the new capture agent records"
     found = installed_agent(layout)
-    assert found is not None and found.installed_at == START
+    assert isinstance(found, InstalledAgent) and found.installed_at == START
 
 
 def test_the_check_reads_the_stable_spool_whatever_the_shell_sets(
@@ -499,7 +504,7 @@ def test_a_silent_agent_while_active_falls_back_to_the_old_app_and_keeps_the_new
     assert agent_built_from(layout.agent_app(new_folder)) == OLDER
     assert layout.agent_commit(new_folder).read_text() == f"{OLDER}\n"
     found = installed_agent(layout)
-    assert found is not None and found.built_from == OLDER
+    assert isinstance(found, InstalledAgent) and found.built_from == OLDER
     assert installs(host) == [
         str(layout.agent_app(layout.versions / NEW)),
         str(layout.agent_app(layout.versions / OLD)),

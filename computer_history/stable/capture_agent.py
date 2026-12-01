@@ -21,28 +21,44 @@ class InstalledAgent:
 
 
 @dataclass(frozen=True)
+class UnreadableAgentRecord:
+    """The installed agent's record could not be read, and why."""
+
+    error: str
+
+
+@dataclass(frozen=True)
 class AgentPlan:
-    """The commit the new version's agent app comes from, and the app to copy if unchanged."""
+    """The commit the new version's agent app comes from, the app to copy if unchanged, and why the
+    installed agent's record could not be read, if it could not."""
 
     built_from: str
     copy_from: Path | None = None
+    unreadable_record: str | None = None
 
     @property
     def changed(self) -> bool:
         return self.copy_from is None
 
 
-def installed_agent(layout: Layout) -> InstalledAgent | None:
-    """The installed agent's record, or None when it is missing or unreadable or its app is gone."""
+def installed_agent(layout: Layout) -> InstalledAgent | UnreadableAgentRecord | None:
+    """The installed agent's record, None when it or the agent's app is missing, or why it could
+    not be read."""
     if not layout.capture_agent_app.is_dir():
         return None
     try:
-        data = json.loads(layout.installed_agent.read_text(encoding="utf-8"))
+        text = layout.installed_agent.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return UnreadableAgentRecord(f"{layout.installed_agent} could not be read ({exc})")
+    try:
+        data = json.loads(text)
         return InstalledAgent(
             str(data["built_from"]), datetime.fromisoformat(str(data["installed_at"]))
         )
-    except (OSError, ValueError, KeyError, TypeError, RecursionError):
-        return None
+    except (ValueError, KeyError, TypeError, RecursionError) as exc:
+        return UnreadableAgentRecord(f"{layout.installed_agent} is corrupt ({exc!r})")
 
 
 def record_installed_agent(layout: Layout, built_from: str, installed_at: datetime) -> None:
@@ -69,6 +85,8 @@ def plan_agent(host: Host, layout: Layout, commit: str, old: InstalledVersion) -
     installed = installed_agent(layout)
     if installed is None:
         return AgentPlan(commit)
+    if isinstance(installed, UnreadableAgentRecord):
+        return AgentPlan(commit, unreadable_record=installed.error)
     built_from = installed.built_from
     if built_from != commit and host.agent_tree(commit) != host.agent_tree(built_from):
         return AgentPlan(commit)
@@ -102,7 +120,7 @@ def keep_installed_app(layout: Layout, version: Path) -> None:
     """Copy the app at the agent's fixed path into a version folder, noting its commit when known,
     unless the folder already carries that app."""
     installed = installed_agent(layout)
-    built_from = None if installed is None else installed.built_from
+    built_from = installed.built_from if isinstance(installed, InstalledAgent) else None
     if built_from is not None and _note(layout, version) == built_from:
         return
     if not layout.capture_agent_app.is_dir():

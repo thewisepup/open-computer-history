@@ -89,16 +89,9 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with:
-          python-version: "3.12"
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          enable-cache: false
-      - run: uv pip install --system -e '.[test,dev]'
-      - run: python -m unittest -q
+      - run: echo "Placeholder for the deleted POC suite; docs/agents/checks.md says when it goes."
 
   typecheck:
     needs: changes

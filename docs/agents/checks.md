@@ -6,10 +6,11 @@ earliest stage it fits; move it later when it outgrows that stage.
 | Stage | Runs | Budget | Holds |
 |---|---|---|---|
 | Pre-commit hook (`.githooks/pre-commit`) | on every commit, on your machine | seconds; nothing enforces it. A slow unit test is made faster; a test that builds a dataset goes in `tests/data/` | gitleaks on the staged changes, ruff check and format, `pytest -n 4 tests/unit`, pyright. Beside it, `.githooks/commit-msg` refuses a ticket or milestone prefix on the subject |
-| Pull request CI (`.github/workflows/ci.yml`) | on every pull request and push to `main` | about 20 min per job | `lint`: ruff check and ruff format --check. `unit`: `pytest -n auto tests/unit`, with its temporary files on tmpfs (`/dev/shm`). `data`: `pytest -n auto --dist worksteal tests/data`, one pytest-xdist worker per core. `poc`: the POC suite (`python -m unittest`). `secrets`: gitleaks on the history. `typecheck`: pyright (`computer_history` strict, `tests` standard). `perf`: the performance gate on day and month datasets (the CLI README's `dev perf` section), its scratch on tmpfs. `changes`: decides which of the others a pull request's diff reaches (see below). `macos-capture-agent-tests`: the Swift tests and a release build of the app bundle, signed ad hoc. `macos-capture-agent-e2e`: the end-to-end check through the real agent |
+| Pull request CI (`.github/workflows/ci.yml`) | on every pull request and push to `main` | about 20 min per job | `lint`: ruff check and ruff format --check. `unit`: `pytest -n auto tests/unit`, with its temporary files on tmpfs (`/dev/shm`). `data`: `pytest -n auto --dist worksteal tests/data`, one pytest-xdist worker per core. `poc`: a placeholder that only reports success, since the POC is deleted (see below the table). `secrets`: gitleaks on the history. `typecheck`: pyright (`computer_history` strict, `tests` standard). `perf`: the performance gate on day and month datasets (the CLI README's `dev perf` section), its scratch on tmpfs. `changes`: decides which of the others a pull request's diff reaches (see below). `macos-capture-agent-tests`: the Swift tests and a release build of the app bundle, signed ad hoc. `macos-capture-agent-e2e`: the end-to-end check through the real agent |
 | Nightly (`.github/workflows/nightly.yml`) | once a day, and on demand | hours | `perf`: the gate on year and heavy-year datasets. |
 
-`main` requires `lint`, `unit`, `data`, `poc`, `secrets`, `macos-capture-agent-tests` and `macos-capture-agent-e2e` to pass before a merge.
+`main` requires `lint`, `unit`, `data`, `secrets`, `macos-capture-agent-tests` and `macos-capture-agent-e2e` to pass before a merge.
+The branch ruleset still requires `poc` too, and so does the release gate of a stable install from before the POC's deletion: the placeholder stays until the stable install has updated past that commit and the ruleset no longer requires it.
 `typecheck` is required on pull requests too; the release gate leaves it out.
 Push to `main` reruns pull request CI; there is no separate main-only stage.
 `scripts/check-changed` (AGENTS.md, "Setup and checks") is a helper for
@@ -26,7 +27,7 @@ that commit.
 | Jobs | Skipped when every changed path is |
 |---|---|
 | `lint`, `unit`, `data`, `poc`, `typecheck`, `perf` | Markdown, an image or `.scratch/`, except the docs a test reads (`READ_BY_TESTS`: `docs/DESIGN.md`, `docs/agents/checks.md`) |
-| `macos-capture-agent-e2e` | Markdown, an image or `.scratch/` (test-read docs included), or off the agent -> spool -> ingest -> signals -> status path (`OFF_THE_E2E_PATH`: CLI commands the e2e never runs, `tests/unit/`, most of `tests/data/`, the POC, `.claude/`, `formal/`, ...). `stable/`, `host/` and `watchdog/` stay on it: the e2e is the one run of the real host adapter |
+| `macos-capture-agent-e2e` | Markdown, an image or `.scratch/` (test-read docs included), or off the agent -> spool -> ingest -> signals -> status path (`OFF_THE_E2E_PATH`: CLI commands the e2e never runs, `tests/unit/`, most of `tests/data/`, `.claude/`, `formal/`, ...). `stable/`, `host/` and `watchdog/` stay on it: the e2e is the one run of the real host adapter |
 | `macos-capture-agent-tests` | outside `capture-agent/` and `fixtures/spool/`, and neither `ci.yml` nor `scripts/ci-changes` |
 
 `secrets` always runs. A skipped job counts as passed for the merge rule.

@@ -176,8 +176,6 @@ this way.
 
 - The Swift capture agent: `capture-agent/scripts/e2e.sh` drives a scripted
   agent session into a temp spool and ingests it (needs `swift`).
-- The frozen POC (`history.py` REST + `history_mcp.py`): see `README.md`;
-  out of scope until M5 deletes it.
 - Not in this map: `install`, `uninstall`, `update`, `rollback`,
   `check-agent-install` and `dev snapshot` act on or read the live install,
   so a run never drives them; `dev build-db` and `dev perf` are covered by `tests/data/`.

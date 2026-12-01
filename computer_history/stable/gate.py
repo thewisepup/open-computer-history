@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from computer_history.host import CheckOutcome, CheckRun, Host
 
 CAPTURE_AGENT_GATE = ("macos-capture-agent-tests", "macos-capture-agent-e2e")
-RELEASE_GATE = ("lint", "unit", "data", "poc", "secrets", *CAPTURE_AGENT_GATE)
+RELEASE_GATE = ("lint", "unit", "data", "secrets", *CAPTURE_AGENT_GATE)
 COMMITS_SEARCHED = 20
 
 

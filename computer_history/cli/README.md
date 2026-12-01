@@ -78,7 +78,7 @@ suite's fake host adapter, in a temporary home (live folder shortened to
 ```
 $ .venv/bin/computer-history install
 Profile dev (branch 106-install-stable at f3eb7a0), stable install ~/Library/Application Support/ComputerHistory
-Release gate: lint, unit, data, poc, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
+Release gate: lint, unit, data, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
   skipped 5e26ac9: unit failure
 Installed version 572c48b (commit 572c48b111111111111111111111111111111111)
   current       .../ComputerHistory/current -> .../ComputerHistory/versions/572c48b
@@ -143,7 +143,7 @@ Real output through the CLI with the test suite's fake host adapter:
 ```
 $ computer-history update
 Profile stable (version 572c48b), stable install .../ComputerHistory
-Release gate: lint, unit, data, poc, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
+Release gate: lint, unit, data, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
   skipped 9f0e1d2: unit failure
 Updated to version 8d23e3a (commit 8d23e3a222222222222222222222222222222222) from 572c48b
   backup        .../ComputerHistory/backups/pre-update/history-2026-11-20T191952-572c48b.db (schema v5)
@@ -153,7 +153,7 @@ Updated to version 8d23e3a (commit 8d23e3a222222222222222222222222222222222) fro
   agent         updated and verified: the new capture agent records
 $ computer-history update
 Profile stable (version 8d23e3a), stable install .../ComputerHistory
-Release gate: lint, unit, data, poc, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
+Release gate: lint, unit, data, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
 Update to version 9f0e1d2 fell back: the backend crashed before its first ingest cycle
   backup        .../ComputerHistory/backups/pre-update/history-2026-11-20T191952-8d23e3a.db (schema v5)
   database      kept as it is (the schema did not change)

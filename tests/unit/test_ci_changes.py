@@ -41,6 +41,7 @@ def reaches(*paths: str) -> dict[str, bool]:
         (("capture-agent/Sources/CaptureAgent/SpoolWriter.swift",), True, True, True),
         (("fixtures/spool/records.jsonl",), True, True, True),
         ((".github/workflows/ci.yml",), True, True, True),
+        (("scripts/check-changed", "tests/unit/test_check_changed.py"), True, False, False),
         (("pyproject.toml",), True, True, False),
         (("somewhere/new.py",), True, True, False),
         ((), True, True, True),

@@ -6,7 +6,6 @@ struct RecognitionError: Error, CustomStringConvertible {
     var description: String { "vision broke" }
 }
 
-/// Recognizes each image as "text of <record id>", but only once let go or after a minute.
 final class HeldRecognizer: @unchecked Sendable {
     private let gate = DispatchSemaphore(value: 0)
     private let lock = NSLock()
@@ -226,7 +225,6 @@ final class LockedFlag: @unchecked Sendable {
     }
 }
 
-/// Reads the first image once started, then holds every later one until let go; each waits a minute at most.
 final class FirstThenHeldRecognizer: @unchecked Sendable {
     private let lock = NSLock()
     private var calls = 0

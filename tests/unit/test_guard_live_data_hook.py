@@ -1,5 +1,3 @@
-"""The checked-in Claude Code hook that keeps coding agents off the live data folder."""
-
 from __future__ import annotations
 
 import json

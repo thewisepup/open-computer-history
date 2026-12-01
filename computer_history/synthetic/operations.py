@@ -1,5 +1,3 @@
-"""What the product does to a database, run on a cached dataset so the cost meter can count it."""
-
 from __future__ import annotations
 
 import json
@@ -44,8 +42,6 @@ from computer_history.synthetic.timeline import local_midnight
 
 @dataclass(frozen=True)
 class GateDataset:
-    """A cached dataset the gate measures, and the moment just after its range it settled at."""
-
     inputs: DatasetInputs
     entry: CachedDataset
     now: datetime
@@ -53,7 +49,6 @@ class GateDataset:
 
 
 def gate_dataset(inputs: DatasetInputs, entry: CachedDataset) -> GateDataset:
-    """The gate's view of a cache entry, read from its manifest."""
     manifest = json.loads(entry.manifest_path.read_text(encoding="utf-8"))
     now = to_utc(manifest["end"]) + SETTLE_AFTER
     return GateDataset(inputs, entry, now, sum(manifest["observations"].values()))
@@ -66,8 +61,6 @@ class Session(NamedTuple):
 
 @dataclass(frozen=True)
 class Operation:
-    """One thing the product does: how to start it on a dataset in a scratch folder."""
-
     name: str
     start: Callable[[GateDataset, Path], Session]
     fresh: bool = False
@@ -79,7 +72,6 @@ class Operation:
 def started(
     operation: Operation, dataset: GateDataset, folder: Path
 ) -> Generator[Session, None, None]:
-    """The operation started in a scratch folder, closed and its folder removed afterwards."""
     try:
         session = operation.start(dataset, folder)
         try:
@@ -91,9 +83,8 @@ def started(
 
 
 def measure_operation(operation: Operation, dataset: GateDataset, folder: Path) -> Costs:
-    """Run the operation under the cost meter in a scratch folder, removed afterwards.
-
-    A fresh operation is counted on its only run; any other runs once uncounted first.
+    """Run the operation under the cost meter, after one uncounted warm-up run unless it is
+    fresh.
     """
     try:
         with started(operation, dataset, folder / "run") as session:

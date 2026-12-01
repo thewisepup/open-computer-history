@@ -7,7 +7,6 @@ SPOOL_HOLD_NAME = "spool-deletion-held"
 
 
 def spool_hold_path(db_path: Path) -> Path:
-    """The file beside the database telling ingest to keep spool files until a cycle is ok."""
     return db_path.parent / SPOOL_HOLD_NAME
 
 

@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// The Screen Recording pane of System Settings: the links that open it, newest form first, and the reminder whose click opens it.
+/// The Screen Recording pane's links, newest macOS form first.
 public enum ScreenRecordingSettings {
     public static let links = [
         URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture")!,
@@ -15,7 +15,6 @@ public enum ScreenRecordingSettings {
     )
 }
 
-/// Asks macOS for the Screen Recording grant and, unless macOS reports it held, opens its settings pane, for the install script.
 public func requestScreenRecording(
     request: () -> Bool = CGRequestScreenCaptureAccess, open: (URL) -> Bool
 ) -> CommandOutcome {

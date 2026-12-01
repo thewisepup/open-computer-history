@@ -1,5 +1,3 @@
-"""The records the capture agent writes for a timeline, as its capture schedule decides."""
-
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -40,7 +38,7 @@ Focus = tuple[str, str | None, str]
 class Mode(Enum):
     LISTENING = "listening"
     SILENT = "silent"  # asleep or idle
-    PAUSED = "paused"  # silent, and focus is next polled a tick after the resume
+    PAUSED = "paused"  # paused by the user
     DOWN = "down"
     BLIND = "blind"  # no Accessibility permission
     EXCLUDED = "excluded"
@@ -54,11 +52,7 @@ class Capture(NamedTuple):
 
 
 def agent_captures(timeline: Timeline) -> list[Capture]:
-    """The records the agent writes, oldest first, for an agent running from the range start.
-
-    A focus change captures once it settles, a heartbeat follows the last capture while the user
-    is present, and the Mac falling asleep and waking write slept and woke records.
-    """
+    """The capture, heartbeat, slept and woke records the agent writes, oldest first."""
     captures: list[Capture] = []
     pending: str | None = None
     pending_since = settled_at = heartbeat_due = timeline.start
@@ -108,7 +102,6 @@ def agent_captures(timeline: Timeline) -> list[Capture]:
 
 
 def _sleep_records(timeline: Timeline) -> Iterator[Capture]:
-    """A slept record unless paused or down, and its woke record unless the agent went down."""
     paused = timeline.faults_of(FaultKind.PAUSED)
     down = timeline.faults_of(FaultKind.AGENT_DOWN)
     for start, end in merge((s.start, s.end) for s in timeline.stretches if not s.active):

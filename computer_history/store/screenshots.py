@@ -27,10 +27,7 @@ class NewestScreenshot(NamedTuple):
 def screenshot_totals(
     conn: sqlite3.Connection, *, since: datetime | None = None
 ) -> dict[str, StatusTotal]:
-    """The stored screenshot records, from a time on if given, counted by status.
-
-    Each count comes with the image bytes its records name, summed.
-    """
+    """Screenshot records and their summed image bytes by status, from a time on if given."""
     later, params = ("", ()) if since is None else (" AND started_at >= ?", (utc_iso(since),))
     rows = conn.execute(
         f"SELECT {_STATUS}, COUNT(*), SUM({_IMAGE_BYTES}) {_FROM}{later} GROUP BY {_STATUS}",
@@ -40,7 +37,6 @@ def screenshot_totals(
 
 
 def newest_screenshot(conn: sqlite3.Connection, status: str) -> NewestScreenshot | None:
-    """The time, app and image path of the newest stored screenshot record of a status."""
     newest = conn.execute(
         f"SELECT started_at, id {_FROM} AND {_STATUS} = ? ORDER BY started_at DESC LIMIT 1",
         (status,),
@@ -58,7 +54,6 @@ def newest_screenshot(conn: sqlite3.Connection, status: str) -> NewestScreenshot
 def first_screenshot_at(
     conn: sqlite3.Connection, status: str, *, after: datetime | None = None
 ) -> datetime | None:
-    """The time of the oldest stored screenshot record of a status, later than a time if given."""
     later, params = ("", ()) if after is None else (" AND started_at > ?", (utc_iso(after),))
     (first,) = conn.execute(
         f"SELECT MIN(started_at) {_FROM} AND {_STATUS} = ?{later}", (status, *params)

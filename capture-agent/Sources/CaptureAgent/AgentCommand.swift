@@ -1,4 +1,3 @@
-/// The commands the agent binary accepts on its command line.
 public enum AgentCommand: Equatable, Sendable {
     case run
     case install
@@ -27,7 +26,6 @@ public enum AgentCommand: Equatable, Sendable {
     }
 }
 
-/// What a command prints and the exit code it ends with.
 public struct CommandOutcome: Equatable, Sendable {
     public let exitCode: Int32
     public let message: String

@@ -1,6 +1,5 @@
 import Foundation
 
-/// How often the agent captures, how long it waits after a switch, and when it counts the user as idle.
 public struct CaptureSettings: Equatable, Sendable {
     public var idleThreshold: TimeInterval
     public var heartbeatInterval: TimeInterval

@@ -24,32 +24,27 @@ class Profile(Enum):
 
 @dataclass(frozen=True)
 class RunningCode:
-    """The profile of the running code, and the stable version it runs from when stable."""
-
     profile: Profile
     version: str | None = None
 
 
 class LiveDatabaseRefused(ValueError):
-    """A path would use the live database's folder, the live spool or other live data."""
+    pass
 
 
 def live_folder() -> Path:
-    """The stable install's data folder in Application Support, which holds the live data."""
     return Path.home() / "Library" / "Application Support" / LIVE_FOLDER_NAME
 
 
 def data_folder(profile: Profile) -> Path:
-    """The folder a profile keeps its database, spool and screenshots in by default."""
     if profile is Profile.STABLE:
         return live_folder()
     return live_folder().with_name(DEV_FOLDER_NAME)
 
 
 def running_code(code: Path) -> RunningCode:
-    """Stable when the code runs from a version folder of the stable install that has the marker.
-
-    Anything else, a checkout, a worktree, a venv install or an unmarked version, is dev.
+    """Stable when the code runs from a marked version folder of the stable install, dev
+    otherwise.
     """
     versions = live_folder() / VERSIONS_FOLDER_NAME
     resolved = code.expanduser().resolve()
@@ -64,10 +59,7 @@ def running_code(code: Path) -> RunningCode:
 
 
 def replace_atomically(path: Path, stage: Callable[[Path], object]) -> None:
-    """Rewrite a file or link in one step: stage writes the new one beside it, a rename swaps it in.
-
-    Whatever was staged is removed again when writing or renaming fails.
-    """
+    """Write the new file beside path with stage, then rename it into place."""
     staged = path.with_name(f".{path.name}.new")
     staged.unlink(missing_ok=True)
     try:
@@ -79,25 +71,19 @@ def replace_atomically(path: Path, stage: Callable[[Path], object]) -> None:
 
 
 def sidecars(db_path: Path) -> tuple[Path, ...]:
-    """The journal files SQLite keeps beside a database."""
     return tuple(db_path.with_name(db_path.name + suffix) for suffix in SIDECARS)
 
 
 def existing_database_files(db_path: Path) -> list[Path]:
-    """The database file and its journal files that already exist, dangling links included."""
     return [path for path in (db_path, *sidecars(db_path)) if path.exists() or path.is_symlink()]
 
 
 def default_db_path(profile: Profile) -> Path:
-    """The profile's default database location."""
     return data_folder(profile) / DATABASE_NAME
 
 
 def configured_db_path(explicit: str | os.PathLike[str] | None, profile: Profile) -> Path:
-    """Pick the database path: the --db-path value, then $COMPUTER_HISTORY_DB, then the default.
-
-    Empty values count as unset, and ~ is expanded.
-    """
+    """Pick the database path: --db-path, then $COMPUTER_HISTORY_DB, then the profile default."""
     for candidate in (explicit, os.environ.get(DB_ENV_VAR)):
         if candidate:
             return Path(candidate).expanduser()
@@ -105,7 +91,6 @@ def configured_db_path(explicit: str | os.PathLike[str] | None, profile: Profile
 
 
 def resolve_db_path(explicit: str | os.PathLike[str] | None, profile: Profile) -> Path:
-    """The configured database path for a command that opens it; dev is refused the live folder."""
     path = configured_db_path(explicit, profile)
     default = default_db_path(profile)
     refuse_live_in_dev(path, profile, flag="--db-path", env_var=DB_ENV_VAR, default=default)
@@ -113,7 +98,6 @@ def resolve_db_path(explicit: str | os.PathLike[str] | None, profile: Profile) -
 
 
 def resolve_dev_db_path(explicit: str | os.PathLike[str] | None) -> Path:
-    """Dev's configured database path under either profile, refused inside the live folder."""
     path = configured_db_path(explicit, Profile.DEV)
     if _in_live_folder(path):
         raise LiveDatabaseRefused(
@@ -127,7 +111,6 @@ def resolve_dev_db_path(explicit: str | os.PathLike[str] | None) -> Path:
 def refuse_live_in_dev(
     path: Path, profile: Profile, *, flag: str, env_var: str, default: Path
 ) -> None:
-    """Raise LiveDatabaseRefused when a dev run's path is in the live folder or links into it."""
     if profile is Profile.STABLE or not _in_live_folder(path):
         return
     raise LiveDatabaseRefused(

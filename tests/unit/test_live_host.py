@@ -1,5 +1,3 @@
-"""How the live host reads GitHub and launchctl, both answering with canned replies."""
-
 from __future__ import annotations
 
 import io
@@ -98,7 +96,6 @@ def commands_answer(
 def commands_answer_each(
     monkeypatch: pytest.MonkeyPatch, answers: dict[str, tuple[int, str, str]]
 ) -> list[list[str]]:
-    """Commands answered by their program: exit code, stdout and stderr; any other succeeds."""
     ran: list[list[str]] = []
 
     def run(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
@@ -628,7 +625,6 @@ def test_a_missing_agent_toolchain_names_everything_missing_and_how_to_get_it(
 
 
 def source_tarball(commit: str) -> bytes:
-    """A GitHub tarball of a commit: one top folder holding the agent's build script."""
     packed = io.BytesIO()
     with tarfile.open(fileobj=packed, mode="w:gz") as archive:
         script = b"#!/bin/sh\necho built\n"
@@ -693,7 +689,6 @@ def test_a_failed_agent_build_is_a_host_error_with_the_builds_output(
 
 
 def agent_app(folder: Path, executable: str = "ComputerHistoryAgent") -> Path:
-    """An agent bundle with its Info.plist and LaunchAgent plist, as the build script lays out."""
     app = folder / "ComputerHistoryAgent.app"
     (app / "Contents" / "MacOS").mkdir(parents=True)
     (app / "Contents" / "MacOS" / executable).write_text("#!/bin/sh\n")

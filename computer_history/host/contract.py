@@ -13,15 +13,15 @@ ALERT_REPEAT = timedelta(hours=1)
 
 
 class HostError(Exception):
-    """A call to macOS or the network failed; the message says which and why."""
+    """A call to macOS or the network failed."""
 
 
 class JobBusy(HostError):
-    """launchd is still busy with the job, as right after a boot-out; trying again may work."""
+    """launchd is still busy with the job, as right after a boot-out."""
 
 
 class AgentNotUnregistered(HostError):
-    """The capture agent at the fixed path could not be unregistered, so it was left as it was."""
+    """The capture agent at the fixed path could not be unregistered and was left in place."""
 
 
 class CheckOutcome(Enum):
@@ -33,16 +33,12 @@ class CheckOutcome(Enum):
 
 @dataclass(frozen=True)
 class CheckRun:
-    """One CI check's latest run on a commit."""
-
     name: str
     outcome: CheckOutcome
 
 
 @dataclass(frozen=True)
 class GitState:
-    """What git says about a checkout: its branch, whether it is clean, HEAD and origin/main."""
-
     branch: str | None
     clean: bool
     head: str
@@ -51,15 +47,12 @@ class GitState:
 
 @dataclass(frozen=True)
 class JobState:
-    """What launchd says about a LaunchAgent: whether it is loaded, and its process if running."""
-
     loaded: bool
     pid: int | None = None
 
 
 class Host(Protocol):
-    """Everything that touches macOS or the network: launchctl, GitHub, git, uv, Swift and
-    codesign, ActivityWatch's app and user notifications."""
+    """Everything that touches macOS or the network."""
 
     def main_commits(self, limit: int) -> list[str]:
         """The newest commits on main, newest first."""
@@ -96,14 +89,11 @@ class Host(Protocol):
         a step fails or the new one never runs."""
         ...
 
-    def job(self, label: str) -> JobState:
-        """The state of the LaunchAgent with this label in the login session."""
-        ...
+    def job(self, label: str) -> JobState: ...
 
     def load(self, plist: Path) -> None:
-        """Load a LaunchAgent from its plist into the login session.
-
-        Raises JobBusy while launchd is still booting out an earlier copy.
+        """Load a LaunchAgent from its plist, raising JobBusy while launchd still boots out an
+        earlier copy.
         """
         ...
 
@@ -111,9 +101,7 @@ class Host(Protocol):
         """Boot a loaded LaunchAgent out of the login session, stopping its process."""
         ...
 
-    def activitywatch_running(self) -> bool:
-        """Whether the ActivityWatch app is running in this user's session."""
-        ...
+    def activitywatch_running(self) -> bool: ...
 
     def open_activitywatch(self) -> None:
         """Open the ActivityWatch app in the background."""

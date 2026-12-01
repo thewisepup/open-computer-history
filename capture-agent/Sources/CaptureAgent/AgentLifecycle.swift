@@ -1,6 +1,6 @@
 import Foundation
 
-/// The agent's start-up, then its minute timers on the main run loop: the log line and the spool finish; and its stop on SIGTERM.
+/// The agent's start-up, minute timers and SIGTERM stop.
 public struct AgentLifecycle: Sendable {
     public static let logInterval: TimeInterval = 60
     public static let spoolFinishInterval: TimeInterval = 60
@@ -38,7 +38,6 @@ public struct AgentLifecycle: Sendable {
         self.log = log
     }
 
-    /// Exits with status 1 if another agent holds the instance lock or the spool, otherwise captures until SIGTERM.
     public func run() -> Int32 {
         guard start() == .started else { return 1 }
         signal(SIGTERM, SIG_IGN)
@@ -97,7 +96,6 @@ public struct AgentLifecycle: Sendable {
         return .started
     }
 
-    /// Stops capturing, gives queued screenshot records a few seconds to reach the spool, then finishes the spool's open file.
     func stop() {
         let dropped = stopCapturing(.now() + Self.stopDrainSeconds)
         finishSpoolFile()

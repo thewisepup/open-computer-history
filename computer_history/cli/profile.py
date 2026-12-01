@@ -13,7 +13,7 @@ INSTALLED_COPY = "an installed copy, not a checkout"
 
 
 def profile_line(running: RunningCode, code: Path, uses: str | None) -> str:
-    """The first line of every command: the profile, its version or checkout, and what it uses."""
+    """The first line every command prints."""
     if running.profile is Profile.STABLE:
         source = f"version {running.version}"
     else:
@@ -23,7 +23,6 @@ def profile_line(running: RunningCode, code: Path, uses: str | None) -> str:
 
 
 def checkout(code: Path) -> str:
-    """The branch and commit of the git checkout holding the code, read from its git folder."""
     resolved = code.expanduser().resolve()
     folders = (resolved, *resolved.parents)
     if any(folder.name in INSTALLED_FOLDER_NAMES for folder in folders):

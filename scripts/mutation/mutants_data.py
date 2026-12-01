@@ -1,5 +1,3 @@
-"""Read mutmut's results, its test-to-function map and each mutant's diff from mutants/."""
-
 import ast
 import difflib
 import json
@@ -24,7 +22,6 @@ def status(code: int | None) -> str:
 
 
 def caught(code: int | None) -> bool:
-    """True when the suite catches the mutant, by failing or by hanging."""
     return status(code) in {"killed", "timeout"}
 
 

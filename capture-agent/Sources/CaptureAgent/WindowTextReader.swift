@@ -53,7 +53,7 @@ public final class WindowTextReader<Element: AccessibilityElement> {
         self.now = now
     }
 
-    /// Reads the application's focused window, keeping the text so far if a call or the window budget times out.
+    /// Reads the application's focused window.
     public func read(_ application: FocusedApplication) -> WindowText {
         var walk = WindowWalk<Element>(
             capBytes: settings.textCapBytes,

@@ -214,9 +214,7 @@ def find_daily_backup(database: Path, day: date) -> Path:
 
 @dataclass(frozen=True)
 class Restored:
-    """The backup put in place, where the old database went, and the agents restarted when it was
-    the live database (managed).
-    """
+    """The backup put in place, where the old database went, and the agents restarted."""
 
     source: Path
     aside: Path | None

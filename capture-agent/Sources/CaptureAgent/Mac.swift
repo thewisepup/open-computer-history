@@ -25,7 +25,7 @@ public struct LiveMac: Mac, Sendable {
     private let screenshots = OneRequestAtATime()
     private let notifications = LiveNotifications()
 
-    /// Sets the process-wide accessibility timeout, and starts the sleep, activation and notification listeners.
+    /// Starts the Mac's listeners and sets its accessibility timeout.
     public init(callTimeout: TimeInterval) {
         LiveAccessibilityElement.setProcessCallTimeout(callTimeout)
     }

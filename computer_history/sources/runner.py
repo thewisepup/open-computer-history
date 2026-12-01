@@ -67,9 +67,7 @@ def poll(
     now: datetime | None = None,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> CycleSummary:
-    """Poll every stream of every source once, one commit per pull. A failing source skips only its
-    own streams, and a busy database ends the cycle.
-    """
+    """Poll every stream of every source once, one commit per pull."""
     began = monotonic()
     at = datetime.now(UTC) if now is None else now
     project = projector_for(sources)

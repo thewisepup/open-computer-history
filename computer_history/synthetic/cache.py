@@ -71,9 +71,7 @@ def dataset_key(inputs: DatasetInputs, code: Path = PACKAGE) -> str:
 def cached_dataset(
     inputs: DatasetInputs, root: Path, build: Build = build_dataset
 ) -> CachedDataset:
-    """Build the entry in a staging folder if missing, keeping whichever concurrent build is placed
-    first.
-    """
+    """Build the entry in a staging folder if missing."""
     key = dataset_key(inputs)
     entry = root / key
     if _complete(entry):

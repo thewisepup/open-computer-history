@@ -47,9 +47,7 @@ def prepare(
     now: Callable[[], datetime],
     sleep: Callable[[float], None] = time.sleep,
 ) -> Prepared:
-    """Build the new version and its agent app, stop the backend, back up and place the spool hold,
-    undoing it all on failure.
-    """
+    """Build the new version and its agent app, stop the backend, back up and hold the spool."""
     name = version_name(commit)
     folder = layout.versions / name
     try:

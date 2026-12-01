@@ -93,9 +93,7 @@ def rebuild_signals(
     batch_size: int = DEFAULT_BATCH_SIZE,
     allow_shrink: bool = False,
 ) -> RebuildResult:
-    """Wipe the signals table and re-project every observation in one transaction, rolling back on
-    too many failures or a large shrink.
-    """
+    """Wipe the signals table and re-project every observation in one transaction."""
     if conn.in_transaction:
         raise RuntimeError(
             "rebuild_signals opens its own transaction; it must not be called inside transaction()"

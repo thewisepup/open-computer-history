@@ -84,8 +84,7 @@ class Host(Protocol):
 
     def install_agent(self, app: Path, fixed: Path) -> datetime:
         """Replace the app at the agent's fixed path and register it, returning when it was
-        registered. Raises AgentNotUnregistered, changing nothing, when the old agent can't be
-        unregistered.
+        registered.
         """
         ...
 

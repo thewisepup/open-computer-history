@@ -6,7 +6,6 @@ unset GIT_DIR GIT_WORK_TREE
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 python="$(scripts/venv-python)"
-# mutmut pulls in setproctitle, which must stay out of every venv.
 if ! "$python" -c 'import mutmut' >/dev/null 2>&1; then
   "$python" -m pip install -q -e "$root[mutation]"
 fi

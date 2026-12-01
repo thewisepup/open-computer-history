@@ -45,9 +45,7 @@ class Chunk(NamedTuple):
 
 @dataclass(frozen=True)
 class BackfillPlan:
-    """What a backfill will pull for one stream. earlier lists the parts with history before the
-    start that the plan does not cover.
-    """
+    """What a backfill will pull for one stream."""
 
     stream: str
     parts: tuple[str, ...]

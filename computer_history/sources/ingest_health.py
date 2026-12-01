@@ -32,9 +32,7 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class IngestHealth:
-    """The watch loop's last cycle and its current failure streak. sources_unavailable marks a
-    failed cycle whose every failure was an unreadable source.
-    """
+    """The watch loop's last cycle and its current failure streak."""
 
     cycle_at: datetime
     consecutive_failures: int = 0

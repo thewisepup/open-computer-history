@@ -10,7 +10,7 @@ struct ScreenshotDedup {
         let title: String?
     }
 
-    /// retriesUnreadText marks a screenshot kept only because the window's last kept text could not be read.
+    /// retriesUnreadText: the window's last kept text could not be read.
     struct KeptScreenshot {
         let imagePath: String
         let thumbnail: ScreenshotThumbnail

@@ -78,9 +78,7 @@ def _pull_bucket(
     end: datetime | None,
     now: datetime,
 ) -> _BucketPull:
-    """The settled events of one bucket that start in the range. A pull up to now also keeps, whole,
-    any event reaching into the range from before its start.
-    """
+    """The settled events of one bucket that start in the range."""
     start_dt = None if start is None else to_utc(start)
     end_dt = None if end is None else to_utc(end)
     if start_dt is not None and end_dt is not None and end_dt <= start_dt:

@@ -60,9 +60,7 @@ def append_update_log(path: Path, entry: UpdateLogEntry) -> None:
 
 
 def last_update_log_entry(path: Path) -> UpdateLogEntry | None:
-    """The update log's newest entry that moved current, or None. Lines a newer version wrote are
-    skipped and an unreadable line raises ValueError.
-    """
+    """The update log's newest entry that moved current, or None."""
     return next((entry for entry in _newest_first(path) if entry.action.moves_current), None)
 
 

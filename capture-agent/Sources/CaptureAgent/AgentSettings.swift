@@ -37,7 +37,7 @@ public struct AgentSettings: Equatable, Sendable {
         return reading(folder: folder, spoolDirectory: spool)
     }
 
-    /// Reads the config in the account's real folder, ignoring HOME and every override.
+    /// Reads the config in the live folder.
     public static func fixed(accountHome: URL) -> AgentSettings {
         let folder = defaultFolder(home: accountHome)
         var settings = reading(folder: folder, spoolDirectory: nil)

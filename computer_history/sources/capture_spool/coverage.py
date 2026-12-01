@@ -45,9 +45,7 @@ def capture_coverage(
     before: StoredRecord | None,
     min_gap_seconds: float = 0,
 ) -> Coverage:
-    """The active stretches no record, pause or sleep explains, and those without aw-afk data. A
-    pause lasts until the next record, a sleep until the next record or active stretch.
-    """
+    """The active stretches no record, pause or sleep explains, and those without aw-afk data."""
     active = _merge(active)
     earlier = [] if before is None else [before]
     explained = _merge(

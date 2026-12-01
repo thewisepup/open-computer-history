@@ -1,6 +1,6 @@
 name: Fix merge conflicts
 
-# Merges the base into conflicting PRs with Claude Code. Only `land` pushes, and Claude's output never shares a runner with a secret.
+# Merges the base into conflicting PRs with Claude Code.
 #   find -> sonnet -> check-sonnet -> [opus -> check-opus] -> land
 
 on:
@@ -73,7 +73,7 @@ jobs:
             echo "base=$(jq -r '.[0].base // empty' <<<"$prs")"
           } >> "$GITHUB_OUTPUT"
 
-  # File tools only. Claude can read this job's read-only token from the origin URL.
+  # File tools only.
   sonnet:
     needs: find
     if: github.event_name == 'workflow_dispatch' && needs.find.outputs.pr != ''
@@ -90,7 +90,6 @@ jobs:
       MODEL: claude-sonnet-5-5
       EFFORT: medium
       TURNS: "60"
-      # Makes the Claude action strip secrets from every process Claude starts.
       CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
     steps: &attempt-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -242,7 +241,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # No secret, read-only token: Claude's files and the repo's tests run here.
+  # No secret, read-only token.
   check-sonnet:
     needs: [find, sonnet]
     if: ${{ !cancelled() && needs.sonnet.result != 'skipped' }}
@@ -469,7 +468,6 @@ jobs:
           [ "$(git rev-list --parents -n 1 "$result" | wc -w)" -eq 3 ] || finish needs-you shape
           [ "$(git rev-parse "$result^1")" = "$(git rev-parse "origin/$HEAD_BRANCH")" ] || finish needs-you moved
           git merge-base --is-ancestor "$result^2" "origin/$BASE_BRANCH" || finish needs-you shape
-          # --cc keeps only what the resolution wrote: lines matching neither side.
           cc="$RUNNER_TEMP/resolution.patch"
           git diff-tree --cc --no-commit-id -p "$result" > "$cc"
           if grep -qE '^\+\+(<<<<<<<|>>>>>>>)( |$)' "$cc"; then finish needs-you unresolved; fi
@@ -576,7 +574,7 @@ jobs:
           gh pr edit "$PR" --repo "$REPO" --add-label no-autofix || true
           exit 1
 
-      # Only after the outcome is posted, so a re-run of `land` still finds them.
+      # Runs after the outcome is posted.
       - name: Delete the artifacts
         if: ${{ always() && (steps.land.outputs.outcome == 'clean' || steps.comment.outcome == 'success' || steps.comment.outcome == 'failure') }}
         continue-on-error: true

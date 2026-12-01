@@ -69,7 +69,7 @@ def commit_pull(
 
 class FailureKind(Enum):
     SOURCE = "source"  # the source was unavailable
-    DATABASE_BUSY = "database busy"  # an operational database error, such as a lock held elsewhere
+    DATABASE_BUSY = "database busy"  # the database is locked by another connection
     DATABASE = "database"  # any other database error
     ADAPTER = "adapter"  # the adapter returned observations the stream cannot take
     UNEXPECTED = "unexpected"  # any other error, such as a bug in the source
@@ -91,12 +91,15 @@ def failure_of(stream: str | None, exc: Exception) -> StreamFailure:
         kind = FailureKind.SOURCE
     elif isinstance(exc, UnclaimedSource | StrayObservation):
         kind = FailureKind.ADAPTER
-    elif isinstance(exc, sqlite3.OperationalError):
-        kind = FailureKind.DATABASE_BUSY
     elif isinstance(exc, sqlite3.Error):
-        kind = FailureKind.DATABASE
+        kind = FailureKind.DATABASE_BUSY if _busy(exc) else FailureKind.DATABASE
     else:
         return StreamFailure(
             stream, f"unexpected {type(exc).__name__}", FailureKind.UNEXPECTED, exc
         )
     return StreamFailure(stream, str(exc), kind, exc)
+
+
+def _busy(exc: sqlite3.Error) -> bool:
+    code: int | None = getattr(exc, "sqlite_errorcode", None)
+    return code is not None and code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)

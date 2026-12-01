@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""Check only what this checkout's diff touches: the unit tests it can reach, then ruff and pyright.
+
+The diff is the working tree, untracked files included, against `git merge-base HEAD origin/main`
+(or `--base`). A unit test runs when it changed, when it imports a changed module directly or
+through other modules and test helpers, when a conftest fixture it asks for does, or when it
+names a changed non-Python file. A change to a conftest, to `pyproject.toml`, to a module an
+autouse fixture uses, or to a file nothing maps runs all of `tests/unit`. `tests/data` and
+`tests/e2e` are left to CI. `--dry-run` prints the plan alone.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import importlib.machinery
+import importlib.util
+import re
+import subprocess
+import sys
+from collections import defaultdict, deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import ModuleType
+
+REPO = Path(__file__).resolve().parent.parent
+UNIT = "tests/unit"
+CONFTESTS = ("tests/conftest.py", "tests/unit/conftest.py")
+RUN_EVERYTHING = ("pyproject.toml", *CONFTESTS)
+NEVER_REACHES_UNIT = re.compile(
+    r"^(capture-agent/|formal/|\.scratch/|\.claude/|\.github/|\.githooks/|scripts/"
+    r"|(history|history_mcp|test_history|test_mcp)\.py$)"
+)
+LINTED = ("computer_history/", "tests/")
+DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def load_ci_changes() -> ModuleType:
+    path = REPO / "scripts" / "ci-changes"
+    loader = importlib.machinery.SourceFileLoader("ci_changes", str(path))
+    spec = importlib.util.spec_from_loader("ci_changes", loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+@dataclass(frozen=True)
+class Edge:
+    target: str
+    deep: bool
+    label: str = ""
+
+
+@dataclass
+class Plan:
+    tests: dict[str, str] = field(default_factory=dict)
+    everything: list[str] = field(default_factory=list)
+    left_to_ci: list[str] = field(default_factory=list)
+    unreached: list[str] = field(default_factory=list)
+    unit_test_count: int = 0
+
+
+def is_unit_test(path: str) -> bool:
+    return bool(re.fullmatch(rf"{UNIT}/test_[^/]*\.py", path))
+
+
+def is_helper(path: str) -> bool:
+    return bool(re.fullmatch(rf"(tests|{UNIT})/[^/]*\.py", path)) and not (
+        path in CONFTESTS or is_unit_test(path)
+    )
+
+
+class Tree:
+    """The repository's Python files as an import graph, read without running any of them."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.modules: dict[str, str] = {}
+        self.packages: set[str] = set()
+        self.names: dict[str, str] = {}
+        self.parsed: dict[str, ast.Module] = {}
+        for path in sorted((root / "computer_history").rglob("*.py")):
+            parts = list(path.relative_to(root).with_suffix("").parts)
+            if parts[-1] == "__init__":
+                parts.pop()
+                self.packages.add(".".join(parts))
+            self.add(".".join(parts), path)
+        for folder in ("tests", UNIT):
+            for path in sorted((root / folder).glob("*.py")):
+                rel = path.relative_to(root).as_posix()
+                if is_helper(rel):
+                    self.add(path.stem, path)
+                    self.add(f"{folder.replace('/', '.')}.{path.stem}", path)
+                elif is_unit_test(rel) or rel in CONFTESTS:
+                    self.names[rel] = path.stem
+        self.unit_tests = sorted(p for p in self.names if is_unit_test(p))
+
+    def add(self, name: str, path: Path) -> None:
+        rel = path.relative_to(self.root).as_posix()
+        self.modules[name] = rel
+        self.names.setdefault(rel, name)
+
+    def ast_of(self, path: str) -> ast.Module:
+        if path not in self.parsed:
+            self.parsed[path] = ast.parse((self.root / path).read_text(encoding="utf-8"), path)
+        return self.parsed[path]
+
+    def chain(self, package: str) -> list[Edge]:
+        parts = package.split(".")
+        prefixes = (".".join(parts[:i]) for i in range(1, len(parts) + 1))
+        return [Edge(self.modules[p], deep=False) for p in prefixes if p in self.packages]
+
+    def module_edges(self, name: str) -> list[Edge]:
+        if name not in self.modules:
+            return []
+        parent = name.rpartition(".")[0]
+        return [Edge(self.modules[name], deep=True), *(self.chain(parent) if parent else [])]
+
+    def absolute(self, node: ast.ImportFrom, path: str) -> str:
+        if not node.level:
+            return node.module or ""
+        name = self.names.get(path, "")
+        package = name if name in self.packages else name.rpartition(".")[0]
+        for _ in range(node.level - 1):
+            package = package.rpartition(".")[0]
+        return f"{package}.{node.module}" if node.module else package
+
+    def reexport(self, package: str, name: str, seen: set[tuple[str, str]]) -> str:
+        init = self.modules[package]
+        if (package, name) in seen:
+            return init
+        seen.add((package, name))
+        for node in ast.walk(self.ast_of(init)):
+            if isinstance(node, ast.ImportFrom):
+                source = self.absolute(node, init)
+                for alias in node.names:
+                    if (alias.asname or alias.name) != name:
+                        continue
+                    if f"{source}.{alias.name}" in self.modules:
+                        return self.modules[f"{source}.{alias.name}"]
+                    if source in self.packages:
+                        return self.reexport(source, alias.name, seen)
+                    return self.modules.get(source, init)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.asname == name:
+                        return self.modules.get(alias.name, init)
+        return init
+
+    def name_edges(self, base: str, name: str) -> list[Edge]:
+        if f"{base}.{name}" in self.modules:
+            return self.module_edges(f"{base}.{name}")
+        if base in self.packages:
+            return [Edge(self.reexport(base, name, set()), deep=True), *self.chain(base)]
+        return self.module_edges(base)
+
+    def bindings(self, path: str) -> list[tuple[str, Edge]]:
+        found: list[tuple[str, Edge]] = []
+        for node in ast.walk(self.ast_of(path)):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    bound = alias.asname or alias.name.split(".")[0]
+                    found += [(bound, edge) for edge in self.module_edges(alias.name)]
+            elif isinstance(node, ast.ImportFrom):
+                base = self.absolute(node, path)
+                for alias in node.names:
+                    edges = (
+                        self.module_edges(base)
+                        if alias.name == "*"
+                        else self.name_edges(base, alias.name)
+                    )
+                    found += [(alias.asname or alias.name, edge) for edge in edges]
+        return found
+
+    def fixtures(self, path: str) -> tuple[dict[str, list[Edge]], dict[str, str]]:
+        """A conftest's fixtures with the modules each one uses, and the modules every test runs."""
+        tree = self.ast_of(path)
+        by_name: dict[str, list[Edge]] = defaultdict(list)
+        for bound, edge in self.bindings(path):
+            by_name[bound].append(edge)
+        symbols = {node.name: node for node in tree.body if isinstance(node, DEFS)}
+
+        def used(start: set[str]) -> list[Edge]:
+            seen: set[str] = set()
+            queue = deque(start)
+            edges: list[Edge] = []
+            while queue:
+                name = queue.popleft()
+                if name in seen:
+                    continue
+                seen.add(name)
+                edges += by_name.get(name, [])
+                if name in symbols:
+                    queue.extend(referenced(symbols[name]))
+            return edges
+
+        fixtures: dict[str, list[Edge]] = {}
+        every_test: dict[str, str] = {}
+        for node in symbols.values():
+            fixture = fixture_of(node)
+            if fixture is None:
+                continue
+            name, autouse = fixture
+            fixtures[name] = used({node.name})
+            if autouse:
+                every_test.update(
+                    (e.target, f"autouse fixture {name} in {path}") for e in fixtures[name]
+                )
+        top_level = [
+            node for node in tree.body if not isinstance(node, (*DEFS, ast.Import, ast.ImportFrom))
+        ]
+        side_effects = set(by_name) - referenced(tree)
+        top_names = side_effects.union(*(referenced(node) for node in top_level))
+        every_test.update((e.target, f"{path} imports it for every test") for e in used(top_names))
+        return fixtures, every_test
+
+
+def referenced(node: ast.AST) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {
+        n.arg for n in ast.walk(node) if isinstance(n, ast.arg)
+    }
+
+
+def fixture_of(node: ast.AST) -> tuple[str, bool] | None:
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return None
+    for decorator in node.decorator_list:
+        call = decorator if isinstance(decorator, ast.Call) else None
+        target = call.func if call else decorator
+        if (isinstance(target, ast.Attribute) and target.attr == "fixture") or (
+            isinstance(target, ast.Name) and target.id == "fixture"
+        ):
+            keywords = {k.arg: k.value for k in call.keywords} if call else {}
+            name = keywords.get("name")
+            autouse = keywords.get("autouse")
+            return (
+                str(name.value) if isinstance(name, ast.Constant) else node.name,
+                isinstance(autouse, ast.Constant) and autouse.value is True,
+            )
+    return None
+
+
+def asked_for(tree: ast.Module) -> set[str]:
+    strings = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)}
+    return {n.arg for n in ast.walk(tree) if isinstance(n, ast.arg)} | {
+        s for s in strings if isinstance(s, str)
+    }
+
+
+def names_file(text: str, name: str) -> bool:
+    return re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", text) is not None
+
+
+def select(changed: list[str], root: Path, is_doc: Callable[[str], bool] = lambda _: False) -> Plan:
+    """Map changed paths to the unit tests they can reach, with the reason for each one."""
+    tree = Tree(root)
+    plan = Plan(unit_test_count=len(tree.unit_tests))
+    seeds: dict[str, str] = {}
+    readers = [*tree.unit_tests, *CONFTESTS, *(p for p in tree.names if is_helper(p))]
+    texts = {p: (root / p).read_text(encoding="utf-8") for p in readers if (root / p).exists()}
+    for path in changed:
+        exists = (root / path).exists()
+        if path in RUN_EVERYTHING:
+            plan.everything.append(f"{path} changed")
+        elif path.startswith("tests/") and path.count("/") > 1 and not path.startswith(UNIT):
+            plan.left_to_ci.append(path)
+        elif is_unit_test(path):
+            if exists:
+                plan.tests[path] = "changed"
+        elif path.endswith(".py") and (path.startswith("computer_history/") or is_helper(path)):
+            if exists:
+                seeds[path] = "changed"
+            else:
+                plan.everything.append(f"{path} was deleted, so what imported it is unknown")
+        else:
+            name = path.rpartition("/")[2]
+            naming = [p for p, text in texts.items() if names_file(text, name)]
+            for reader in naming:
+                if reader in CONFTESTS:
+                    plan.everything.append(f"{reader} names {name}")
+                elif is_unit_test(reader):
+                    plan.tests.setdefault(reader, f"names {name}")
+                else:
+                    seeds.setdefault(reader, f"names {name}")
+            if naming:
+                continue
+            if is_doc(path) or NEVER_REACHES_UNIT.match(path):
+                plan.unreached.append(path)
+            else:
+                plan.everything.append(f"{path}: no unit test or helper names it")
+    if not seeds:
+        return plan
+
+    reverse: dict[str, list[tuple[str, Edge]]] = defaultdict(list)
+    every_test: dict[str, str] = {}
+    fixtures: dict[str, list[Edge]] = {}
+    for conftest in CONFTESTS:
+        if (root / conftest).exists():
+            found, every = tree.fixtures(conftest)
+            fixtures.update(found)
+            every_test.update(every)
+    for path in sorted(set(tree.modules.values()) | set(tree.unit_tests)):
+        for _, edge in tree.bindings(path):
+            reverse[edge.target].append((path, edge))
+    for test in tree.unit_tests:
+        for name in sorted(asked_for(tree.ast_of(test)) & fixtures.keys()):
+            for edge in fixtures[name]:
+                reverse[edge.target].append((test, Edge(edge.target, edge.deep, f"fixture {name}")))
+
+    for seed in seeds:
+        if seed in every_test:
+            plan.everything.append(f"{seed} is used by every test ({every_test[seed]})")
+    parent: dict[str, tuple[str, str] | None] = dict.fromkeys(seeds)
+    queue = deque(seeds)
+    while queue:
+        node = queue.popleft()
+        for importer, edge in reverse.get(node, []):
+            if importer not in parent and (edge.deep or node in seeds):
+                parent[importer] = (node, edge.label)
+                queue.append(importer)
+    for test in tree.unit_tests:
+        if test in parent and test not in plan.tests:
+            plan.tests[test] = why(test, parent, seeds)
+    return plan
+
+
+def why(test: str, parent: dict[str, tuple[str, str] | None], seeds: dict[str, str]) -> str:
+    step = parent[test]
+    if step is None:
+        return seeds[test]
+    hops: list[str] = []
+    label = step[1]
+    node = test
+    while (step := parent[node]) is not None:
+        node = step[0]
+        hops.append(node)
+    lead = f"{label} ->" if label else "imports"
+    note = "" if seeds[node] == "changed" else f" ({seeds[node]})"
+    return f"{lead} {' -> '.join(hops)}{note}"
+
+
+def git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=REPO, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def changed_files(base: str) -> list[str]:
+    tracked = git("diff", "--name-only", "--no-renames", base).splitlines()
+    untracked = git("ls-files", "--others", "--exclude-standard").splitlines()
+    return sorted({p for p in tracked + untracked if p})
+
+
+def print_plan(paths: list[str], label: str, plan: Plan, ci: ModuleType, linted: list[str]) -> None:
+    print(f"check-changed: {len(paths)} changed file(s) against {label}")
+    for path in paths:
+        print(f"  {path}")
+    jobs = " ".join(f"{job}={str(run).lower()}" for job, run in ci.reaches(paths).items())
+    print(f"CI jobs this diff reaches (scripts/ci-changes): {jobs}")
+    if plan.everything:
+        print(f"Unit tests: all {plan.unit_test_count} files in {UNIT}, because:")
+        for reason in plan.everything:
+            print(f"  {reason}")
+    elif plan.tests:
+        print(f"Unit tests: {len(plan.tests)} of {plan.unit_test_count} files")
+        for test, reason in sorted(plan.tests.items()):
+            print(f"  {test}: {reason}")
+    else:
+        print("Unit tests: none; nothing changed reaches a unit test")
+    if plan.unreached:
+        print(f"Can't reach a unit test: {', '.join(plan.unreached)}")
+    changed_ci = f" (changed here: {', '.join(plan.left_to_ci)})" if plan.left_to_ci else ""
+    print(f"Left to CI: tests/data and tests/e2e{changed_ci}")
+    print(f"ruff and pyright: {len(linted)} changed .py file(s) under computer_history/ and tests/")
+
+
+def run_steps(plan: Plan, linted: list[str]) -> int:
+    found = subprocess.run(
+        [str(REPO / "scripts" / "venv-python")], stdout=subprocess.PIPE, text=True
+    )
+    if found.returncode:
+        return found.returncode
+    py = found.stdout.strip()
+    steps: list[tuple[str, list[str] | None]] = []
+    targets = [UNIT] if plan.everything else sorted(plan.tests)
+    steps.append(("pytest", [py, "-m", "pytest", "-q", "-n", "4", *targets] if targets else None))
+    lint = bool(linted)
+    steps.append(("ruff check", [py, "-m", "ruff", "check", *linted] if lint else None))
+    steps.append(
+        ("ruff format", [py, "-m", "ruff", "format", "--check", *linted] if lint else None)
+    )
+    steps.append(("pyright", [py, "-m", "pyright", "--pythonpath", py, *linted] if lint else None))
+    results: list[tuple[str, str]] = []
+    for name, command in steps:
+        if command is None:
+            results.append((name, "skipped, nothing to check"))
+            continue
+        print(f"\n==> {name}", flush=True)
+        code = subprocess.run(command, cwd=REPO).returncode
+        results.append((name, "passed" if code == 0 else f"FAILED (exit {code})"))
+    print("\ncheck-changed results:")
+    for name, result in results:
+        print(f"  {name}: {result}")
+    return 1 if any(r.startswith("FAILED") for _, r in results) else 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
+    parser.add_argument("--base", help="compare against this ref instead of the merge-base")
+    parser.add_argument("--dry-run", action="store_true", help="print the plan and run nothing")
+    args = parser.parse_args()
+    try:
+        if args.base:
+            base, label = args.base, args.base
+        else:
+            base = git("merge-base", "HEAD", "origin/main")
+            label = f"{base[:9]} (merge-base with origin/main)"
+        paths = changed_files(base)
+    except subprocess.CalledProcessError as error:
+        print(f"check-changed: git failed: {error.stderr.strip()}", file=sys.stderr)
+        return 2
+    ci = load_ci_changes()
+    plan = select(paths, REPO, ci.is_doc)
+    linted = [
+        p for p in paths if p.endswith(".py") and p.startswith(LINTED) and (REPO / p).exists()
+    ]
+    print_plan(paths, label, plan, ci, linted)
+    if args.dry_run:
+        return 0
+    return run_steps(plan, linted)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

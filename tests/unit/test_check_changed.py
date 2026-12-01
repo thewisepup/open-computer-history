@@ -124,6 +124,7 @@ def test_a_name_a_package_reexports_ties_its_importers_to_the_defining_module_on
         "computer_history/store/paths.py",
         "computer_history/store/migrations/001_init.sql",
         "computer_history/gone.py",
+        ".github/workflows/nightly.yml",
     ],
 )
 def test_a_change_every_test_runs_or_nothing_maps_runs_all_of_tests_unit(

@@ -15,6 +15,7 @@ import argparse
 import ast
 import importlib.machinery
 import importlib.util
+import os
 import re
 import subprocess
 import sys
@@ -29,8 +30,7 @@ UNIT = "tests/unit"
 CONFTESTS = ("tests/conftest.py", "tests/unit/conftest.py")
 RUN_EVERYTHING = ("pyproject.toml", *CONFTESTS)
 NEVER_REACHES_UNIT = re.compile(
-    r"^(capture-agent/|formal/|\.scratch/|\.claude/|\.github/|\.githooks/|scripts/"
-    r"|(history|history_mcp|test_history|test_mcp)\.py$)"
+    r"^(capture-agent/|formal/|\.scratch/|scripts/|(history|history_mcp|test_history|test_mcp)\.py$)"
 )
 LINTED = ("computer_history/", "tests/")
 DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -104,7 +104,11 @@ class Tree:
 
     def ast_of(self, path: str) -> ast.Module:
         if path not in self.parsed:
-            self.parsed[path] = ast.parse((self.root / path).read_text(encoding="utf-8"), path)
+            text = (self.root / path).read_text(encoding="utf-8")
+            try:
+                self.parsed[path] = ast.parse(text, path)
+            except SyntaxError:
+                self.parsed[path] = ast.Module(body=[], type_ignores=[])
         return self.parsed[path]
 
     def chain(self, package: str) -> list[Edge]:
@@ -327,16 +331,14 @@ def select(changed: list[str], root: Path, is_doc: Callable[[str], bool] = lambd
 
 
 def why(test: str, parent: dict[str, tuple[str, str] | None], seeds: dict[str, str]) -> str:
-    step = parent[test]
-    if step is None:
-        return seeds[test]
     hops: list[str] = []
-    label = step[1]
+    labels: list[str] = []
     node = test
     while (step := parent[node]) is not None:
-        node = step[0]
+        node, label = step
         hops.append(node)
-    lead = f"{label} ->" if label else "imports"
+        labels.append(label)
+    lead = f"{labels[0]} ->" if labels[0] else "imports"
     note = "" if seeds[node] == "changed" else f" ({seeds[node]})"
     return f"{lead} {' -> '.join(hops)}{note}"
 
@@ -376,13 +378,7 @@ def print_plan(paths: list[str], label: str, plan: Plan, ci: ModuleType, linted:
     print(f"ruff and pyright: {len(linted)} changed .py file(s) under computer_history/ and tests/")
 
 
-def run_steps(plan: Plan, linted: list[str]) -> int:
-    found = subprocess.run(
-        [str(REPO / "scripts" / "venv-python")], stdout=subprocess.PIPE, text=True
-    )
-    if found.returncode:
-        return found.returncode
-    py = found.stdout.strip()
+def run_steps(plan: Plan, linted: list[str], py: str) -> int:
     steps: list[tuple[str, list[str] | None]] = []
     targets = [UNIT] if plan.everything else sorted(plan.tests)
     steps.append(("pytest", [py, "-m", "pytest", "-q", "-n", "4", *targets] if targets else None))
@@ -411,6 +407,14 @@ def main() -> int:
     parser.add_argument("--base", help="compare against this ref instead of the merge-base")
     parser.add_argument("--dry-run", action="store_true", help="print the plan and run nothing")
     args = parser.parse_args()
+    found = subprocess.run(
+        [str(REPO / "scripts" / "venv-python")], stdout=subprocess.PIPE, text=True
+    )
+    if found.returncode:
+        return found.returncode
+    py = found.stdout.strip()
+    if Path(sys.prefix).resolve() != Path(py).parent.parent.resolve():
+        os.execv(py, [py, __file__, *sys.argv[1:]])
     try:
         if args.base:
             base, label = args.base, args.base
@@ -429,7 +433,7 @@ def main() -> int:
     print_plan(paths, label, plan, ci, linted)
     if args.dry_run:
         return 0
-    return run_steps(plan, linted)
+    return run_steps(plan, linted, py)
 
 
 if __name__ == "__main__":

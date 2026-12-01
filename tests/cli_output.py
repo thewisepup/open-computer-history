@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -17,6 +19,9 @@ class RunCli(Protocol):
     def __call__(
         self, code: Path, *argv: str, host: Host | None = None
     ) -> tuple[int, list[str], str]: ...
+
+
+PinNow = Callable[[datetime], datetime]
 
 
 def after_profile_line(out: str) -> str:

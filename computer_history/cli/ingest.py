@@ -6,6 +6,7 @@ import sys
 from functools import partial
 from pathlib import Path
 
+from computer_history.cli import formatting
 from computer_history.cli.db import db_busy_hint, store_unavailable
 from computer_history.cli.sources import source_failed, unavailable_on
 from computer_history.host import Host, HostError
@@ -61,12 +62,13 @@ def cmd_ingest(args: argparse.Namespace) -> int:
                     conn,
                     sources,
                     report=CycleReporter(cycle_line, streak=streak),
+                    clock=formatting.utc_now,
                     hold=hold,
                 )
             except KeyboardInterrupt:
                 log.info("stopped")
             return 0
-        summary = poll(conn, sources)
+        summary = poll(conn, sources, now=formatting.utc_now())
     CycleReporter(cycle_line, shown=True)(summary)
     code = _print_summary(summary, f"{args.aw_url} and {spool_path}", db_path)
     if hold.active:

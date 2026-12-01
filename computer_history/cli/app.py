@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TextIO
 
 import computer_history
+from computer_history.cli import formatting
 from computer_history.cli.agent_guard import cmd_check_agent_install
 from computer_history.cli.backfill import cmd_backfill
 from computer_history.cli.backup import backup_arg, cmd_backup, cmd_restore
@@ -230,7 +231,7 @@ def since_arg(value: str) -> datetime:
     """A time that many seconds, minutes, hours or days ago (30m, 2h, 1d), or an ISO time."""
     amount, unit = value[:-1], value[-1:].lower()
     if unit in SINCE_UNITS and amount.isdigit():
-        return datetime.now(UTC) - timedelta(seconds=int(amount) * SINCE_UNITS[unit])
+        return formatting.utc_now() - timedelta(seconds=int(amount) * SINCE_UNITS[unit])
     return when_arg(value)
 
 

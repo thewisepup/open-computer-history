@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from cli_output import after_profile_line
+from cli_output import PinNow, after_profile_line
 from db_states import stored_progress, write_locked
 from fake_aw import FakeAW
 from log_records import logged
@@ -133,6 +133,11 @@ def test_plan_probe_ignores_an_event_at_the_start_but_finds_one_before(conn) -> 
     assert not plan.covers_history
 
 
+@pytest.fixture(autouse=True)
+def fixed_now(pin_now: PinNow) -> None:
+    pin_now(NOW)
+
+
 @pytest.fixture
 def use_aw(monkeypatch: pytest.MonkeyPatch):
     def install(fake: FakeAW) -> FakeAW:
@@ -164,12 +169,11 @@ def expected_chunks(fake: FakeAW, now: datetime) -> int:
 def test_cli_backfill_creates_store_prints_progress_and_totals(
     capsys, use_aw, db_path: Path
 ) -> None:
-    now = datetime.now(UTC)
-    fake = use_aw(history_aw(now))
+    fake = use_aw(history_aw(NOW))
     assert not db_path.exists()
     code, out, _ = run(capsys, "--db-path", str(db_path), "backfill")
     assert code == 0, out
-    total = expected_chunks(fake, now)
+    total = expected_chunks(fake, NOW)
     for source in (AFK_SOURCE, WINDOW_SOURCE):
         lines = chunk_lines(out, source)
         assert len(lines) == total >= 3
@@ -187,7 +191,7 @@ def test_cli_backfill_creates_store_prints_progress_and_totals(
 
 
 def test_cli_backfill_reports_the_held_back_final_chunk(capsys, use_aw, db_path: Path) -> None:
-    use_aw(history_aw(datetime.now(UTC)))
+    use_aw(history_aw(NOW))
     _, out, _ = run(capsys, "--db-path", str(db_path), "backfill")
     last = chunk_lines(out, WINDOW_SOURCE)[-1]
     assert re.search(r"held back\s+1 .*incomplete from ", last)
@@ -196,7 +200,7 @@ def test_cli_backfill_reports_the_held_back_final_chunk(capsys, use_aw, db_path:
 
 
 def test_cli_backfill_rerun_inserts_nothing(capsys, use_aw, db_path: Path) -> None:
-    use_aw(history_aw(datetime.now(UTC)))
+    use_aw(history_aw(NOW))
     run(capsys, "--db-path", str(db_path), "backfill")
     code, out, _ = run(capsys, "--db-path", str(db_path), "backfill")
     assert code == 0
@@ -212,12 +216,11 @@ def test_cli_backfill_rerun_inserts_nothing(capsys, use_aw, db_path: Path) -> No
 
 
 def test_cli_dry_run_creates_nothing_and_lists_chunks(capsys, use_aw, db_path: Path) -> None:
-    now = datetime.now(UTC)
-    fake = use_aw(history_aw(now))
+    fake = use_aw(history_aw(NOW))
     code, out, _ = run(capsys, "--db-path", str(db_path), "backfill", "--dry-run")
     assert code == 0
     assert not db_path.exists()
-    total = expected_chunks(fake, now)
+    total = expected_chunks(fake, NOW)
     assert len(re.findall(rf"^\s+chunk\s+\d+/{total}  \[", out, re.MULTILINE)) == 2 * total
     assert "up to now (no ingest progress yet)" in out
     assert "dry run: nothing written" in out
@@ -226,9 +229,9 @@ def test_cli_dry_run_creates_nothing_and_lists_chunks(capsys, use_aw, db_path: P
 def test_cli_dry_run_on_existing_store_writes_nothing_and_uses_the_progress(
     capsys, use_aw, db_path: Path
 ) -> None:
-    use_aw(history_aw(datetime.now(UTC)))
+    use_aw(history_aw(NOW))
     conn = connect(db_path)
-    set_progress(conn, WINDOW_SOURCE, datetime.now(UTC) - timedelta(days=3))
+    set_progress(conn, WINDOW_SOURCE, NOW - timedelta(days=3))
     before = table_counts(conn)
     conn.close()
     mtime = db_path.stat().st_mtime_ns
@@ -247,7 +250,7 @@ def test_cli_dry_run_on_existing_store_writes_nothing_and_uses_the_progress(
 def test_cli_reports_progress_without_a_settled_time_as_existing(
     capsys, use_aw, db_path: Path
 ) -> None:
-    use_aw(history_aw(datetime.now(UTC)))
+    use_aw(history_aw(NOW))
     conn = connect(db_path)
     insert_observations(
         conn, [], progress=ProgressUpdate(WINDOW_SOURCE, "spool.jsonl:7"), project=no_signal
@@ -268,10 +271,9 @@ def test_cli_reports_progress_without_a_settled_time_as_existing(
 
 
 def test_cli_start_end_overrides(capsys, use_aw, db_path: Path) -> None:
-    now = datetime.now(UTC)
-    use_aw(history_aw(now))
-    start = (now - timedelta(days=3)).isoformat()
-    end = (now - timedelta(days=1)).isoformat()
+    use_aw(history_aw(NOW))
+    start = (NOW - timedelta(days=3)).isoformat()
+    end = (NOW - timedelta(days=1)).isoformat()
     code, out, _ = run(
         capsys, "--db-path", str(db_path), "backfill", "--start", start, "--end", end
     )
@@ -287,7 +289,7 @@ def test_cli_start_end_overrides(capsys, use_aw, db_path: Path) -> None:
 
 
 def test_cli_rejects_bad_ranges(capsys, use_aw, db_path: Path) -> None:
-    use_aw(history_aw(datetime.now(UTC)))
+    use_aw(history_aw(NOW))
     with pytest.raises(SystemExit) as exc:
         cli.main(["--db-path", str(db_path), "backfill", "--start", "last tuesday"])
     assert exc.value.code == 2
@@ -342,8 +344,7 @@ class FailingAW(FakeAW):
 
 
 def test_cli_backfill_mid_run_failure_keeps_committed_chunks(capsys, use_aw, db_path: Path) -> None:
-    now = datetime.now(UTC)
-    healthy = history_aw(now)
+    healthy = history_aw(NOW)
     fake = FailingAW({WINDOW_BUCKET: "currentwindow"}, t0=healthy.t0, ok=2)
     fake.events = {WINDOW_BUCKET: healthy.events[WINDOW_BUCKET]}
     use_aw(fake)
@@ -363,7 +364,7 @@ def test_cli_backfill_mid_run_failure_keeps_committed_chunks(capsys, use_aw, db_
 def test_cli_backfill_on_a_locked_store_fails_cleanly(
     capsys, use_aw, db_path: Path, quick_busy_timeout: None
 ) -> None:
-    use_aw(history_aw(datetime.now(UTC)))
+    use_aw(history_aw(NOW))
     connect(db_path).close()
     with write_locked(db_path):
         code, _, err = run(capsys, "--db-path", str(db_path), "backfill")
@@ -378,7 +379,7 @@ def test_cli_backfill_on_a_locked_store_fails_cleanly(
 def test_cli_backfill_progress_read_failure_fails_cleanly(
     capsys, use_aw, db_path: Path, dry_run: list[str]
 ) -> None:
-    use_aw(history_aw(datetime.now(UTC)))
+    use_aw(history_aw(NOW))
     damaged = connect(db_path)
     damaged.execute("DROP TABLE ingest_progress")
     damaged.close()
@@ -413,7 +414,7 @@ def test_unreadable_event_before_the_start_fails_safe(conn, caplog) -> None:
 
 
 def test_cli_warns_about_unreadable_earlier_history(capsys, use_aw, db_path: Path) -> None:
-    fake = use_aw(history_aw(datetime.now(UTC)))
+    fake = use_aw(history_aw(NOW))
     fake.events[WINDOW_BUCKET].append({"id": 999, "timestamp": "??", "duration": 1, "data": {}})
     code, out, _ = run(capsys, "--db-path", str(db_path), "backfill", "--dry-run")
     assert code == 0
@@ -432,7 +433,7 @@ class CountingAW(FakeAW):
 
 
 def test_cli_lists_buckets_once_per_run(capsys, use_aw, db_path: Path) -> None:
-    healthy = history_aw(datetime.now(UTC))
+    healthy = history_aw(NOW)
     fake = CountingAW({WINDOW_BUCKET: "currentwindow", AFK_BUCKET: "afkstatus"}, t0=healthy.t0)
     fake.events = healthy.events
     use_aw(fake)
@@ -460,9 +461,8 @@ def test_cli_planning_failure_creates_nothing_and_claims_no_progress(
 def test_cli_hard_database_error_mid_run_reports_totals_and_resume_hint(
     capsys, use_aw, db_path: Path
 ) -> None:
-    now = datetime.now(UTC)
-    fake = use_aw(history_aw(now))
-    edge = first_plan(fake, now).chunks[0].end
+    fake = use_aw(history_aw(NOW))
+    edge = first_plan(fake, NOW).chunks[0].end
     conn = connect(db_path)
     conn.execute(
         "CREATE TRIGGER fail_after_the_first_chunk BEFORE INSERT ON observations"
@@ -508,7 +508,7 @@ def test_a_backfill_logs_its_start_progress_and_end(conn, caplog) -> None:
 def test_a_failed_backfill_logs_the_error_once_with_its_traceback_then_its_end(
     capsys, use_aw, db_path: Path, caplog
 ) -> None:
-    healthy = history_aw(datetime.now(UTC))
+    healthy = history_aw(NOW)
     fake = FailingAW({WINDOW_BUCKET: "currentwindow"}, t0=healthy.t0, ok=2)
     fake.events = {WINDOW_BUCKET: healthy.events[WINDOW_BUCKET]}
     use_aw(fake)

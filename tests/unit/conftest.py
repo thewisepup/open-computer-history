@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 import pytest
-from cli_output import RunCli
+from cli_output import PinNow, RunCli
 
 from computer_history import cli
+from computer_history.cli import formatting as cli_formatting
 from computer_history.host import Host
 from computer_history.store import Profile, data_folder, live_folder
 
@@ -48,3 +50,14 @@ def run(capsys: pytest.CaptureFixture[str]) -> RunCli:
         return exit_code, captured.out.splitlines(), captured.err
 
     return run_cli
+
+
+@pytest.fixture
+def pin_now(monkeypatch: pytest.MonkeyPatch) -> PinNow:
+    """Pin the clock every CLI command reads to the given instant, and return that instant."""
+
+    def pin(at: datetime) -> datetime:
+        monkeypatch.setattr(cli_formatting, "utc_now", lambda: at)
+        return at
+
+    return pin

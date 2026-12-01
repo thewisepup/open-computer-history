@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from aw_http import served_over_http
-from cli_output import RunCli, ingest_line, live_check, status_out
+from cli_output import PinNow, RunCli, ingest_line, live_check, status_out
 from fake_aw import FakeAW, UnreachableAW
 from fake_host import FakeHost, write_record
 from projectors import AW
@@ -280,10 +280,13 @@ def test_window_text_gaps_come_from_the_capture_agents_records(db: Path) -> None
 
 
 def test_status_after_twenty_minutes_away_shows_the_afk_verdict(
-    run: RunCli, monkeypatch: pytest.MonkeyPatch, db: Path
+    run: RunCli,
+    monkeypatch: pytest.MonkeyPatch,
+    db: Path,
+    pin_now: PinNow,
 ) -> None:
     monkeypatch.delenv(SPOOL_ENV_VAR, raising=False)
-    now = datetime.now(UTC)
+    now = pin_now(NOW)
     start = now - timedelta(minutes=60)
     last_cycle(db, at(40, start))
     watching(db, since=at(-60, start), ran_at=now - timedelta(minutes=1))
@@ -299,10 +302,13 @@ def test_status_after_twenty_minutes_away_shows_the_afk_verdict(
 
 
 def test_status_says_not_reporting_when_the_backend_is_silent_while_you_were_active(
-    run: RunCli, monkeypatch: pytest.MonkeyPatch, db: Path
+    run: RunCli,
+    monkeypatch: pytest.MonkeyPatch,
+    db: Path,
+    pin_now: PinNow,
 ) -> None:
     monkeypatch.delenv(SPOOL_ENV_VAR, raising=False)
-    now = datetime.now(UTC)
+    now = pin_now(NOW)
     start = now - timedelta(minutes=60)
     last_cycle(db, at(40, start))
     watching(db, since=at(-60, start), ran_at=now - timedelta(minutes=1))

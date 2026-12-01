@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -91,7 +91,7 @@ def test_held_back_captures_wait_for_a_later_poll(conn: sqlite3.Connection) -> N
 def test_unavailable_source_mid_cycle_keeps_earlier_streams_and_other_sources(
     conn: sqlite3.Connection,
 ) -> None:
-    now = datetime.now(UTC)
+    now = at(60)
     spool = FakeSource("a", "b", "c")
     for stream in ("a", "b", "c"):
         spool.add(stream, f"{stream}1", 0)
@@ -121,7 +121,7 @@ def test_source_that_cannot_list_its_streams_is_reported_without_a_stream(
 def test_busy_database_mid_cycle_keeps_earlier_streams_and_ends_the_cycle(
     conn: sqlite3.Connection, locker: sqlite3.Connection
 ) -> None:
-    now = datetime.now(UTC)
+    now = at(60)
     spool = FakeSource("a", "b")
     spool.add("a", "a1", 0)
     spool.add("b", "b1", 0)
@@ -150,7 +150,7 @@ def test_busy_database_mid_cycle_keeps_earlier_streams_and_ends_the_cycle(
 def test_an_unexpected_error_skips_its_source_and_the_other_sources_still_poll(
     conn: sqlite3.Connection,
 ) -> None:
-    now = datetime.now(UTC)
+    now = at(60)
     spool = FakeSource("a", "b")
     spool.add("a", "a1", 0)
     spool.add("b", "b1", 0)

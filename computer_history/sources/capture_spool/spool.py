@@ -48,21 +48,28 @@ def read_file(path: Path) -> tuple[list[bytes], FileIdentity]:
         lines = handle.read().split(b"\n")
     if lines and not lines[-1]:
         lines.pop()
-    return lines, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    return lines, _identity(info)
 
 
-def remove_finished(path: Path) -> None:
-    """Delete a finished file once it is stored."""
+def _identity(info: os.stat_result) -> FileIdentity:
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def remove_finished(path: Path, identity: FileIdentity) -> None:
+    """Delete a stored finished file, unless a later file has taken its name."""
     try:
-        path.unlink(missing_ok=True)
+        if _identity(path.lstat()) == identity:
+            path.unlink(missing_ok=True)
+    except FileNotFoundError:
+        return
     except OSError as exc:
         raise SpoolError(f"cannot remove stored spool file {path}: {exc}") from exc
 
 
-def set_aside(path: Path) -> Path | None:
+def set_aside(path: Path, identity: FileIdentity | None = None) -> Path | None:
     """Move a file into the spool's unreadable folder under a name no other file there has.
 
-    Returns where it went, or None if the file was already gone.
+    Returns where it went, or None if the file, or the one with that identity, is gone.
     """
     folder = path.parent / UNREADABLE_FOLDER
     target = folder / path.name
@@ -76,6 +83,9 @@ def set_aside(path: Path) -> Path | None:
             except FileExistsError:
                 copy += 1
                 target = folder / f"{path.stem}.{copy}{path.suffix}"
+        if identity is not None and _identity(target.lstat()) != identity:
+            target.unlink()
+            return None
         path.unlink(missing_ok=True)
     except FileNotFoundError:
         return None

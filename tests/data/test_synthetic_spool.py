@@ -33,7 +33,7 @@ from computer_history.sources.capture_spool import (
     stored_records,
 )
 from computer_history.sources.capture_spool.record import WINDOW_TEXT_KINDS
-from computer_history.sources.capture_spool.spool import FINISHED_NAME_FORMAT
+from computer_history.sources.capture_spool.spool import FINISHED_NAME_FORMAT, finished_files
 from computer_history.store import connect, content_digest, payload_values, source_summary
 from computer_history.synthetic import (
     CaptureCounts,
@@ -184,7 +184,7 @@ def _fixture_lines() -> list[str]:
 def _spool_lines(folder: Path) -> list[tuple[Path, str]]:
     return [
         (path, line)
-        for path in sorted(folder.iterdir())
+        for path in finished_files(folder)
         for line in path.read_bytes().decode("utf-8").split("\n")[:-1]
     ]
 

@@ -81,11 +81,12 @@ class CaptureSpool:
                     "error": read.first_problem[1],
                 },
             )
-        finish: Finish = remove_finished
+        finish: Finish = partial(remove_finished, identity=identity)
         if read.file_unusable:
             kept = "its usable lines are stored" if read.file_usable else "no line is usable"
             finish = partial(
                 _move_aside,
+                identity=identity,
                 error=f"it has {read.file_unusable} unusable line(s),"
                 f" {read.file_kindless} of no readable kind ({kept})",
             )
@@ -204,8 +205,8 @@ def _problem(exc: UnicodeDecodeError | InvalidRecord) -> str:
     return exc.problem if isinstance(exc, InvalidRecord) else "not UTF-8"
 
 
-def _move_aside(path: Path, *, error: str) -> None:
-    target = set_aside(path)
+def _move_aside(path: Path, *, error: str, identity: FileIdentity | None = None) -> None:
+    target = set_aside(path, identity)
     if target is not None:
         log.warning(
             "spool file set aside",

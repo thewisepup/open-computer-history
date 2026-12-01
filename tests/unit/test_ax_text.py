@@ -247,12 +247,37 @@ def test_a_crash_between_commit_and_removal_re_reads_nothing_new(
     assert not spooled.exists()
 
 
+@pytest.mark.parametrize("unusable", [False, True], ids=["removed", "set aside"])
+def test_a_later_file_under_a_stored_name_is_left_for_the_next_read(
+    conn: sqlite3.Connection, spool_dir: Path, unusable: bool
+) -> None:
+    extra = ["not json"] if unusable else []
+    write_file(spool_dir, file_name(1), [record(1, T0), *extra])
+    early, late = CaptureSpool(spool_dir), CaptureSpool(spool_dir)
+    streams = (WINDOW_TEXT_SOURCE, SCREENSHOT_SOURCE)
+    early_pulls = [early.pull_after(s, None, now=NOW) for s in streams]
+    late_pulls = [late.pull_after(s, None, now=NOW) for s in streams]
+    project = projector_for([early])
+    for stream, pulled in zip(streams, late_pulls, strict=True):
+        commit_pull(conn, stream, pulled, project=project, now=NOW, progress_from=pulled)
+    reused = write_file(spool_dir, file_name(1), [record(2, T0), record(3, T0)])
+
+    for stream, pulled in zip(streams, early_pulls, strict=True):
+        commit_pull(conn, stream, pulled, project=project, now=NOW, progress_from=pulled)
+
+    assert reused.exists()
+    poll(conn, [CaptureSpool(spool_dir)], now=NOW)
+    assert [row[0][-1] for row in observations(conn)] == ["1", "2", "3"]
+    assert finished_files(spool_dir) == []
+
+
 def test_open_part_agent_lock_and_other_entries_are_ignored_and_left_in_place(
     conn: sqlite3.Connection, spool_dir: Path
 ) -> None:
     kept = [
         write_file(spool_dir, "open.part", [record(1, T0)]),
         write_file(spool_dir, "agent.lock", b""),
+        write_file(spool_dir, "last-finished", b"20261118T090100.000Z\n"),
         write_file(spool_dir, "._20261118T090000.000Z.jsonl", b"\x00\x05\x16\x07"),
         write_file(spool_dir, "notes.txt", [record(2, T0)]),
     ]

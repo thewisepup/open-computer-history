@@ -52,8 +52,8 @@ summaries.
 
 ```bash
 brew install gitleaks uv
-/opt/homebrew/bin/python3.12 -m venv .venv
-.venv/bin/python -m pip install -e '.[test,dev]'
+uv venv --seed --python /opt/homebrew/bin/python3.12 .venv
+uv pip install --python .venv/bin/python -e '.[test,dev]'
 git config core.hooksPath .githooks
 ```
 
@@ -74,7 +74,7 @@ computer_history tests` and `pyright --pythonpath .venv/bin/python` (strict on
 it resolves imports against whatever `python` is first on `PATH`) must pass,
 each run as `.venv/bin/python -m <tool>`. In a worktree, use
 `"$(scripts/venv-python)"` instead: it creates the worktree's own `.venv` on
-first use (about a minute), since the main checkout's venv imports the main
+first use (a few seconds, with uv), since the main checkout's venv imports the main
 checkout's source. `docs/agents/checks.md` lists what the pre-commit hook and
 each CI job run, which checks `main` requires, and where a new check belongs.
 

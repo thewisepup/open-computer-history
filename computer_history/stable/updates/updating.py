@@ -125,14 +125,14 @@ def update(
         prepared = prepare(host, layout, commit, old, now=now, sleep=sleep)
         run = UpdateRun(host, layout, commit, search.skipped, prepared, now, sleep, monotonic)
         first = _switch(run, last_cycle, wait_seconds)
-    noted = _record_problems(prepared)
+    agent_notes = _unreadable_agent_note(prepared)
     if first.problem is not None:
         with _signals_deferred() as deferred:
             report = _fell_back(run, first.problem, first.interrupted)
-        report = replace(report, problems=(*noted, *report.problems))
+        report = replace(report, problems=(*agent_notes, *report.problems))
         return replace(report, interrupted=True) if deferred else report
     with _signals_deferred() as deferred:
-        problems = noted + _release_hold(prepared)
+        problems = agent_notes + _release_hold(prepared)
         swap = swap_agent(host, layout, prepared) if prepared.agent.changed else None
     interrupted = bool(deferred)
     if swap is None:
@@ -167,7 +167,7 @@ def _fell_back(run: UpdateRun, problem: str, interrupted: bool) -> UpdateReport:
     )
 
 
-def _record_problems(prepared: Prepared) -> list[str]:
+def _unreadable_agent_note(prepared: Prepared) -> list[str]:
     unreadable = prepared.agent.unreadable_record
     if unreadable is None:
         return []

@@ -21,6 +21,11 @@ class Verdict(Enum):
     FAILING = "FAILING"
     UNKNOWN = "cannot tell"
 
+    @property
+    def clears(self) -> bool:
+        """Whether this verdict clears a notified problem: its subject is working, or running."""
+        return self in (Verdict.OK, Verdict.FAILING)
+
 
 class Reason(Enum):
     RECORDING = "recording"

@@ -113,7 +113,7 @@ A_SHORT_LOCK_AND_AN_UNLOCK_WITHOUT_INPUT = Day(
         Stretch("idle", 150, "Code"),
         Stretch("active", 60, "Code"),
     ),
-    poll_phase=0,
+    poll_phase=31,
     afk_phase=0,
 )
 

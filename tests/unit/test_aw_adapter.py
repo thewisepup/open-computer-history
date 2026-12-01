@@ -11,6 +11,7 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 
 import pytest
+from aw_watchers import AFK_POLL_TIME, AFK_PULSETIME
 from fake_aw import T0, FakeAW, at
 from hypothesis import example, given
 from hypothesis import strategies as st
@@ -186,6 +187,10 @@ def test_latest_event_settles_once_its_end_is_older_than_the_margin(
     assert len(pull.observations) == (1 if settled else 0)
     assert pull.held_back == (0 if settled else 1)
     assert pull.settled_until == (now if settled else at(0))
+
+
+def test_afk_margin_outlasts_the_watchers_heartbeat_window_and_one_poll() -> None:
+    assert AFK_STABILITY_MARGIN_SECONDS >= AFK_PULSETIME + AFK_POLL_TIME
 
 
 @pytest.mark.parametrize(

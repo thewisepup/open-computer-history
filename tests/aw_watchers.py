@@ -14,14 +14,13 @@ from typing import Any
 
 from fake_aw import FakeAW
 
-from computer_history.sources.activitywatch.pull import AFK_POLL_SECONDS, AFK_TIMEOUT_SECONDS
 from computer_history.store import to_utc
 
 WINDOW_BUCKET = "aw-watcher-window_test-host.local"
 AFK_BUCKET = "aw-watcher-afk_test-host.local"
 
-AFK_TIMEOUT = AFK_TIMEOUT_SECONDS
-AFK_POLL_TIME = AFK_POLL_SECONDS
+AFK_TIMEOUT = 180.0
+AFK_POLL_TIME = 5
 AFK_PULSETIME = AFK_TIMEOUT + AFK_POLL_TIME
 WINDOW_PULSETIME = max(1.0 * 1.5, 1.0 + 1.0)
 TD1MS = timedelta(milliseconds=1)

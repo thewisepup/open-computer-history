@@ -41,7 +41,7 @@ import PackageDescription
 ///           |     PermissionReminder.swift the once-a-day missing-grant reminder: when to post, what
 ///           |                              to log, the last posted time kept in screen-recording-reminded
 ///           |     ScreenRecordingSettings.swift   the settings pane's links, the reminder that opens
-///           |                              them, and the request-screen-recording command install.sh runs
+///           |                              them, and the request-screen-recording command install-app.sh runs
 ///           |     Notifications.swift      posting through the notification centre, and opening the
 ///           |                              first link of a clicked one that opens
 ///           |     ScreenshotQueue.swift    the screenshot thread: writes screenshot records in capture

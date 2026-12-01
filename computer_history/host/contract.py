@@ -89,10 +89,11 @@ class Host(Protocol):
         """Build and sign the capture agent from a fresh export of a commit, into the app path."""
         ...
 
-    def install_agent(self, app: Path, fixed: Path) -> datetime:
-        """Put an app over the agent's fixed path and register it, retrying until it runs; returns
-        when it was first registered, once the old one was unregistered (AgentNotUnregistered
-        when it could not be, before anything changed)."""
+    def install_agent(self, app: Path, fixed: Path, *, request_screen_recording: bool) -> datetime:
+        """Put an app over the agent's fixed path through the app's own install script: unregister
+        the old one (AgentNotUnregistered when it could not be, before anything changed), replace
+        it, register and retry until launchd shows it running, then ask for Screen Recording when
+        requested; returns when it was first registered, after the old one was unregistered."""
         ...
 
     def job(self, label: str) -> JobState:

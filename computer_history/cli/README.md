@@ -134,8 +134,11 @@ first ingest cycle. An ok cycle keeps the new version and swaps a changed
 capture agent; a failed, crashed or missing cycle falls back to the old
 version. **A long migration needs a longer `--wait`.** Exit codes: 0 updated
 (or already up to date), 1 failed or fell back, 3 the capture agent fell back,
-130 interrupted. Every update, fallback and rollback appends a line to
-`update-log.jsonl` in the live folder, and `status` shows the last one.
+130 interrupted. The agent swap runs the new app's own install script
+(`capture-agent/scripts/install-app.sh`, built into the app), which asks for
+Screen Recording and opens its settings pane unless granted; putting the old
+app back after an agent fallback skips that request. Every update, fallback
+and rollback appends a line to `update-log.jsonl` in the live folder, and `status` shows the last one.
 `docs/DESIGN.md` §8.5 has every step and branch.
 
 Real output through the CLI with the test suite's fake host adapter:

@@ -52,7 +52,9 @@ def swap_agent(host: Host, layout: Layout, prepared: Prepared) -> AgentSwap:
     try:
         layout.installed_agent.unlink(missing_ok=True)
         at = host.install_agent(
-            layout.agent_app(layout.versions / prepared.new), layout.capture_agent_app
+            layout.agent_app(layout.versions / prepared.new),
+            layout.capture_agent_app,
+            request_screen_recording=True,
         )
     except AgentNotUnregistered as exc:
         problems = [
@@ -111,7 +113,7 @@ def _reinstall(host: Host, layout: Layout, old: str, problems: list[str]) -> boo
         )
         return False
     try:
-        at = host.install_agent(app, layout.capture_agent_app)
+        at = host.install_agent(app, layout.capture_agent_app, request_screen_recording=False)
     except AgentNotUnregistered as exc:
         stays = f"the new capture agent could not be unregistered, so it stays: {exc}"
         problems.append(f"{stays} ({REINSTALL_HINT})")

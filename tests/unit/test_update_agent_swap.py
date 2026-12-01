@@ -480,6 +480,7 @@ def test_a_silent_agent_while_active_falls_back_to_the_old_app_and_keeps_the_new
         str(layout.agent_app(layout.versions / NEW)),
         str(layout.agent_app(layout.versions / OLD)),
     ]
+    assert host.screen_recording_requests == [str(layout.capture_agent_app)]
     assert host.notifications == [
         f"The capture agent from {NEW} fell back to {OLD}'s: {SILENT}. Its build is kept at {kept}."
     ]

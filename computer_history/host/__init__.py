@@ -12,7 +12,8 @@
                   for check runs on main and the agent's source tree, git for a
                   checkout's state, uv for building a stable version, the agent's
                   toolchain check, build from a fresh export and install over its
-                  fixed path, pgrep and open for ActivityWatch, osascript for
+                  fixed path through the app's own install-app.sh, pgrep and open
+                  for ActivityWatch, osascript for
                   notifications under the one title, off when
                   $COMPUTER_HISTORY_NOTIFY is 0
 

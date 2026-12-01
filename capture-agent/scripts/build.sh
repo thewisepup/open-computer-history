@@ -10,8 +10,9 @@ swift build -c release --product "$executable"
 bin="$(swift build -c release --show-bin-path)"
 
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Library/LaunchAgents"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Library/LaunchAgents" "$app/Contents/Resources"
 cp Bundle/Info.plist "$app/Contents/Info.plist"
+cp scripts/install-app.sh "$app/Contents/Resources/install-app.sh"
 cp Bundle/LaunchAgent.plist "$app/Contents/Library/LaunchAgents/$bundle_id.plist"
 cp "$bin/$executable" "$app/Contents/MacOS/$executable"
 

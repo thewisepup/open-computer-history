@@ -198,6 +198,7 @@ class FakeHost:
         self.agent_register_error = agent_register_error
         self.agent_unregister_errors = list(agent_unregister_errors)
         self.agent_starts = list(agent_starts)
+        self.screen_recording_requests: list[str] = []
         self.calls: list[tuple[str, str]] = []
 
     def main_commits(self, limit: int) -> list[str]:
@@ -250,7 +251,7 @@ class FakeHost:
         if self.agent_build_interrupted:
             raise KeyboardInterrupt
 
-    def install_agent(self, app: Path, fixed: Path) -> datetime:
+    def install_agent(self, app: Path, fixed: Path, *, request_screen_recording: bool) -> datetime:
         self.calls.append(("install_agent", str(app)))
         unregister_error = (
             self.agent_unregister_errors.pop(0) if self.agent_unregister_errors else None
@@ -265,6 +266,8 @@ class FakeHost:
             raise HostError(self.agent_register_error)
         if self.agent_starts:
             self.agent_starts.pop(0)(self)
+        if request_screen_recording:
+            self.screen_recording_requests.append(str(fixed))
         return registered_at
 
     def job(self, label: str) -> JobState:

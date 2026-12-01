@@ -629,7 +629,8 @@ in the live folder and starts the backend at login from it:
     venv/                  # built with uv on a uv-managed Python 3.12
     packages.txt           # uv pip freeze of that venv
     installed              # empty marker: the backend is complete
-    ComputerHistoryAgent.app/   # the capture agent app for this version, signed; never registered here
+    ComputerHistoryAgent.app/   # the capture agent app for this version, signed, carrying its own
+                                #  Contents/Resources/install-app.sh; never registered here
     agent-commit.txt       # the full commit that app was built from
   current -> versions/<short commit>
   previous -> versions/<short commit>                  # the version update or rollback left; one is kept
@@ -737,11 +738,12 @@ in the live folder and starts the backend at login from it:
 - **Agent swap** (only when the agent changed, only after the ok cycle): copy
   the app at the fixed path into the old version's folder unless its
   `agent-commit.txt` already names the installed agent's commit, install the
-  new version's app over the fixed path through the host (unregister, replace,
-  register, confirm running, with the install script's retries) and rewrite
-  `installed-agent.json`. The swap time is when the host first registered the
-  new app, after unregistering the old one. Then wait for a record captured
-  at or after the swap, stored or in the spool beside the live database (never
+  new version's app over the fixed path through the host, which runs that
+  app's own `install-app.sh` (unregister, replace, register, confirm running
+  with its retries, then ask for Screen Recording), and rewrite
+  `installed-agent.json`. The swap time is when the script first registered the
+  new app, after unregistering the old one, to the second. Then wait for a
+  record captured at or after the swap, stored or in the spool beside the live database (never
   `$COMPUTER_HISTORY_SPOOL`), read through two callables `cli/update.py`
   builds (the newest record's time and whether it marks a pause, why the
   database could not be searched if so, and aw-afk's active time between two
@@ -755,7 +757,9 @@ in the live folder and starts the backend at login from it:
   (`AGENT_ACTIVE_SECONDS`, `AGENT_WAIT_SECONDS` beside the first-cycle wait)
   ends it installed, not verified. 120 active seconds with no record, a
   register or start failure (at once), or Ctrl-C or SIGTERM during the wait
-  falls the agent back: the old version's app installed again and recorded
+  falls the agent back: the old version's app installed again through its own
+  `install-app.sh` without the Screen Recording request (an app built before
+  apps carried the script is refused, a problem naming `install.sh`) and recorded
   (the record removed when its commit is unknown or it failed), the failed
   build and its note moved to `ComputerHistoryAgent.fell-back.app` and
   `agent-commit.fell-back.txt` in the new version's folder with the restored
@@ -806,11 +810,14 @@ in the live folder and starts the backend at login from it:
   `gui/<uid>` domain), the GitHub lookup, the uv build, the capture agent
   (its source tree hash from GitHub's contents listing, the toolchain check,
   the build into a version folder, and the install over
-  `~/Applications/ComputerHistoryAgent.app`: the old app's `uninstall` (a
-  failure raises `AgentNotUnregistered` and leaves everything as it was),
-  `ditto`, `install` (its time returned as the swap time), then up to three tries of waiting for launchd to show it running,
-  each retry a `launchctl kickstart`, `uninstall` and `install` as
-  `scripts/install.sh` does), ActivityWatch's app
+  `~/Applications/ComputerHistoryAgent.app` by running the app's own
+  `Contents/Resources/install-app.sh`, the script `scripts/install.sh` runs
+  too: the old app's `uninstall` (its failure exits 3, which raises
+  `AgentNotUnregistered`, everything left as it was), `ditto`, `install` (the
+  time it prints first is returned as the swap time), then up to three tries of
+  waiting for launchd to show it running, each retry a `launchctl kickstart`,
+  `uninstall` and `install`, then the Screen Recording request unless skipped;
+  any other failure raises `HostError` with the exit status and output), ActivityWatch's app
   (`pgrep -x -U <uid> aw-qt`, and the same `open` the login agent runs) and
   user notifications. Nothing else in the install or the watchdog reaches
   macOS or the network.

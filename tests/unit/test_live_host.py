@@ -29,7 +29,7 @@ from computer_history.host import (
     LiveHost,
     live,
 )
-from computer_history.stable import BACKEND, CAPTURE_AGENT_LABEL
+from computer_history.stable import BACKEND
 
 LAUNCHCTL_RUNNING = f"""gui/501/{BACKEND.label} = {{
 \tactive count = 1
@@ -691,118 +691,148 @@ def test_a_failed_agent_build_is_a_host_error_with_the_builds_output(
         LiveHost().build_agent("abc1234", tmp_path / "ComputerHistoryAgent.app")
 
 
-def agent_app(folder: Path, executable: str = "ComputerHistoryAgent") -> Path:
-    """An agent bundle with its Info.plist and LaunchAgent plist, as the build script lays out."""
+INSTALL_SCRIPT = (
+    Path(__file__).resolve().parents[2] / "capture-agent" / "scripts" / "install-app.sh"
+)
+FAKE_LABEL = "test.computer-history.fake-agent"
+REGISTERED = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+has_plistbuddy = pytest.mark.skipif(
+    not Path("/usr/libexec/PlistBuddy").exists(),
+    reason="the install script reads the bundle's plists with macOS's PlistBuddy",
+)
+
+
+def agent_app(folder: Path, log: Path, executable: str = "agent", exit_code: int = 0) -> Path:
+    """An agent bundle laid out as build.sh does, its install script included, whose executable
+    logs each command it is given."""
     app = folder / "ComputerHistoryAgent.app"
-    (app / "Contents" / "MacOS").mkdir(parents=True)
-    (app / "Contents" / "MacOS" / executable).write_text("#!/bin/sh\n")
-    (app / "Contents" / "Info.plist").write_bytes(
-        plistlib.dumps({"CFBundleExecutable": executable})
+    contents = app / "Contents"
+    fake_command(
+        contents / "MacOS" / executable,
+        f'echo "{executable} $*" >> {log}\n[ "$1" = install ] || exit {exit_code}',
     )
-    agents = app / "Contents" / "Library" / "LaunchAgents"
+    (contents / "Info.plist").write_bytes(
+        plistlib.dumps({"CFBundleIdentifier": FAKE_LABEL, "CFBundleExecutable": executable})
+    )
+    agents = contents / "Library" / "LaunchAgents"
     agents.mkdir(parents=True)
-    (agents / f"{CAPTURE_AGENT_LABEL}.plist").write_bytes(
-        plistlib.dumps({"Label": CAPTURE_AGENT_LABEL})
-    )
+    (agents / f"{FAKE_LABEL}.plist").write_bytes(plistlib.dumps({"Label": FAKE_LABEL}))
+    (contents / "Resources").mkdir()
+    (contents / "Resources" / "install-app.sh").write_bytes(INSTALL_SCRIPT.read_bytes())
     return app
 
 
-def launchd_runs_after(
-    monkeypatch: pytest.MonkeyPatch, prints: int, register: tuple[int, str] = (0, "")
-) -> list[list[str]]:
-    """Commands answered as launchd would: the agent shows running from the given print on."""
-    ran: list[list[str]] = []
-
-    def run(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
-        ran.append(command)
-        if command[:2] == [live.LAUNCHCTL, "print"]:
-            shown = sum(1 for c in ran if c[:2] == [live.LAUNCHCTL, "print"])
-            out = LAUNCHCTL_RUNNING if shown >= prints else LAUNCHCTL_WAITING
-            return subprocess.CompletedProcess(command, 0, out, "")
-        if command[-1] == "install":
-            return subprocess.CompletedProcess(command, register[0], "", register[1])
-        return subprocess.CompletedProcess(command, 0, "", "")
-
-    monkeypatch.setattr(live.subprocess, "run", run)
-    return ran
+def fake_command(path: Path, body: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o755)
 
 
-def test_installing_the_agent_unregisters_the_old_app_replaces_it_and_registers_the_new(
+def fake_macos(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, log: Path, running_from: int
+) -> None:
+    """launchctl, open, ditto, sleep and date on PATH: launchd shows the job running from the given
+    print on, the time is REGISTERED and 7 seconds, and everything but a print is logged, open as
+    the app it opens and its arguments."""
+    bin_folder = tmp_path / "bin"
+    prints = tmp_path / "prints"
+    fake_command(
+        bin_folder / "launchctl",
+        f'if [ "$1" != print ]; then echo "launchctl $*" >> {log}; exit 0; fi\n'
+        f"n=$(( $(cat {prints} 2>/dev/null || echo 0) + 1 )); echo $n > {prints}\n"
+        f'[ $n -ge {running_from} ] && echo "state = running" || echo "state = waiting"',
+    )
+    fake_command(
+        bin_folder / "open",
+        f'while [ "$1" != --args ]; do app="$1"; shift; done; shift\necho "open $app $*" >> {log}',
+    )
+    fake_command(bin_folder / "ditto", 'cp -R "$1" "$2"')
+    fake_command(bin_folder / "sleep", "exit 0")
+    fake_command(bin_folder / "date", "echo 2026-11-20T12:00:07Z")
+    monkeypatch.setenv("PATH", f"{bin_folder}:{os.environ['PATH']}")
+
+
+def test_an_app_built_before_it_carried_its_install_script_is_refused(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    app = agent_app(tmp_path / "version")
-    fixed = agent_app(tmp_path / "Applications", executable="OldAgent")
-    ran = launchd_runs_after(monkeypatch, prints=1)
-    registered = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+    app = agent_app(tmp_path / "version", tmp_path / "log")
+    (app / live.AGENT_INSTALL_SCRIPT).unlink()
+    ran = commands_answer_each(monkeypatch, {})
 
-    at = LiveHost(sleep=lambda _: None, now=lambda: registered).install_agent(app, fixed)
+    with pytest.raises(HostError, match="carries no Contents/Resources/install-app.sh: it was"):
+        LiveHost().install_agent(app, tmp_path / "fixed.app", request_screen_recording=True)
 
-    assert at == registered
-    job = f"gui/{os.getuid()}/{CAPTURE_AGENT_LABEL}"
-    assert ran == [
-        [str(fixed / "Contents" / "MacOS" / "OldAgent"), "uninstall"],
-        [live.DITTO, str(app), str(fixed)],
-        [str(fixed / "Contents" / "MacOS" / "ComputerHistoryAgent"), "install"],
-        [live.LAUNCHCTL, "print", job],
-    ]
-    assert not fixed.exists()
+    assert ran == []
 
 
-def test_an_old_agent_that_cannot_be_unregistered_is_left_in_place(
+@pytest.mark.parametrize(
+    ("code", "raised"), [(3, AgentNotUnregistered), (2, HostError)], ids=["unregister", "register"]
+)
+def test_a_failed_install_script_is_a_host_error_with_its_exit_status_and_output(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, code: int, raised: type[HostError]
+) -> None:
+    app = agent_app(tmp_path / "version", tmp_path / "log")
+    commands_answer_each(monkeypatch, {"/bin/sh": (code, "", "Operation not permitted\n")})
+
+    with pytest.raises(raised, match=f"its install script exited {code}: Operation not") as found:
+        LiveHost().install_agent(app, tmp_path / "fixed.app", request_screen_recording=True)
+
+    assert type(found.value) is raised
+
+
+def test_the_swap_time_is_when_the_install_script_registered_the_agent(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    app = agent_app(tmp_path / "version")
-    fixed = agent_app(tmp_path / "Applications", executable="OldAgent")
-    ran = commands_answer_each(
-        monkeypatch,
-        {str(fixed / "Contents" / "MacOS" / "OldAgent"): (1, "", "Operation not permitted")},
+    app = agent_app(tmp_path / "version", tmp_path / "log")
+    printed = "Registering at 2026-11-20T12:00:07Z\nInstalled.\nRunning from x\n"
+    commands_answer_each(monkeypatch, {"/bin/sh": (0, printed, "")})
+
+    at = LiveHost(now=lambda: REGISTERED).install_agent(
+        app, tmp_path / "fixed.app", request_screen_recording=True
     )
 
-    with pytest.raises(
-        AgentNotUnregistered, match="unregister the installed capture agent: Operation"
-    ):
-        LiveHost(sleep=lambda _: None).install_agent(app, fixed)
-
-    assert ran == [[str(fixed / "Contents" / "MacOS" / "OldAgent"), "uninstall"]]
-    assert (fixed / "Contents" / "MacOS" / "OldAgent").is_file()
+    assert at == REGISTERED.replace(second=7)
 
 
-def test_an_agent_that_does_not_start_is_kickstarted_and_registered_again(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@has_plistbuddy
+@pytest.mark.parametrize("request_screen_recording", [True, False], ids=["asked", "skipped"])
+def test_the_install_script_replaces_the_app_and_registers_it_again_until_it_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, request_screen_recording: bool
 ) -> None:
-    app = agent_app(tmp_path / "version")
-    fixed = tmp_path / "Applications" / app.name
-    ran = launchd_runs_after(monkeypatch, prints=live.AGENT_RUNNING_CHECKS + 1)
+    log = tmp_path / "log"
+    app = agent_app(tmp_path / "version", log)
+    fixed = agent_app(tmp_path / "Applications", log, executable="old-agent")
+    fake_macos(monkeypatch, tmp_path, log, running_from=7)
 
-    LiveHost(sleep=lambda _: None).install_agent(app, fixed)
+    at = LiveHost(now=lambda: REGISTERED).install_agent(
+        app, fixed, request_screen_recording=request_screen_recording
+    )
 
-    job = f"gui/{os.getuid()}/{CAPTURE_AGENT_LABEL}"
-    executable = str(fixed / "Contents" / "MacOS" / "ComputerHistoryAgent")
-    retry = ran.index([live.LAUNCHCTL, "kickstart", job])
-    assert ran[retry : retry + 3] == [
-        [live.LAUNCHCTL, "kickstart", job],
-        [executable, "uninstall"],
-        [executable, "install"],
+    assert at == REGISTERED.replace(second=7)
+    asked = [f"open {fixed} request-screen-recording"] if request_screen_recording else []
+    assert log.read_text().splitlines() == [
+        "old-agent uninstall",
+        "agent install",
+        f"launchctl kickstart gui/{os.getuid()}/{FAKE_LABEL}",
+        "agent uninstall",
+        "agent install",
+        *asked,
     ]
-    assert ran[-1] == [live.LAUNCHCTL, "print", job]
-    assert ran[0] == [live.DITTO, str(app), str(fixed)]
+    assert (fixed / "Contents" / "MacOS" / "agent").is_file()
+    assert not (fixed / "Contents" / "MacOS" / "old-agent").exists()
 
 
-def test_an_agent_that_never_starts_is_a_host_error(
+@has_plistbuddy
+def test_an_installed_agent_that_cannot_be_unregistered_is_left_as_it_was(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    app = agent_app(tmp_path / "version")
-    launchd_runs_after(monkeypatch, prints=10_000)
+    log = tmp_path / "log"
+    app = agent_app(tmp_path / "version", log)
+    fixed = agent_app(tmp_path / "Applications", log, executable="old-agent", exit_code=1)
+    fake_macos(monkeypatch, tmp_path, log, running_from=1)
 
-    with pytest.raises(HostError, match="the capture agent is registered but did not start"):
-        LiveHost(sleep=lambda _: None).install_agent(app, tmp_path / "Applications" / app.name)
+    with pytest.raises(AgentNotUnregistered, match="exited 3: could not unregister the installed"):
+        LiveHost().install_agent(app, fixed, request_screen_recording=True)
 
-
-def test_an_agent_that_cannot_register_is_a_host_error_with_its_output(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    app = agent_app(tmp_path / "version")
-    launchd_runs_after(monkeypatch, prints=1, register=(1, "Operation not permitted"))
-
-    with pytest.raises(HostError, match="could not register the capture agent: Operation not"):
-        LiveHost(sleep=lambda _: None).install_agent(app, tmp_path / "Applications" / app.name)
+    assert log.read_text().splitlines() == ["old-agent uninstall"]
+    assert (fixed / "Contents" / "MacOS" / "old-agent").is_file()

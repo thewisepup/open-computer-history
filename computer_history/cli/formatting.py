@@ -14,7 +14,6 @@ def utc_now() -> datetime:
 
 
 def duration(seconds: float) -> str:
-    """Format seconds like 42s, 3m 12s, 2h 5m or 1d 3h."""
     total = max(0, round(seconds))
     if total < 60:
         return f"{total}s"
@@ -37,7 +36,6 @@ def before_now(delta: timedelta, suffix: str = "") -> str:
 
 
 def ago(value: datetime | None, now: datetime) -> str:
-    """Local wall-clock time and how long before now it was, or never when missing."""
     if value is None:
         return "never"
     return f"{when(value)} ({before_now(now - value, ' ago')})"
@@ -53,17 +51,14 @@ def local_midnight(now: datetime) -> datetime:
 
 
 def when(value: datetime | None) -> str:
-    """Local wall-clock time, to the minute. A dash when missing."""
     return "-" if value is None else value.astimezone().strftime("%Y-%m-%d %H:%M")
 
 
 def app_name(value: str | None) -> str:
-    """An app name with unprintable characters dropped, or a placeholder when missing."""
     return "(no name)" if value is None else printable(value)
 
 
 def printable(value: str) -> str:
-    """The text with unprintable characters, such as terminal escapes, dropped."""
     return "".join(c for c in value if c.isprintable())
 
 
@@ -109,7 +104,6 @@ def copy_lines(copy: DatabaseCopy) -> list[str]:
 def finding_lines(
     findings: tuple[Finding, ...], now: datetime, notified: Mapping[Check, datetime] | None = None
 ) -> list[str]:
-    """Format each finding as a line, with when a notified problem was last notified."""
     width = max((len(found.check.value) for found in findings), default=0)
     lines: list[str] = []
     for found in findings:

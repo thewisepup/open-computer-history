@@ -26,8 +26,6 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class WatchPaths:
-    """The files one watchdog run reads and writes."""
-
     spool: Path
     health: HealthFile
     config: Path
@@ -37,8 +35,6 @@ class WatchPaths:
 
 @dataclass(frozen=True)
 class WatchdogRun:
-    """One run: the state it saved, the notifications it posted, its reopen, and what to log."""
-
     state: WatchdogState
     thresholds: Thresholds
     posted: tuple[Notice, ...]
@@ -55,7 +51,6 @@ def watch_once(
     now: datetime,
     hostname: str,
 ) -> WatchdogRun | None:
-    """Check, notify and save the state once, or return None while another run holds the lock."""
     with holding(paths.lock) as held:
         if not held:
             return None

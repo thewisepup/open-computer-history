@@ -50,6 +50,7 @@ pytest_add_cli_args_test_selection = [
     "--ignore=tests/unit/test_guard_live_data_hook.py",
     "--ignore=tests/unit/test_commit_msg_hook.py",
     "--ignore=tests/unit/test_ci_changes.py",
+    "--ignore=tests/unit/test_check_changed.py",
     "--ignore=tests/unit/test_release_gate.py",
     "--deselect=tests/unit/test_agent_install_guard.py::test_the_install_script_asks_the_guard_first_and_stops_when_it_refuses",
     "--ignore=tests/e2e/test_capture_e2e.py",

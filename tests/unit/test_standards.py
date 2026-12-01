@@ -464,3 +464,118 @@ def test_only_the_logs_package_configures_logging(path: Path) -> None:
         if name == "getLogger" and not named_by_module:
             bad.append(f"line {node.lineno}: getLogger() without __name__")
     assert not bad, f"{_rel(path)}: use logging.getLogger(__name__) and leave setup to logs/: {bad}"
+
+
+UNIT_TESTS = sorted((REPO / "tests" / "unit").rglob("*.py"))
+REAL_CLOCK = {
+    "datetime.datetime.now",
+    "datetime.datetime.utcnow",
+    "datetime.datetime.today",
+    "datetime.date.today",
+    "time.time",
+    "time.time_ns",
+    "time.monotonic",
+    "time.monotonic_ns",
+    "time.perf_counter",
+    "time.perf_counter_ns",
+    "time.sleep",
+}
+NEEDS_THE_REAL_CLOCK: dict[str, str] = {}
+
+
+def _imported_names(tree: ast.Module) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.partition(".")[0]
+                names[alias.asname or top] = alias.name if alias.asname else top
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for alias in node.names:
+                names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return names
+
+
+def _qualified(func: ast.expr, names: dict[str, str]) -> str | None:
+    attrs: list[str] = []
+    while isinstance(func, ast.Attribute):
+        attrs.append(func.attr)
+        func = func.value
+    if not isinstance(func, ast.Name) or func.id not in names:
+        return None
+    return ".".join([names[func.id], *reversed(attrs)])
+
+
+SEEDED_RANDOM = {"random.Random", "random.seed"}
+
+
+def _seeded(call: ast.Call) -> bool:
+    seeds = [*call.args, *(keyword.value for keyword in call.keywords)]
+    unseeded = [s for s in seeds if isinstance(s, ast.Constant) and s.value is None]
+    return bool(seeds) and not unseeded
+
+
+def _real_clock_uses(tree: ast.Module) -> list[tuple[str, int, str]]:
+    """Each wall-clock read or real sleep, called or passed on, and each unseeded random call.
+
+    Each comes with its line and the top-level def it is in.
+    """
+    names = _imported_names(tree)
+    found = []
+    for statement in tree.body:
+        owner = getattr(statement, "name", "<module>")
+        for node in ast.walk(statement):
+            if isinstance(node, ast.Attribute | ast.Name) and isinstance(node.ctx, ast.Load):
+                if (name := _qualified(node, names)) in REAL_CLOCK:
+                    found.append((owner, node.lineno, name))
+            elif isinstance(node, ast.Call) and (name := _qualified(node.func, names)):
+                if name.startswith("random.") and not (name in SEEDED_RANDOM and _seeded(node)):
+                    found.append((owner, node.lineno, name))
+    return sorted(found, key=lambda use: use[1])
+
+
+def test_the_clock_check_sees_every_import_form() -> None:
+    tree = ast.parse(
+        "import time as t\nimport datetime\nfrom datetime import date, datetime as dt\n"
+        "from time import sleep\nimport random\n"
+        "def f(sleep_fake):\n    t.monotonic()\n    datetime.datetime.now()\n    dt.now(UTC)\n"
+        "    date.today()\n    sleep(1)\n    sleep_fake(1)\n    random.Random()\n"
+        "    random.Random(7).random()\n    random.choice([1])\n    retry(wait=t.sleep)\n"
+        "    random.Random(None)\n    random.Random(x=None)\n    random.seed(1)\n"
+        "    random.seed()\n    sleep = sleep_fake\n"
+    )
+    assert _real_clock_uses(tree) == [
+        ("f", 7, "time.monotonic"),
+        ("f", 8, "datetime.datetime.now"),
+        ("f", 9, "datetime.datetime.now"),
+        ("f", 10, "datetime.date.today"),
+        ("f", 11, "time.sleep"),
+        ("f", 13, "random.Random"),
+        ("f", 15, "random.choice"),
+        ("f", 16, "time.sleep"),
+        ("f", 17, "random.Random"),
+        ("f", 18, "random.Random"),
+        ("f", 20, "random.seed"),
+    ]
+
+
+@pytest.mark.parametrize("path", UNIT_TESTS, ids=_ids(UNIT_TESTS))
+def test_unit_tests_never_read_the_real_clock(path: Path) -> None:
+    bad = [
+        f"line {line}: {name}() in {owner}"
+        for owner, line, name in _real_clock_uses(_tree(path))
+        if f"{_rel(path)}::{owner}" not in NEEDS_THE_REAL_CLOCK
+    ]
+    assert not bad, (
+        f"{_rel(path)}: pass a fixed instant, a fake sleep or a seeded Random (A4), or add"
+        f" '{_rel(path)}::<test>' to NEEDS_THE_REAL_CLOCK with the reason: {bad}"
+    )
+
+
+def test_every_real_clock_exemption_is_still_needed() -> None:
+    used = {
+        f"{_rel(path)}::{owner}"
+        for path in UNIT_TESTS
+        for owner, _, _ in _real_clock_uses(_tree(path))
+    }
+    assert sorted(set(NEEDS_THE_REAL_CLOCK) - used) == []

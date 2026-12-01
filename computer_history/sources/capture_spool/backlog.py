@@ -22,9 +22,8 @@ from computer_history.sources.capture_spool.spool import (
 
 @dataclass(frozen=True)
 class SpoolBacklog:
-    """What the spool holds: finished files waiting, when the oldest was finished, files set aside.
-
-    It also says whether any record is not yet stored, and the time and kind of the newest one.
+    """What the spool holds: finished files waiting, files set aside, and its newest unstored
+    record.
     """
 
     waiting: int
@@ -35,7 +34,7 @@ class SpoolBacklog:
 
 
 def spool_backlog(folder: Path) -> SpoolBacklog:
-    """Count the spool's waiting and set-aside files and find its newest record; none if absent."""
+    """Count the spool's waiting and set-aside files and find its newest record."""
     waiting = finished_files(folder)
     open_file = folder / OPEN_FILE
     try:

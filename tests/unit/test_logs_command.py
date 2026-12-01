@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from cli_output import STATUS, RunCli, after_profile_line
+from cli_output import STATUS, PinNow, RunCli, after_profile_line
 from fake_host import FakeHost, gate_runs, installed_package
 
 from computer_history import cli
@@ -18,7 +18,7 @@ from computer_history.logs import (
 )
 from computer_history.stable import stable_layout
 
-NOW = datetime.now(UTC)
+NOW = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
 
 
 def doc(
@@ -42,6 +42,11 @@ RECENT = [
     doc(20, "warning", "sources.capture_spool.adapter", "spool file set aside", "cccc3333"),
     doc(10, "info", "cli.ingest", "ingest recovered", "cccc3333", failed_cycles=4),
 ]
+
+
+@pytest.fixture(autouse=True)
+def fixed_now(pin_now: PinNow) -> None:
+    pin_now(NOW)
 
 
 @pytest.fixture

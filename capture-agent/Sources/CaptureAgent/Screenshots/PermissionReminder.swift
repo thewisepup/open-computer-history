@@ -1,6 +1,6 @@
 import Foundation
 
-/// The once-a-day reminder that the Screen Recording grant is missing, with the time of the last one shown kept in a file.
+/// The once-a-day reminder that the Screen Recording grant is missing.
 struct PermissionReminder {
     static let interval: TimeInterval = 24 * 60 * 60
 
@@ -41,7 +41,7 @@ struct PermissionReminder {
         state = saved.map { .tried(at: $0) } ?? .notTried
     }
 
-    /// Posts the reminder when none was tried in the last day, saving the time only once one was posted, which may happen later on another thread once the user allows notifications.
+    /// Posts the reminder when none was tried in the last day, saving the time once it is posted.
     mutating func grantMissing(
         at now: Date, post: (UserNotification, @escaping @Sendable () -> Void) -> NotificationPosting, log: AgentLog
     ) {
@@ -61,7 +61,6 @@ struct PermissionReminder {
         }
     }
 
-    /// Forgets the last reminder once a screenshot shows the grant is held.
     mutating func grantSeen() {
         guard case .tried = state else { return }
         state.handle(.grantSeen)

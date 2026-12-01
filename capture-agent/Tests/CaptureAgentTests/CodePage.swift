@@ -66,7 +66,7 @@ struct CodePage {
         return context.makeImage()!
     }
 
-    /// The page drawn at twice the pixels and scaled down to the agent's, as a different rasterization of the same window.
+    /// The same window rasterized differently.
     func imageScaledFromTwiceTheSize() -> CGImage {
         let large = image(scale: pixelScale * 2)
         let small = image()
@@ -80,7 +80,6 @@ struct CodePage {
     }
 }
 
-/// The image after a JPEG encode and decode at the given quality.
 func reencoded(_ image: CGImage, quality: Double) -> CGImage {
     let data = NSMutableData()
     let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!
@@ -89,7 +88,6 @@ func reencoded(_ image: CGImage, quality: Double) -> CGImage {
     return CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(data, nil)!, 0, nil)!
 }
 
-/// A grey image with the given pixels, row by row.
 func greyImage(_ pixels: [UInt8], width: Int) -> CGImage {
     CGImage(
         width: width, height: pixels.count / width, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width,

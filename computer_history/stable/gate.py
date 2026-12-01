@@ -39,7 +39,6 @@ class GateSearch:
 def gate_verdict(
     commit: str, runs: list[CheckRun], checks: tuple[str, ...] = RELEASE_GATE
 ) -> GateVerdict:
-    """Judge a commit's check runs: every one of the checks must have run and succeeded."""
     failing: dict[str, CheckOutcome | None] = {}
     for name in checks:
         outcomes = [run.outcome for run in runs if run.name == name]
@@ -53,7 +52,6 @@ def gate_verdict(
 
 
 def newest_passing(host: Host, *, limit: int = COMMITS_SEARCHED) -> GateSearch:
-    """Walk main's newest commits, newest first, to the first one the release gate passes."""
     skipped: list[GateVerdict] = []
     for commit in host.main_commits(limit):
         verdict = gate_verdict(commit, host.check_runs(commit))
@@ -64,7 +62,6 @@ def newest_passing(host: Host, *, limit: int = COMMITS_SEARCHED) -> GateSearch:
 
 
 def none_passed(skipped: tuple[GateVerdict, ...]) -> str:
-    """Why no commit was chosen: main is empty, or what the newest commit failed."""
     found = f"no commit among the newest {COMMITS_SEARCHED} on main passed the release gate"
     if not skipped:
         return f"{found}: main has no commits"

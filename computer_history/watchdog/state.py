@@ -19,8 +19,6 @@ WATCH_GAP = timedelta(minutes=3)
 
 @dataclass(frozen=True)
 class WatchdogState:
-    """What the watchdog remembers between runs, and the findings and errors of its last run."""
-
     ran_at: datetime | None = None
     watching_since: datetime | None = None
     findings: tuple[Finding, ...] = ()
@@ -37,12 +35,10 @@ def stopped(state: WatchdogState, now: datetime) -> bool:
 
 
 def running_since(state: WatchdogState, now: datetime) -> datetime | None:
-    """When a still-running watchdog began watching, or None when it has stopped."""
     return None if stopped(state, now) else state.watching_since
 
 
 def read_state_or_fresh(path: Path) -> tuple[WatchdogState, str | None]:
-    """Read the saved state, or a fresh one with why when the file is unreadable."""
     try:
         return read_watchdog_state(path) or WatchdogState(), None
     except (OSError, ValueError) as exc:
@@ -50,18 +46,15 @@ def read_state_or_fresh(path: Path) -> tuple[WatchdogState, str | None]:
 
 
 def watchdog_state_path(db_path: Path) -> Path:
-    """Find the watchdog's state file beside the database it watches."""
     return db_path.parent / WATCHDOG_STATE_NAME
 
 
 def watchdog_lock_path(db_path: Path) -> Path:
-    """Find the lock file a watchdog run holds, beside the database it watches."""
     return db_path.parent / WATCHDOG_LOCK_NAME
 
 
 @contextmanager
 def holding(lock: Path) -> Generator[bool, None, None]:
-    """Hold the lock file for the duration, yielding False when another run already holds it."""
     with lock.open("a") as held:
         try:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -75,7 +68,6 @@ def holding(lock: Path) -> Generator[bool, None, None]:
 
 
 def read_watchdog_state(path: Path) -> WatchdogState | None:
-    """Read the state the last run saved, or None when no run saved one."""
     if not path.exists():
         return None
     try:
@@ -95,7 +87,6 @@ def read_watchdog_state(path: Path) -> WatchdogState | None:
 
 
 def write_watchdog_state(path: Path, state: WatchdogState) -> None:
-    """Replace the state file in one step."""
     saved = {
         "ran_at": _iso(state.ran_at),
         "watching_since": _iso(state.watching_since),

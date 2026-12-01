@@ -1,5 +1,3 @@
-"""scripts/ci-changes: which CI jobs a pull request's changed files reach."""
-
 from __future__ import annotations
 
 import ast
@@ -36,12 +34,14 @@ def reaches(*paths: str) -> dict[str, bool]:
         (("computer_history/stable/install.py",), True, True, False),
         (("computer_history/host/live.py",), True, True, False),
         (("computer_history/cli/update.py", "README.md"), True, False, False),
+        (("scripts/preflight", "tests/unit/test_preflight.py"), True, False, False),
         (("computer_history/cli/status.py",), True, True, False),
         (("computer_history/sources/capture_spool/adapter.py",), True, True, False),
         (("tests/data/test_synthetic_spool.py",), True, True, False),
         (("capture-agent/Sources/CaptureAgent/SpoolWriter.swift",), True, True, True),
         (("fixtures/spool/records.jsonl",), True, True, True),
         ((".github/workflows/ci.yml",), True, True, True),
+        (("scripts/check-changed", "tests/unit/test_check_changed.py"), True, False, False),
         (("pyproject.toml",), True, True, False),
         (("somewhere/new.py",), True, True, False),
         ((), True, True, True),

@@ -155,7 +155,6 @@ final class ScriptedElement: AccessibilityElement {
     func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 }
 
-/// A striped test image whose stripes shift with the seed, so different seeds give different pictures.
 func fixtureImage(width: Int, height: Int, seed: Int = 0) -> CGImage {
     let context = CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

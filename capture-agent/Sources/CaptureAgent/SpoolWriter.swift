@@ -1,7 +1,6 @@
 import Darwin
 import Foundation
 
-/// A record the spool holds as one line of JSON.
 public protocol SpoolLine {
     func jsonLine() throws -> Data
 }
@@ -9,12 +8,10 @@ public protocol SpoolLine {
 extension SpoolRecord: SpoolLine {}
 extension ScreenshotRecord: SpoolLine {}
 
-/// Where the capture loop appends its records.
 public protocol SpoolAppender: AnyObject, Sendable {
     func append(_ record: some SpoolLine) throws
 }
 
-/// Appends records to the spool's open file and renames it to a finished file the backend may collect.
 public final class SpoolWriter: SpoolAppender, @unchecked Sendable {
     public static let openFileName = "open.part"
     public static let lockFileName = "agent.lock"
@@ -22,7 +19,6 @@ public final class SpoolWriter: SpoolAppender, @unchecked Sendable {
     static let folderMode: mode_t = 0o700
     static let fileMode: mode_t = 0o600
 
-    /// Another agent holds the spool's lock.
     public struct InUse: Error, CustomStringConvertible {
         public let directory: URL
         public var description: String { "another agent is writing to \(directory.path)" }
@@ -54,13 +50,11 @@ public final class SpoolWriter: SpoolAppender, @unchecked Sendable {
 
     var openFile: URL { directory.appendingPathComponent(Self.openFileName) }
 
-    /// Takes the spool for this process and finishes any open file a previous run left behind.
     @discardableResult
     public func start() throws -> URL? {
         try finish()
     }
 
-    /// Appends the record to the open file as one line, opening a new file if none is open.
     public func append(_ record: some SpoolLine) throws {
         var line = try record.jsonLine()
         line.append(UInt8(ascii: "\n"))
@@ -81,7 +75,6 @@ public final class SpoolWriter: SpoolAppender, @unchecked Sendable {
         }
     }
 
-    /// Renames a non-empty open file to a finished name and returns it, or returns nil if there was nothing to finish.
     @discardableResult
     public func finish() throws -> URL? {
         try lock.withLock {

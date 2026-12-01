@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from cli_output import RunCli, after_profile_line, live_check, run_here
+from cli_output import PinNow, RunCli, after_profile_line, live_check, run_here
 from db_states import SUPPORTED, newer_db, outdated_db, user_version, write_locked
 from fake_aw import FakeAW
 from projectors import no_signal
@@ -59,6 +59,11 @@ class DownAW(FakeAW):
         raise AWError(UNREACHABLE)
 
 
+@pytest.fixture(autouse=True)
+def fixed_now(pin_now: PinNow) -> None:
+    pin_now(NOW)
+
+
 @pytest.fixture
 def use_aw(monkeypatch: pytest.MonkeyPatch):
     def install(fake: FakeAW) -> FakeAW:
@@ -88,7 +93,7 @@ def test_help_lists_commands(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_ingest_writes_rows_and_prints_counts(run: RunCli, use_aw, db_path: Path) -> None:
-    use_aw(seeded_aw(datetime.now(UTC)))
+    use_aw(seeded_aw(NOW))
     code, out, _ = run_here(run, "--db-path", str(db_path), "ingest")
     assert code == 0
     assert str(db_path) in out
@@ -103,7 +108,7 @@ def test_ingest_writes_rows_and_prints_counts(run: RunCli, use_aw, db_path: Path
 def test_ingest_honors_db_env_var_and_flag_after_subcommand(
     run: RunCli, use_aw, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    use_aw(seeded_aw(datetime.now(UTC)))
+    use_aw(seeded_aw(NOW))
     env_db, flag_db = tmp_path / "env.db", tmp_path / "flag.db"
     monkeypatch.setenv(DB_ENV_VAR, str(env_db))
     assert run_here(run, "ingest")[0] == 0
@@ -175,7 +180,7 @@ def half_broken_aw(now: datetime) -> HalfBrokenAW:
 
 
 def test_ingest_prints_partial_progress_then_fails(run: RunCli, use_aw, db_path: Path) -> None:
-    use_aw(half_broken_aw(datetime.now(UTC)))
+    use_aw(half_broken_aw(NOW))
     code, out, err = run_here(run, "--db-path", str(db_path), "ingest")
     assert code == 1
     assert re.search(r"aw-afk\s+inserted\s+1", out)
@@ -189,7 +194,7 @@ def test_ingest_watch_exits_zero_on_ctrl_c(
     run: RunCli, use_aw, db_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO)
-    seeded = seeded_aw(datetime.now(UTC))
+    seeded = seeded_aw(NOW)
 
     class InterruptedAW(FakeAW):
         def get_events(self, bucket_id: str, **kwargs: Any) -> list[dict[str, Any]]:
@@ -210,7 +215,7 @@ def test_ingest_watch_exits_zero_on_ctrl_c(
 
 
 def test_status_reports_sources_lag_gaps_and_counts(run: RunCli, use_aw, db_path: Path) -> None:
-    use_aw(seeded_aw(datetime.now(UTC)))
+    use_aw(seeded_aw(NOW))
     assert run_here(run, "--db-path", str(db_path), "ingest")[0] == 0
 
     code, out, _ = run_here(run, "--db-path", str(db_path), "status")
@@ -231,8 +236,7 @@ def test_status_reports_sources_lag_gaps_and_counts(run: RunCli, use_aw, db_path
 
 
 def test_status_gap_window_ends_at_settled_time_not_now(run: RunCli, use_aw, db_path: Path) -> None:
-    now = datetime.now(UTC)
-    fake = FakeAW({WINDOW_BUCKET: "currentwindow"}, t0=now - timedelta(minutes=60))
+    fake = FakeAW({WINDOW_BUCKET: "currentwindow"}, t0=NOW - timedelta(minutes=60))
     fake.add(WINDOW_BUCKET, 50, 590, {"app": "Code"})
     fake.add(WINDOW_BUCKET, 59.9, 1, {"app": "Code"})
     use_aw(fake)
@@ -243,8 +247,7 @@ def test_status_gap_window_ends_at_settled_time_not_now(run: RunCli, use_aw, db_
 
 
 def test_status_lists_many_gaps_compactly(run: RunCli, use_aw, db_path: Path) -> None:
-    now = datetime.now(UTC)
-    fake = FakeAW({WINDOW_BUCKET: "currentwindow"}, t0=now - timedelta(hours=20))
+    fake = FakeAW({WINDOW_BUCKET: "currentwindow"}, t0=NOW - timedelta(hours=20))
     for hour in range(15):
         fake.add(WINDOW_BUCKET, hour * 60, 60, {"app": "Code"})
     fake.add(WINDOW_BUCKET, 15 * 60, 5 * 3600 - 30, {"app": "Code"})
@@ -255,20 +258,16 @@ def test_status_lists_many_gaps_compactly(run: RunCli, use_aw, db_path: Path) ->
     assert "warning: ... and 5 more aw-window gaps" in out
 
 
-def test_status_with_aw_down_still_reports_store(
-    run: RunCli, use_aw, db_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    now = datetime.now(UTC)
-    use_aw(seeded_aw(now))
+def test_status_with_aw_down_still_reports_store(run: RunCli, use_aw, db_path: Path) -> None:
+    use_aw(seeded_aw(NOW))
     run_here(run, "--db-path", str(db_path), "ingest")
     use_aw(DownAW())
-    monkeypatch.setattr(formatting, "utc_now", lambda: now)
     code, out, err = run_here(run, "--db-path", str(db_path), "status")
     assert code == 0
     first_line = after_profile_line(out).splitlines()[0]
     assert "ActivityWatch is UNREACHABLE at http://127.0.0.1:5600/api/0" in first_line
     assert live_check(out.splitlines(), Check.ACTIVITYWATCH) == (
-        f"  ActivityWatch  cannot tell: unreachable, since {formatting.when(now)} (0s ago)"
+        f"  ActivityWatch  cannot tell: unreachable, since {formatting.when(NOW)} (0s ago)"
         f" ({UNREACHABLE})"
     )
     assert re.search(r"aw-window\s+1 observations", out)
@@ -276,7 +275,7 @@ def test_status_with_aw_down_still_reports_store(
 
 
 def test_status_on_missing_db_does_not_create_it(run: RunCli, use_aw, tmp_path: Path) -> None:
-    use_aw(seeded_aw(datetime.now(UTC)))
+    use_aw(seeded_aw(NOW))
     missing = tmp_path / "nowhere" / "history.db"
     code, out, _ = run_here(run, "status", "--db-path", str(missing))
     assert code == 0
@@ -296,7 +295,7 @@ def test_status_on_fresh_db(run: RunCli, use_aw, db_path: Path) -> None:
 
 
 def test_status_writes_nothing(run: RunCli, use_aw, db_path: Path) -> None:
-    use_aw(seeded_aw(datetime.now(UTC)))
+    use_aw(seeded_aw(NOW))
     run_here(run, "--db-path", str(db_path), "ingest")
     before = db_path.read_bytes()
     assert run_here(run, "--db-path", str(db_path), "status")[0] == 0
@@ -337,15 +336,14 @@ def test_status_reports_a_newer_schema(run: RunCli, use_aw, db_path: Path) -> No
 def test_status_checks_sources_without_progress_up_to_latest_observation(
     run: RunCli, use_aw, db_path: Path
 ) -> None:
-    now = datetime.now(UTC)
     obs = [
         Observation(
-            WINDOW_SOURCE, f"w/{i}", now + timedelta(minutes=a), now + timedelta(minutes=b), "{}"
+            WINDOW_SOURCE, f"w/{i}", NOW + timedelta(minutes=a), NOW + timedelta(minutes=b), "{}"
         )
         for i, (a, b) in enumerate([(-60, -50), (-20, -10)])
     ]
     conn = connect(db_path)
-    insert_observations(conn, obs, project=no_signal)
+    insert_observations(conn, obs, project=no_signal, now=NOW)
     conn.close()
     use_aw(FakeAW({}))
     _, out, _ = run_here(run, "--db-path", str(db_path), "status")
@@ -357,19 +355,20 @@ def test_status_checks_sources_without_progress_up_to_latest_observation(
 def test_status_uses_settled_until_for_an_opaque_position(
     run: RunCli, use_aw, db_path: Path
 ) -> None:
-    now = datetime.now(UTC)
     obs = [
         Observation(
-            "transcript", f"c/{i}", now + timedelta(minutes=a), now + timedelta(minutes=b), ""
+            "transcript", f"c/{i}", NOW + timedelta(minutes=a), NOW + timedelta(minutes=b), ""
         )
         for i, (a, b) in enumerate([(-60, -50), (-20, -10)])
     ]
     opaque = ProgressUpdate(
-        "transcript", "shots/2026-11-18T10:0042", settled_until=now - timedelta(minutes=8)
+        "transcript", "shots/2026-11-18T10:0042", settled_until=NOW - timedelta(minutes=8)
     )
     conn = connect(db_path)
-    insert_observations(conn, obs, progress=opaque, project=no_signal)
-    insert_observations(conn, [], progress=ProgressUpdate("ocr", "ocr/0042"), project=no_signal)
+    insert_observations(conn, obs, progress=opaque, project=no_signal, now=NOW)
+    insert_observations(
+        conn, [], progress=ProgressUpdate("ocr", "ocr/0042"), project=no_signal, now=NOW
+    )
     conn.close()
     use_aw(FakeAW({}))
     code, out, _ = run_here(run, "--db-path", str(db_path), "status")
@@ -407,7 +406,7 @@ EVERY_COMMAND = [
 
 @pytest.fixture
 def aw_everywhere(monkeypatch: pytest.MonkeyPatch) -> FakeAW:
-    fake = seeded_aw(datetime.now(UTC))
+    fake = seeded_aw(NOW)
     for module in (cli_ingest, cli_status, cli_backfill):
         monkeypatch.setattr(module, "AWClient", lambda *args, **kwargs: fake)
     return fake

@@ -40,15 +40,11 @@ class AgentSwap:
 
 @dataclass(frozen=True)
 class AgentFellBack:
-    """Where an agent fallback kept the build that fell back, and each step that went wrong."""
-
     kept: Path | None
     problems: tuple[str, ...]
 
 
 def swap_agent(host: Host, layout: Layout, prepared: Prepared) -> AgentSwap:
-    """Keep the installed app in the old version's folder, then install the new version's app
-    over the fixed path and record it."""
     old = layout.versions / prepared.old.name
     try:
         keep_installed_app(layout, old)
@@ -86,9 +82,9 @@ def fall_back_agent(
     *,
     now: Callable[[], datetime],
 ) -> AgentFellBack:
-    """Put the old version's agent app back over the fixed path and record it, keep the build that
-    fell back aside in the new version's folder, log and notify, each step running whatever the
-    one before it did."""
+    """Put the old version's agent app back over the fixed path, keep the failed build aside in the
+    new version's folder, then log and notify.
+    """
     old, new = prepared.old.name, prepared.new
     problems: list[str] = []
     kept = None

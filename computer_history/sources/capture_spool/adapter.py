@@ -104,8 +104,6 @@ class _File:
 
 
 class CaptureSpool:
-    """Reads the capture agent's finished spool files for the ingest runner, oldest first."""
-
     projectors = PROJECTORS
 
     def __init__(self, folder: Path, *, hold: SpoolHold | None = None) -> None:

@@ -1,6 +1,5 @@
 import Foundation
 
-/// Lets one request be outstanding at a time: while one has not answered, every other gets the fallback at once.
 final class OneRequestAtATime: @unchecked Sendable {
     private let lock = NSLock()
     private let log: AgentLog

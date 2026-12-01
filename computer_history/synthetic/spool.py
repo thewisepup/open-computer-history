@@ -1,5 +1,3 @@
-"""The spool renderer: the capture agent's records, in finished one-minute files."""
-
 from __future__ import annotations
 
 import json
@@ -65,8 +63,6 @@ class SpoolFile:
 
 @dataclass(frozen=True)
 class RenderedSpool:
-    """The finished spool files the agent would leave, oldest first, and how many screenshots."""
-
     files: tuple[SpoolFile, ...]
     screenshots: int
 
@@ -78,7 +74,6 @@ class RenderedSpool:
         }
 
     def feed(self, folder: Path) -> Feed:
-        """Write the files into the folder's spool and return a capture spool over a copy."""
         rendered, working = folder / RENDERED_SPOOL_FOLDER, folder / INGEST_FOLDER
         for target in (rendered, working):
             shutil.rmtree(target, ignore_errors=True)
@@ -91,14 +86,11 @@ class RenderedSpool:
 
 @dataclass(frozen=True)
 class SpoolRenderer:
-    """Renders the agent's captures and screenshots, a few windows a day reading hostile text."""
-
     hostile_windows_per_day: int = 1
     name: str = "spool"
     streams: tuple[str, ...] = (WINDOW_TEXT_SOURCE, SCREENSHOT_SOURCE)
 
     def render(self, timeline: Timeline, rng: random.Random) -> RenderedSpool:
-        """The agent's records for the timeline, batched into the files each minute finishes."""
         captures = agent_captures(timeline)
         hostile = self._hostile_windows(timeline, captures, rng)
         shots = {shot.capture.at: shot for shot in agent_screenshots(captures)}

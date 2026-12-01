@@ -38,8 +38,6 @@ CLEARED = {
 
 @dataclass(frozen=True)
 class Notice:
-    """A notification to post: a problem found, or a notified problem cleared."""
-
     check: Check
     cleared: bool
     message: str
@@ -70,7 +68,6 @@ def notices(
     silent_after: Mapping[Check, timedelta],
     now: datetime,
 ) -> list[Notice]:
-    """Pick the problems due a notification this hour and the notified problems now cleared."""
     found: list[Notice] = []
     for finding in findings:
         check = finding.check
@@ -92,7 +89,6 @@ def notices(
 def due_to_log(
     messages: Iterable[str], logged: Mapping[str, datetime], now: datetime
 ) -> tuple[tuple[str, ...], dict[str, datetime]]:
-    """Pick the messages not logged in the last hour, and when each message was last logged."""
     kept = {message: at for message, at in logged.items() if now - at < ALERT_REPEAT}
     due = tuple(dict.fromkeys(message for message in messages if message not in kept))
     return due, kept | {message: now for message in due}

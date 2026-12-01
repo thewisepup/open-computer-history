@@ -210,3 +210,10 @@ Review findings ratchet into rules:
 - **H17** A new test never repeats a scenario another layer's test already
   covers: test it once, at the lowest layer that shows it, and test the layer
   above only for what that layer adds.
+- **H18** A unit test never reads the wall clock, really sleeps or draws
+  unseeded randomness: it passes a fixed instant (`now=`, `clock=`) or a fake
+  sleep, pins the CLI's clock with the `pin_now` fixture, or names itself in
+  `NEEDS_THE_REAL_CLOCK` with the reason. **[checked]** in part, in
+  `tests/unit/test_standards.py`: only direct uses written in `tests/unit/`
+  (`datetime.now`, `time.sleep` and the like, called or passed on); a product
+  default left to read the clock, and helpers in `tests/`, are for review.

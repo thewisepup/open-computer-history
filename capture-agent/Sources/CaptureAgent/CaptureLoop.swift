@@ -78,17 +78,14 @@ final class CaptureLoop<M: Mac> {
         }
     }
 
-    /// Waits until the screenshot record of every capture so far has been written or refused.
     func waitForScreenshots() {
         screenshots?.queue.waitUntilWritten()
     }
 
-    /// Stops writing slept and woke records, once the loop has run for the last time.
     func stopRecordingSleep() {
         mac.onSleepChange { _, _ in false }
     }
 
-    /// Gives queued screenshot records until the deadline to reach the spool, then writes no more, and returns how many were dropped.
     func stopScreenshots(by deadline: DispatchTime) -> Int {
         screenshots?.queue.stop(by: deadline) ?? 0
     }
@@ -164,7 +161,6 @@ final class CaptureLoop<M: Mac> {
     }
 }
 
-/// Asks the capture thread to stop capturing and waits for it to give its screenshot records until a deadline.
 public final class CaptureStop: @unchecked Sendable {
     public static let grace: TimeInterval = 1
 
@@ -190,7 +186,6 @@ public final class CaptureStop: @unchecked Sendable {
     }
 }
 
-/// Starts the thread that polls focus and captures through the given Mac, saving and reading screenshots with the given store and recognizer, until asked to stop.
 public func startCaptureThread<M: Mac & Sendable>(
     mac: M,
     settings: AgentSettings,

@@ -10,17 +10,17 @@ from typing import Any
 
 import pytest
 from aw_watchers import AFK_BUCKET, WINDOW_BUCKET
-from cli_output import RunCli, run_here
+from cli_output import PinNow, RunCli, run_here
 from db_states import SUPPORTED, newer_db, outdated_db
 from fake_aw import FakeAW
 
-from computer_history.cli import formatting
 from computer_history.cli import ingest as cli_ingest
 from computer_history.cli import status as cli_status
 from computer_history.sources.activitywatch import AFK_SOURCE, WINDOW_SOURCE
 from computer_history.store import MIN_GAP_SECONDS, connect
 from computer_history.watchdog import Check
 
+NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
 SECTIONS = {
     "generated_at",
     "database",
@@ -40,8 +40,8 @@ SECTIONS = {
 
 
 @pytest.fixture
-def aw(monkeypatch: pytest.MonkeyPatch) -> FakeAW:
-    now = datetime.now(UTC)
+def aw(monkeypatch: pytest.MonkeyPatch, pin_now: PinNow) -> FakeAW:
+    now = pin_now(NOW)
     fake = FakeAW(
         {WINDOW_BUCKET: "currentwindow", AFK_BUCKET: "afkstatus"}, t0=now - timedelta(minutes=60)
     )
@@ -51,7 +51,6 @@ def aw(monkeypatch: pytest.MonkeyPatch) -> FakeAW:
     fake.add(AFK_BUCKET, 30, 1770, {"status": "afk"})
     monkeypatch.setattr(cli_ingest, "AWClient", lambda *args, **kwargs: fake)
     monkeypatch.setattr(cli_status, "AWClient", lambda *args, **kwargs: fake)
-    monkeypatch.setattr(formatting, "utc_now", lambda: now)
     return fake
 
 

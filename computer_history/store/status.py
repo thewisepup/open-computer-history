@@ -44,7 +44,6 @@ ORDER BY s.source
 
 
 def source_summary(conn: sqlite3.Connection) -> list[SourceSummary]:
-    """One row per source that has observations or ingest progress, sorted by source."""
     return [
         SourceSummary(source, count, *(_maybe_utc(value) for value in times))
         for source, count, *times in conn.execute(_SOURCE_SUMMARY)
@@ -52,7 +51,6 @@ def source_summary(conn: sqlite3.Connection) -> list[SourceSummary]:
 
 
 def table_counts(conn: sqlite3.Connection) -> dict[str, int]:
-    """Row count of every table in the schema."""
     names = [
         row[0]
         for row in conn.execute(
@@ -64,10 +62,6 @@ def table_counts(conn: sqlite3.Connection) -> dict[str, int]:
 
 
 def _recent_span(summary: SourceSummary) -> tuple[datetime, datetime] | None:
-    """The window status checks: up to the source's settled time, else its latest end.
-
-    It starts no earlier than the source's first observation, and is None without one.
-    """
     end = summary.settled_until or summary.latest_ended_at
     first = summary.earliest_started_at
     if end is None or first is None:
@@ -76,10 +70,7 @@ def _recent_span(summary: SourceSummary) -> tuple[datetime, datetime] | None:
 
 
 class SourceCoverage(NamedTuple):
-    """One source's recent span and the coverage gaps in it.
-
-    The span is None with no observations, and empty when nothing has settled to check.
-    """
+    """One source's recent span and the coverage gaps in it."""
 
     summary: SourceSummary
     span: tuple[datetime, datetime] | None
@@ -87,14 +78,12 @@ class SourceCoverage(NamedTuple):
 
     @property
     def checkable(self) -> bool:
-        """Whether the span holds settled time to check for gaps."""
         return self.span is not None and self.span[0] < self.span[1]
 
 
 def status_reads(
     conn: sqlite3.Connection, summaries: Sequence[SourceSummary], skip: Collection[str] = ()
 ) -> tuple[list[SourceCoverage], dict[str, int]]:
-    """Each source's recent coverage gaps, leaving out the skipped sources, and row counts."""
     checked: list[SourceCoverage] = []
     for summary in summaries:
         if summary.source in skip:
@@ -115,10 +104,7 @@ def find_gaps(
     end: datetime,
     min_gap_seconds: float = 0,
 ) -> list[Gap]:
-    """The spans of the range that no observation from the source covers.
-
-    A gap is missing data, not idle time.
-    """
+    """The spans no observation from the source covers: missing data, not idle time."""
     start_text, end_text = utc_iso(start), utc_iso(end)
     if end_text <= start_text:
         raise ValueError(f"find_gaps range is empty: [{start_text}, {end_text})")
@@ -157,10 +143,7 @@ def payload_values(
     end: datetime,
     paths: Sequence[str],
 ) -> list[PayloadValues]:
-    """The source's observations that touch the range, oldest first, with their source ids.
-
-    The values are those at the given JSON paths of each payload, in order.
-    """
+    """Values at the JSON paths of each source observation touching the range, oldest first."""
     if not paths:
         raise ValueError("payload_values needs at least one JSON path")
     columns = ", ".join(_VALUE for _ in paths)
@@ -183,9 +166,8 @@ def latest_payload_value(
     until: datetime,
     matching: Any = None,
 ) -> tuple[datetime, Any] | None:
-    """The start and payload value at the path of the source's newest observation up to a time.
-
-    Given a value to match, only observations whose payload has that value there count.
+    """The start and path value of the source's newest observation up to until, optionally matching
+    a value.
     """
     match = "" if matching is None else f" AND {_VALUE} = ?"
     row = conn.execute(

@@ -1,5 +1,3 @@
-"""The cost meter: how much SQLite work one operation does on a connection, counted exactly."""
-
 from __future__ import annotations
 
 import re
@@ -44,15 +42,13 @@ class Costs:
 
 
 def statement_text(sql: str) -> str:
-    """The statement with its literal values written as placeholders, on one line."""
     text = _PLACEHOLDER_LIST.sub("?, ...", _LITERAL.sub("?", sql))
     return _SPACE.sub(" ", text).strip().rstrip(";").rstrip()
 
 
 def measure(conn: sqlite3.Connection, action: Callable[[], object], *, pages: bool = True) -> Costs:
-    """Run the action once, counting every statement and VM instruction it runs on the connection.
-
-    Without pages, the database's pages are left at zero.
+    """Run the action once, counting every statement and VM instruction it runs on the
+    connection.
     """
     counts: dict[str, int] = {}
     steps: dict[str, int] = {}

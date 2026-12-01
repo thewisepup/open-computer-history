@@ -15,5 +15,4 @@ class Outcome(Enum):
 
 
 def progress_step(total: int, *, at_least: int = 1) -> int:
-    """How many units of work pass between progress records, so a run writes about five."""
     return max(at_least, math.ceil(total / PROGRESS_RECORDS))

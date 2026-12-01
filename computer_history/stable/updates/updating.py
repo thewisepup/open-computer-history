@@ -53,8 +53,9 @@ INTERRUPTING_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 
 @dataclass(frozen=True)
 class UpdateReport:
-    """What update did (no action when already up to date), its versions, backup, what became of
-    the capture agent, and problems."""
+    """What update did (action None when already up to date) and what became of the capture
+    agent.
+    """
 
     action: UpdateAction | None
     commit: str
@@ -76,9 +77,6 @@ class UpdateReport:
 
 @dataclass(frozen=True)
 class UpdateRun:
-    """One update's host and layout, the commit it moves to and those it skipped, what it
-    prepared, and its clocks."""
-
     host: Host
     layout: Layout
     commit: str
@@ -91,8 +89,6 @@ class UpdateRun:
 
 @dataclass(frozen=True)
 class FirstCycle:
-    """How the switch to the new version ended: no problem, or why to fall back."""
-
     problem: str | None
     interrupted: bool = False
 
@@ -111,9 +107,6 @@ def update(
 ) -> UpdateReport:
     """Move current to the newest main commit the release gate passes, then swap in a changed
     capture agent and wait for its first record, falling back on its own.
-
-    The backend restarts on it with spool deletion held; a crash, a failed cycle, none in time or
-    Ctrl-C (or SIGTERM) puts the old version back, and the fallback itself runs to its end.
     """
     old = pointed(layout.current)
     if old is None:
@@ -284,8 +277,6 @@ def _remove_version(
 
 @contextmanager
 def _signals_interrupt() -> Generator[None]:
-    """Ctrl-C and SIGTERM raise KeyboardInterrupt while the update prepares and waits."""
-
     def interrupt(signum: int, frame: FrameType | None) -> None:
         raise KeyboardInterrupt
 

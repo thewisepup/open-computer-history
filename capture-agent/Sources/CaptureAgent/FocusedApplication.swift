@@ -1,6 +1,5 @@
 import AppKit
 
-/// The application that has keyboard focus.
 public struct FocusedApplication: Equatable, Sendable {
     public let processIdentifier: pid_t
     public let bundleIdentifier: String?
@@ -17,7 +16,6 @@ public struct FocusedApplication: Equatable, Sendable {
     }
 }
 
-/// Follows which app macOS shows in front by listening for app activations.
 public final class LiveFrontmostApplication: @unchecked Sendable {
     private let lock = NSLock()
     private var processIdentifier: pid_t?
@@ -38,7 +36,6 @@ public final class LiveFrontmostApplication: @unchecked Sendable {
         observer.map(NSWorkspace.shared.notificationCenter.removeObserver)
     }
 
-    /// Returns the app macOS shows in front.
     public func application() -> FocusedApplication? {
         lock.withLock { processIdentifier }.flatMap(describeApplication)
     }
@@ -48,7 +45,6 @@ public final class LiveFrontmostApplication: @unchecked Sendable {
     }
 }
 
-/// Asks the system-wide accessibility element for the focused application, falling back to the given app in front.
 public func focusedApplication(orFrontmost frontmost: () -> FocusedApplication?) -> FocusedApplication? {
     focusedApplication(
         accessibilityPid: {

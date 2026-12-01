@@ -22,8 +22,6 @@ from computer_history.store import stored_schema_version
 
 @dataclass(frozen=True)
 class FellBack:
-    """What a fallback did: the backup it restored, and each step that went wrong."""
-
     restored: Path | None
     problems: tuple[str, ...]
 
@@ -37,9 +35,8 @@ def fall_back(
     now: Callable[[], datetime],
     sleep: Callable[[float], None] = time.sleep,
 ) -> FellBack:
-    """Put the old version back, restoring the backup only when the schema changed, and notify.
-
-    The spool hold is released only once the new backend is confirmed stopped and the restore done.
+    """Put the old version back, restoring the pre-update backup when the schema changed, and
+    notify.
     """
     prepared.phases.advance(UpdatePhase.FALLING_BACK)
     problems: list[str] = []

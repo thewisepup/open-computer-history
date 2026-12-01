@@ -1,6 +1,6 @@
 import Foundation
 
-/// Everything the capture loop asks of the Mac: the clocks, the user's presence and its sleep and wake, the Accessibility grant, the focused and frontmost apps, the accessibility tree, whether its bundle ships Electron, a picture of the focused window, and posting a notification.
+/// Everything the capture loop asks of the Mac.
 public protocol Mac {
     associatedtype Element: AccessibilityElement
 
@@ -19,14 +19,13 @@ public protocol Mac {
     func post(_ notification: UserNotification, shownLater: @escaping @Sendable () -> Void) -> NotificationPosting
 }
 
-/// The real Mac: system uptime and time, presence from macOS, the live accessibility API, pictures of the focused window through ScreenCaptureKit, and notifications through the notification centre.
 public struct LiveMac: Mac, Sendable {
     private let presence: LivePresence
     private let frontmost = LiveFrontmostApplication()
     private let screenshots: OneRequestAtATime
     private let notifications = LiveNotifications()
 
-    /// Sets every accessibility call this process makes to time out after the given seconds, starts listening for sleep, wake and app activations, and handles clicks on its notifications.
+    /// Starts the Mac's listeners and sets its accessibility timeout.
     public init(callTimeout: TimeInterval, log: AgentLog) {
         LiveAccessibilityElement.setProcessCallTimeout(callTimeout)
         presence = LivePresence(log: log)

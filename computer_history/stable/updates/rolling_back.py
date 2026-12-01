@@ -19,7 +19,7 @@ from computer_history.transitions import IllegalTransition
 
 
 class RollbackFailed(Exception):
-    """Rollback stopped; the message says why and what it left."""
+    pass
 
 
 @dataclass(frozen=True)

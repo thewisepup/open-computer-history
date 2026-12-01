@@ -57,6 +57,10 @@ uv pip install --python .venv/bin/python -e '.[test,dev]'
 git config core.hooksPath .githooks
 ```
 
+Start each worktree session with `scripts/preflight`: it checks the hooks
+path, the worktree, its venv and the tools without changing anything, and prints the
+fix for each failure.
+
 Every run from a checkout or worktree is **dev**: it uses
 `~/Library/Application Support/ComputerHistory-dev/` and is refused the live
 folder's database, spool and screenshots however they are passed;
@@ -77,6 +81,11 @@ each run as `.venv/bin/python -m <tool>`. In a worktree, use
 first use (a few seconds, with uv), since the main checkout's venv imports the main
 checkout's source. `docs/agents/checks.md` lists what the pre-commit hook and
 each CI job run, which checks `main` requires, and where a new check belongs.
+
+While working, run `scripts/check-changed` instead of composing pytest lines:
+it runs the unit tests your diff can reach, then ruff and pyright on the
+changed files, through the worktree's venv and `-n 4`. `--dry-run` prints the
+plan and why each test runs.
 
 Tests sit in three folders, and the folder decides which stage runs a test
 (`docs/agents/checks.md` has the stages):

@@ -6,12 +6,10 @@ public enum Silence: String, CaseIterable, Sendable {
     case paused, idle, locked, asleep
 }
 
-/// The Mac going to sleep or waking.
 public enum SleepChange: Sendable {
     case willSleep, didWake
 }
 
-/// Whether the user is at the Mac: seconds since the last input, and whether the screen is locked or the Mac asleep.
 public struct Presence: Equatable, Sendable {
     public var idleSeconds: TimeInterval
     public var locked: Bool
@@ -32,7 +30,6 @@ public struct Presence: Equatable, Sendable {
     }
 }
 
-/// Reads presence from macOS: seconds since the last input, the login session's lock state, and sleep and wake.
 public final class LivePresence: @unchecked Sendable {
     private let sleep: SleepWatch
     private var observers: [any NSObjectProtocol] = []
@@ -52,7 +49,6 @@ public final class LivePresence: @unchecked Sendable {
         ]
     }
 
-    /// Calls the handler on the main run loop as the Mac goes to sleep, before the Mac sleeps, and as it wakes from a sleep the handler recorded.
     public func onSleepChange(_ handler: @escaping @Sendable (SleepChange, Date) -> Bool) {
         sleep.onChange(handler)
     }

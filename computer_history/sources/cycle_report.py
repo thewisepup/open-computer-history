@@ -1,5 +1,3 @@
-"""Each ingest cycle's one log record, counted toward the failure streak when there is one."""
-
 from __future__ import annotations
 
 import logging
@@ -18,9 +16,8 @@ Cause = tuple[FailureKind, str, str]
 
 
 class CycleReporter:
-    """Writes each cycle's record, INFO if every stream committed and ERROR if not.
-
-    A cause's first failure in a streak carries its traceback; a streak's end has its own record.
+    """Writes each cycle's record, INFO if every stream committed and ERROR if not. A cause's first
+    failure in a streak carries its traceback.
     """
 
     def __init__(

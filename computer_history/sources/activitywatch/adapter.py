@@ -69,10 +69,8 @@ def _as_pull(pulled: SourcePull) -> Pull:
 
 
 def _position_at(settled_until: datetime) -> str:
-    """The position of a stream whose events are all stored up to the given time."""
     return utc_iso(settled_until)
 
 
 def _resume_start(position: str) -> datetime:
-    """Where the next poll starts reading: a little before the stored position."""
     return to_utc(position) - timedelta(seconds=RESUME_OVERLAP_SECONDS)

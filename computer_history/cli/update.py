@@ -55,10 +55,10 @@ def _reading(database: Path) -> Generator[tuple[sqlite3.Connection | None, str |
 
 def _newest_record(database: Path, spool: Path) -> NewestSeen:
     with _reading(database) as (conn, unread):
-        found = newest_record(conn, spool, now=formatting.utc_now())
+        found, spool_unread = newest_record(conn, spool, now=formatting.utc_now())
     if found is None:
-        return NewestSeen(None, database_unread=unread)
-    return NewestSeen(found.at, found.paused, unread)
+        return NewestSeen(None, database_unread=unread, spool_unread=spool_unread)
+    return NewestSeen(found.at, found.paused, unread, spool_unread)
 
 
 def _active_between(

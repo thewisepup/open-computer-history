@@ -45,6 +45,7 @@ from computer_history.sources.capture_spool import (
     SPOOL_ENV_VAR,
     default_spool_path,
 )
+from computer_history.sources.capture_spool.spool import OPEN_FILE
 from computer_history.stable import (
     AGENT_ACTIVE_SECONDS,
     AGENT_WAIT_SECONDS,
@@ -415,6 +416,29 @@ def test_a_silent_agent_after_a_schema_migration_is_not_verified_rather_than_put
         f" {AGENT_ACTIVE_SECONDS:g}s while you were active, but the database's schema is newer"
         " than this update reads, so only the spool was checked"
     )
+    assert agent_built_from(layout.capture_agent_app) == NEWER
+    assert host.notifications == []
+
+
+def test_a_silent_agent_with_an_unreadable_spool_is_not_verified_rather_than_put_back(
+    run: RunCli, layout: Layout, clock: Clock, aw: FakeAW
+) -> None:
+    active(aw)
+
+    def breaks_the_spool(_: FakeHost) -> None:
+        (default_spool_path(layout.database) / OPEN_FILE).mkdir(parents=True)
+
+    host = agent_update(layout, breaks_the_spool)
+
+    code, out, err = run(stable_code(layout), "update", host=host)
+
+    assert code == 0, err
+    line = agent_line(out)
+    assert line.startswith(
+        f"  agent         installed, not verified: the new capture agent recorded nothing in"
+        f" {AGENT_ACTIVE_SECONDS:g}s while you were active, but the spool could not be read ("
+    )
+    assert line.endswith("), so only the database was checked")
     assert agent_built_from(layout.capture_agent_app) == NEWER
     assert host.notifications == []
 

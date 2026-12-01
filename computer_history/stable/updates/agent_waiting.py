@@ -16,11 +16,12 @@ AGENT_POLL_SECONDS = 2.0
 @dataclass(frozen=True)
 class NewestSeen:
     """When the capture agent's newest record was captured (None when there is none), whether it
-    marks a pause, and why the database could not be searched for one, if it could not."""
+    marks a pause, and why the database or the spool could not be searched for one."""
 
     at: datetime | None
     paused: bool = False
     database_unread: str | None = None
+    spool_unread: str | None = None
 
 
 NewestAgentRecord = Callable[[], NewestSeen]
@@ -70,11 +71,9 @@ def wait_for_agent_record(
                 f"the new capture agent recorded nothing in {AGENT_ACTIVE_SECONDS:g}s while you"
                 " were active"
             )
-            if seen.database_unread is not None:
-                return AgentCheck(
-                    AgentOutcome.NOT_VERIFIED,
-                    f"{silent}, but {seen.database_unread}, so only the spool was checked",
-                )
+            unchecked = _unchecked(seen)
+            if unchecked is not None:
+                return AgentCheck(AgentOutcome.NOT_VERIFIED, f"{silent}, but {unchecked}")
             return AgentCheck(AgentOutcome.FELL_BACK, silent)
         if monotonic() >= deadline:
             return AgentCheck(
@@ -83,6 +82,19 @@ def wait_for_agent_record(
                 f" {AGENT_WAIT_SECONDS:g}s wait",
             )
         sleep(AGENT_POLL_SECONDS)
+
+
+def _unchecked(seen: NewestSeen) -> str | None:
+    spool = (
+        None if seen.spool_unread is None else f"the spool could not be read ({seen.spool_unread})"
+    )
+    if seen.database_unread is not None and spool is not None:
+        return f"{seen.database_unread} and {spool}"
+    if seen.database_unread is not None:
+        return f"{seen.database_unread}, so only the spool was checked"
+    if spool is not None:
+        return f"{spool}, so only the database was checked"
+    return None
 
 
 def _newest(newest_record: NewestAgentRecord) -> NewestSeen:

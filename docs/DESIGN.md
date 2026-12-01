@@ -671,9 +671,7 @@ in the live folder and starts the backend at login from it:
   changes. With a current version it skips GitHub and uv and only repairs:
   the PATH link, the
   backend plist (reloaded: boot out, wait until launchd lets go of it, then
-  bootstrap, retried while launchd answers busy), and the stopgap
-  `io.github.thewisepup.computer-history.backend` job, booted out and its plist
-  deleted before the backend loads, so two backends never ingest at once.
+  bootstrap, retried while launchd answers busy).
 - **Backend LaunchAgent:** `current/venv/bin/computer-history ingest --watch`,
   `RunAtLoad`, `KeepAlive`, `ThrottleInterval` 30s. Through `current`, a
   pointer switch plus a restart moves it to another version.

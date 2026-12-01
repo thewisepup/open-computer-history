@@ -11,7 +11,6 @@ from pathlib import Path
 from computer_history.host import OPEN_ACTIVITYWATCH, Host, HostError, JobBusy, JobState
 from computer_history.stable.layout import CAPTURE_AGENT_LABEL, LABEL_PREFIX, Layout
 
-STOPGAP_LABEL = f"{LABEL_PREFIX}.backend"
 RESTART_THROTTLE_SECONDS = 30
 DAILY_BACKUP_HOUR = 3
 EVERY_MINUTE_SECONDS = 60
@@ -93,28 +92,13 @@ STABLE_AGENTS = (BACKEND, DAILY_BACKUP, WATCHDOG, ACTIVITYWATCH_AT_LOGIN)
 class AgentStatus:
     """A LaunchAgent status reports on: whether its plist is installed and what launchd says.
 
-    The state is None when launchd was not asked; retired marks the stopgap backend.
+    The state is None when launchd was not asked.
     """
 
     name: str
     label: str
     installed: bool
     state: JobState | None
-    retired: bool = False
-
-    @property
-    def loaded(self) -> bool:
-        return self.state is not None and self.state.loaded
-
-    @property
-    def shown(self) -> bool:
-        """Whether status lists it: always, except a retired agent that is gone."""
-        return not self.retired or self.installed or self.loaded
-
-    @property
-    def lingering(self) -> bool:
-        """A retired agent that launchd still has loaded."""
-        return self.retired and self.loaded
 
 
 def load_agent(
@@ -185,14 +169,10 @@ def remove_agent(
     return found
 
 
-def stopgap_plist(layout: Layout) -> Path:
-    return layout.launch_agents / f"{STOPGAP_LABEL}.plist"
-
-
 def agent_statuses(host: Host, layout: Layout) -> list[AgentStatus]:
-    """The stable install's agents, the capture agent and the stopgap backend, as launchd sees them.
+    """The stable install's agents and the capture agent, as launchd sees them.
 
-    Only agents with a plist are looked up, and the stopgap whenever the live folder exists.
+    Only agents with a plist are looked up.
     """
     statuses = [
         _status(host, agent.name, agent.label, agent.plist(layout).exists())
@@ -201,9 +181,6 @@ def agent_statuses(host: Host, layout: Layout) -> list[AgentStatus]:
     statuses.append(
         _status(host, "capture agent", CAPTURE_AGENT_LABEL, layout.capture_agent_plist.exists())
     )
-    stopgap = stopgap_plist(layout).exists()
-    state = host.job(STOPGAP_LABEL) if stopgap or layout.live.exists() else None
-    statuses.append(AgentStatus("stopgap backend", STOPGAP_LABEL, stopgap, state, retired=True))
     return statuses
 
 

@@ -11,11 +11,9 @@ from computer_history.host import Host, HostError
 from computer_history.stable.gate import GateVerdict, newest_passing, none_passed
 from computer_history.stable.launch_agents import (
     STABLE_AGENTS,
-    STOPGAP_LABEL,
     LaunchAgent,
     load_agent,
     remove_agent,
-    stopgap_plist,
 )
 from computer_history.stable.layout import NOTHING_CHANGED, Layout
 from computer_history.stable.versions import (
@@ -38,7 +36,6 @@ class InstallReport:
     version: str
     built: str | None
     skipped: tuple[GateVerdict, ...]
-    retired_stopgap: bool
     loaded: tuple[LaunchAgent, ...]
     link_on_path: bool
 
@@ -53,7 +50,7 @@ class UninstallReport:
 def install(
     host: Host, layout: Layout, *, path: str, sleep: Callable[[float], None] = time.sleep
 ) -> InstallReport:
-    """Make sure a current version, the PATH link and the LaunchAgents exist, retiring the stopgap.
+    """Make sure a current version, the PATH link and the LaunchAgents exist.
 
     With no current version it builds the newest main commit the release gate passes.
     """
@@ -76,7 +73,6 @@ def install(
     try:
         layout.link.parent.mkdir(parents=True, exist_ok=True)
         replace_symlink(layout.link, layout.command(layout.current))
-        retired = remove_agent(host, STOPGAP_LABEL, stopgap_plist(layout), sleep=sleep)
         for agent in STABLE_AGENTS:
             load_agent(host, layout, agent, sleep=sleep)
     except (HostError, OSError) as exc:
@@ -85,7 +81,6 @@ def install(
         version=current.name if current else version_name(str(built)),
         built=built,
         skipped=skipped,
-        retired_stopgap=retired,
         loaded=STABLE_AGENTS,
         link_on_path=link_on_path(layout.link, path),
     )

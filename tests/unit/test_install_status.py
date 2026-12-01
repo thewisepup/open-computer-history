@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from cli_output import STATUS, UNREACHABLE_AW, RunCli, ingest_line, section
 from fake_aw import FakeAW
-from fake_host import FakeHost, gate_runs, installed_package, write_stopgap_plist
+from fake_host import FakeHost, gate_runs, installed_package
 
 from computer_history.cli import ingest as cli_ingest
 from computer_history.sources import health_path, read_health, runner
@@ -15,7 +15,6 @@ from computer_history.stable import (
     CAPTURE_AGENT_LABEL,
     DAILY_BACKUP,
     STABLE_AGENTS,
-    STOPGAP_LABEL,
     WATCHDOG,
     stable_layout,
     version_name,
@@ -99,52 +98,12 @@ def test_status_shows_the_install_and_its_launch_agents(
     ]
     pids = {agent: host.jobs[agent.label].pid for agent in STABLE_AGENTS}
     assert section(out, AGENTS) == [
-        f"  backend          loaded, running (pid {pids[BACKEND]})  {BACKEND.label}",
-        f"  backup           loaded, running (pid {pids[DAILY_BACKUP]})  {DAILY_BACKUP.label}",
-        f"  watchdog         loaded, running (pid {pids[WATCHDOG]})  {WATCHDOG.label}",
-        f"  activitywatch    loaded, running (pid {pids[ACTIVITYWATCH_AT_LOGIN]})"
+        f"  backend        loaded, running (pid {pids[BACKEND]})  {BACKEND.label}",
+        f"  backup         loaded, running (pid {pids[DAILY_BACKUP]})  {DAILY_BACKUP.label}",
+        f"  watchdog       loaded, running (pid {pids[WATCHDOG]})  {WATCHDOG.label}",
+        f"  activitywatch  loaded, running (pid {pids[ACTIVITYWATCH_AT_LOGIN]})"
         f"  {ACTIVITYWATCH_AT_LOGIN.label}",
-        f"  capture agent    not installed  {CAPTURE_AGENT_LABEL}",
-    ]
-
-
-def test_status_before_install_flags_the_stopgap_backend(
-    run: RunCli, live: Path, checkout: Path
-) -> None:
-    write_stopgap_plist(stable_layout())
-    host = FakeHost(loaded=[STOPGAP_LABEL])
-
-    _, out, _ = run(checkout, *STATUS, host=host)
-
-    assert section(out, INSTALL)[1:] == [
-        "  current       none",
-        "  previous      none",
-        "  agent         built from unknown",
-        "  last update   none yet",
-    ]
-    assert section(out, AGENTS) == [
-        f"  backend          not installed  {BACKEND.label}",
-        f"  backup           not installed  {DAILY_BACKUP.label}",
-        f"  watchdog         not installed  {WATCHDOG.label}",
-        f"  activitywatch    not installed  {ACTIVITYWATCH_AT_LOGIN.label}",
-        f"  capture agent    not installed  {CAPTURE_AGENT_LABEL}",
-        f"  stopgap backend  loaded, running (pid 100)  {STOPGAP_LABEL}",
-        "  warning: the stopgap backend still runs; `computer-history install` retires it",
-    ]
-    assert ("job", BACKEND.label) not in host.calls
-
-
-def test_status_finds_a_running_stopgap_whose_plist_was_deleted(
-    run: RunCli, live: Path, checkout: Path
-) -> None:
-    host = FakeHost(loaded=[STOPGAP_LABEL])
-
-    _, out, _ = run(checkout, *STATUS, host=host)
-
-    capture_agent = len(STABLE_AGENTS) + 1
-    assert section(out, AGENTS)[capture_agent:] == [
-        f"  stopgap backend  loaded, running (pid 100), plist deleted  {STOPGAP_LABEL}",
-        "  warning: the stopgap backend still runs; `computer-history install` retires it",
+        f"  capture agent  not installed  {CAPTURE_AGENT_LABEL}",
     ]
 
 

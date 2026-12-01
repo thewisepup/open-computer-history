@@ -68,10 +68,10 @@ computer-history uninstall           # LaunchAgents, versions and the link; neve
 `install` builds the newest `main` commit that passed the release gate
 (`RELEASE_GATE` in `computer_history/stable/gate.py`) into
 `versions/<short commit>/`, points `current` at it, links
-`~/.local/bin/computer-history`, removes the stopgap backend LaunchAgent and
+`~/.local/bin/computer-history` and
 loads the backend, daily backup, watchdog and ActivityWatch LaunchAgents. Run
 again with a current version, it skips GitHub and `uv` and only repairs the
-link, the plists and the stopgap. Real output through the CLI with the test
+link and the plists. Real output through the CLI with the test
 suite's fake host adapter, in a temporary home (live folder shortened to
 `.../ComputerHistory`):
 
@@ -83,7 +83,6 @@ Release gate: lint, unit, data, poc, secrets, macos-capture-agent-tests, macos-c
 Installed version 572c48b (commit 572c48b111111111111111111111111111111111)
   current       .../ComputerHistory/current -> .../ComputerHistory/versions/572c48b
   PATH link     ~/.local/bin/computer-history -> .../ComputerHistory/current/venv/bin/computer-history
-  stopgap       io.github.thewisepup.computer-history.backend booted out and removed
   LaunchAgent   io.github.thewisepup.computer-history.ingest loaded: computer-history ingest --watch, restarted by launchd at most every 30s
   LaunchAgent   io.github.thewisepup.computer-history.backup loaded: computer-history backup, daily at 03:00 and at login
   LaunchAgent   io.github.thewisepup.computer-history.watchdog loaded: computer-history watchdog, every 60s
@@ -396,11 +395,11 @@ Stable install:
   last update   updated 1f2e3d4 -> 572c48b, 2026-11-20 17:22 (2h 5m ago)
 
 Stable install's LaunchAgents:
-  backend          loaded, running (pid 4242)  io.github.thewisepup.computer-history.ingest
-  backup           loaded, not running  io.github.thewisepup.computer-history.backup
-  watchdog         loaded, not running  io.github.thewisepup.computer-history.watchdog
-  activitywatch    loaded, not running  io.github.thewisepup.computer-history.activitywatch
-  capture agent    loaded, running (pid 812)  io.github.thewisepup.computer-history.agent
+  backend        loaded, running (pid 4242)  io.github.thewisepup.computer-history.ingest
+  backup         loaded, not running  io.github.thewisepup.computer-history.backup
+  watchdog       loaded, not running  io.github.thewisepup.computer-history.watchdog
+  activitywatch  loaded, not running  io.github.thewisepup.computer-history.activitywatch
+  capture agent  loaded, running (pid 812)  io.github.thewisepup.computer-history.agent
 
 Stable watchdog:
   last run       2026-11-20 19:27 (30s ago)

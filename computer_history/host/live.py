@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import plistlib
 import re
@@ -32,6 +33,7 @@ from computer_history.host.contract import (
 )
 
 Answer = TypeVar("Answer")
+log = logging.getLogger(__name__)
 REPO = "thewisepup/computer-history"
 GITHUB_API = f"https://api.github.com/repos/{REPO}"
 REPO_GIT_URL = f"https://github.com/{REPO}"
@@ -227,7 +229,16 @@ class LiveHost:
                 return registered_at
             if attempt == AGENT_REGISTER_ATTEMPTS - 1:
                 break
-            _command([LAUNCHCTL, "kickstart", f"{_domain()}/{label}"], f"kickstart {label}")
+            # A failed launch makes macOS replace the old binary's launch constraint.
+            doing = f"kickstart {label}"
+            kicked = _command([LAUNCHCTL, "kickstart", f"{_domain()}/{label}"], doing)
+            log.warning(
+                "capture agent did not start, registered again",
+                extra={
+                    "attempt": attempt + 1,
+                    "error": _failure(doing, kicked) if kicked.returncode else None,
+                },
+            )
             self._sleep(AGENT_REGISTER_RETRY_SECONDS)
             _run([agent, "uninstall"], "unregister the capture agent")
             _run([agent, "install"], "register the capture agent")

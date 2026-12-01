@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TextIO
 
 import computer_history
-from computer_history.cli.agent_guard import cmd_check_agent_install
+from computer_history.cli.agent_guard import cmd_check_agent_install, cmd_install_agent
 from computer_history.cli.backfill import cmd_backfill
 from computer_history.cli.backup import backup_arg, cmd_backup, cmd_restore
 from computer_history.cli.dev import add_dev_commands, cmd_dev
@@ -49,7 +49,7 @@ CODE_LOCATION = Path(computer_history.__file__).resolve().parent
 DATABASE_COMMANDS = frozenset(
     {"ingest", "status", "rebuild-signals", "backfill", "backup", "restore", "watchdog"}
 )
-INSTALL_COMMANDS = frozenset({"install", "uninstall", "update", "rollback"})
+INSTALL_COMMANDS = frozenset({"install", "uninstall", "update", "rollback", "install-agent"})
 READS_THE_INSTALL = INSTALL_COMMANDS | {"check-agent-install"}
 
 COMMANDS = {
@@ -87,6 +87,10 @@ COMMANDS = {
         " clean, at origin/main, its capture-agent checks passed in CI, and the stable backend"
         " is at that commit or newer (run by the agent's install script; changes nothing)."
     ),
+    "install-agent": (
+        "Put a built capture agent app at its fixed path, register it and wait until it runs,"
+        " registering it again if it does not start (run by the agent's install script)."
+    ),
     "watchdog": (
         "Check once that the capture agent, ActivityWatch and the backend are recording, post a"
         " notification for a problem or a cleared one, and reopen ActivityWatch if it is down"
@@ -114,6 +118,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "install": cmd_install,
     "uninstall": cmd_uninstall,
     "check-agent-install": cmd_check_agent_install,
+    "install-agent": cmd_install_agent,
     "watchdog": cmd_watchdog,
     "dev": cmd_dev,
     "logs": cmd_logs,
@@ -196,6 +201,8 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="allow the install even when conditions are unmet, listing each one skipped",
             )
+        if name == "install-agent":
+            sub.add_argument("app", type=Path, help="the built ComputerHistoryAgent.app")
         if name == "restore":
             sub.add_argument(
                 "backup",

@@ -168,7 +168,7 @@ previous version opens, it refuses (illustrative):
 rollback failed: the database is at schema v6, newer than version 572c48b can open (v5); put its pre-update backup back first with `computer-history restore .../backups/pre-update/history-2026-11-20T191952-572c48b.db`, then roll back (nothing was changed)
 ```
 
-`install`, `uninstall`, `update`, `rollback` and a stable `restore` take turns
+`install`, `uninstall`, `update`, `rollback`, `install-agent` and a stable `restore` take turns
 on one lock on the live folder; a second one exits 1 at once (`update refused:
 another install, uninstall, update, rollback or restore is using
 .../ComputerHistory; run it again once that one has finished`).
@@ -208,6 +208,21 @@ Agent install refused: 3 unmet conditions for HEAD 572c48b (pass --force to inst
 
 With every condition met it prints `Agent install allowed: every condition
 holds for HEAD 572c48b` and exits 0.
+
+Once the guard allows it and the build is done, the script runs
+`install-agent` on the built app:
+
+```bash
+.venv/bin/computer-history install-agent capture-agent/.build/ComputerHistoryAgent.app
+```
+
+It unregisters the installed agent, copies the app to
+`~/Applications/ComputerHistoryAgent.app`, registers it and waits up to 3s for
+launchd to show it running. An agent that does not start is kickstarted,
+unregistered and registered again, up to twice, each time logged as a warning
+with the kickstart's error. It prints `Running from <app>` and exits 0, or
+`install-agent failed: <reason>` and exits 1. It holds the install lock, so it
+never runs beside an `update` that swaps the agent.
 
 ## backup and restore — the daily backup and putting one back
 

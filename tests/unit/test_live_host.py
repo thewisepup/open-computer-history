@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import plistlib
 import subprocess
@@ -728,7 +729,10 @@ def agent_app(folder: Path, executable: str = "ComputerHistoryAgent") -> Path:
 
 
 def launchd_runs_after(
-    monkeypatch: pytest.MonkeyPatch, prints: int, register: tuple[int, str] = (0, "")
+    monkeypatch: pytest.MonkeyPatch,
+    prints: int,
+    register: tuple[int, str] = (0, ""),
+    kickstart: tuple[int, str] = (0, ""),
 ) -> list[list[str]]:
     """Commands answered as launchd would: the agent shows running from the given print on."""
     ran: list[list[str]] = []
@@ -741,6 +745,8 @@ def launchd_runs_after(
             return subprocess.CompletedProcess(command, 0, out, "")
         if command[-1] == "install":
             return subprocess.CompletedProcess(command, register[0], "", register[1])
+        if command[:2] == [live.LAUNCHCTL, "kickstart"]:
+            return subprocess.CompletedProcess(command, kickstart[0], "", kickstart[1])
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(live.subprocess, "run", run)
@@ -806,6 +812,30 @@ def test_an_agent_that_does_not_start_is_kickstarted_and_registered_again(
     ]
     assert ran[-1] == [live.LAUNCHCTL, "print", job]
     assert ran[0] == [live.DITTO, str(app), str(fixed)]
+
+
+def test_a_failed_kickstart_is_logged_and_the_agent_registered_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    app = agent_app(tmp_path / "version")
+    fixed = tmp_path / "Applications" / app.name
+    ran = launchd_runs_after(
+        monkeypatch,
+        prints=live.AGENT_RUNNING_CHECKS + 1,
+        kickstart=(1, "Could not kickstart service: Launch constraint violation"),
+    )
+
+    with caplog.at_level(logging.WARNING, logger=live.__name__):
+        LiveHost(sleep=lambda _: None).install_agent(app, fixed)
+
+    assert ran[-1][:2] == [live.LAUNCHCTL, "print"]
+    (record,) = caplog.records
+    assert record.getMessage() == "capture agent did not start, registered again"
+    assert record.__dict__["attempt"] == 1
+    assert record.__dict__["error"] == (
+        f"could not kickstart {CAPTURE_AGENT_LABEL}: Could not kickstart service: Launch"
+        " constraint violation"
+    )
 
 
 def test_an_agent_that_never_starts_is_a_host_error(

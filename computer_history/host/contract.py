@@ -126,9 +126,10 @@ class Host(Protocol):
         ...
 
     def install_agent(self, app: Path, fixed: Path) -> datetime:
-        """Put an app over the agent's fixed path and register it, retrying until it runs; returns
-        when it was first registered, once the old one was unregistered (AgentNotUnregistered
-        when it could not be, before anything changed)."""
+        """Put an app over the agent's fixed path, register it and wait for it to run, registering
+        it again up to twice, and return when it was first registered. Raise AgentNotUnregistered
+        when the old app could not be unregistered, before anything changed, and HostError when
+        the new one never runs."""
         ...
 
     def job(self, label: str) -> JobState:

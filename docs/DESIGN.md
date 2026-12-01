@@ -642,8 +642,8 @@ in the live folder and starts the backend at login from it:
 ~/Library/Logs/computer-history-dev/computer-history.jsonl   # dev runs log here, apart from stable
 ```
 
-- **One at a time:** `install`, `uninstall`, `update`, `rollback` and a stable
-  `restore` hold an exclusive `flock` on the live folder itself while they
+- **One at a time:** `install`, `uninstall`, `update`, `rollback`,
+  `install-agent` and a stable `restore` hold an exclusive `flock` on the live folder itself while they
   run; a second one exits 1 at once, saying another is running.
 
 - **Release gate:** `stable/gate.py`'s `RELEASE_GATE` names the checks a
@@ -660,7 +660,9 @@ in the live folder and starts the backend at login from it:
   commits. Every unmet condition is listed with its fix; GitHub out of reach
   refuses; `--force` passes and lists what it skipped. It reads git (through
   the host adapter's `git_state`), GitHub and the `current` pointer, nothing
-  else.
+  else. After the build the script runs `computer-history install-agent` on
+  the built app, which puts it in place through the host adapter's
+  `install_agent`, the call `update` swaps the agent with.
 - **Install** with no current version builds the newest passing commit with
   `uv` (`uv venv`, `uv pip install git+...@<commit>`, a smoke run of
   `computer-history --spool-reads` whose answer becomes `spool-reads.json`,

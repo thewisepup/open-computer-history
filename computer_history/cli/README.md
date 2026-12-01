@@ -339,15 +339,18 @@ and after every cycle rewrites `ingest-health.json` beside the database, which
 posts a notification (`ingest failing for 5 cycles. Run \`computer-history
 status\`.`), at most hourly, and `ingest recovered.` once a cycle succeeds;
 `COMPUTER_HISTORY_NOTIFY=0` turns notifications off. Real output from a run
-where `ingest_progress` was renamed away for two cycles:
+where another connection held the database locked for two cycles:
 
 ```
-2026-11-20 17:15:32 INFO    sources.cycle_report  cycle ok: aw-afk +0 (1 dup, 1 held); aw-web +0 (0 dup, 0 held); aw-window +0 (3 dup, 1 held); ax-text +0 (0 dup, 0 held); screenshot +0 (0 dup, 0 held)  duration_ms=12
-2026-11-20 17:16:32 ERROR   sources.cycle_report  cycle failed: ingest failed on aw-afk: database error: no such table: ingest_progress  duration_ms=2 retry_s=60 streak=1  exc="sqlite3.OperationalError: no such table: ingest_progress"
-2026-11-20 17:17:32 ERROR   sources.cycle_report  cycle failed: ingest failed on aw-afk: database error: no such table: ingest_progress  duration_ms=1 retry_s=60 streak=2
-2026-11-20 17:18:32 INFO    sources.cycle_report  cycle ok: aw-afk +0 (1 dup, 1 held); aw-web +0 (0 dup, 0 held); aw-window +0 (3 dup, 1 held); ax-text +0 (0 dup, 0 held); screenshot +0 (0 dup, 0 held)  duration_ms=20
-2026-11-20 17:18:32 INFO    sources.cycle_report  ingest recovered  failed_cycles=2 failing_since=2026-11-21T01:16:32.792900+00:00
+2026-12-01 15:44:44 INFO    sources.cycle_report  cycle ok: aw-afk +0 (1 dup, 1 held); aw-web +0 (0 dup, 0 held); aw-window +0 (3 dup, 1 held); ax-text +0 (0 dup, 0 held); screenshot +0 (0 dup, 0 held)  duration_ms=12
+2026-12-01 15:45:49 ERROR   sources.cycle_report  cycle failed: ingest failed on aw-afk: database error: database is locked  duration_ms=5199 retry_s=55 streak=1  exc="sqlite3.OperationalError: database is locked"
+2026-12-01 15:46:49 ERROR   sources.cycle_report  cycle failed: ingest failed on aw-afk: database error: database is locked  duration_ms=5218 retry_s=55 streak=2
+2026-12-01 15:47:44 INFO    sources.cycle_report  cycle ok: aw-afk +0 (1 dup, 1 held); aw-web +0 (0 dup, 0 held); aw-window +0 (3 dup, 1 held); ax-text +0 (0 dup, 0 held); screenshot +0 (0 dup, 0 held)  duration_ms=14
+2026-12-01 15:47:44 INFO    sources.cycle_report  ingest recovered  failed_cycles=2 failing_since=2026-12-01T23:45:44.563538+00:00
 ```
+
+Any other database error (a missing table, a full disk) stops `--watch`
+with that error rather than retrying.
 
 While `update` holds spool deletion (`spool-deletion-held` beside the
 database), every ingest keeps the spool files it stores, and a one-shot run
@@ -437,21 +440,21 @@ three `Stable` sections describe the stable install whichever profile runs.
 in the same words as `Stable watchdog`. Gaps are unobserved time, never assumed
 idle; where aw-afk has no data the stretch *cannot be judged*.
 `docs/DESIGN.md` §8.7 has how each line is judged. While ingest
-cycles fail, status opens with a banner (real output, one cycle into a
-renamed `ingest_progress`, renamed back before status ran):
+cycles fail, status opens with a banner (real output, two cycles into a
+database another connection held locked; the capture agent had sent nothing):
 
 ```
-!! ingest is FAILING since 2026-11-23 16:14 (1 cycles): aw-afk: no such table: ingest_progress
+!! ingest is FAILING since 2026-12-01 15:45 (2 cycles): aw-afk: database is locked
 
-Database:      .../history.db (4.0 KB + 265.6 KB WAL, schema v5)
-ActivityWatch: http://127.0.0.1:50660/api/0 (sources: aw-afk, aw-web, aw-window)
-Ingest:        FAILING since 2026-11-23 16:14 (1 cycles), last cycle 2026-11-23 16:14 (1s ago)
-  last success  2026-11-23 16:13 (1m 1s ago)
+Database:      .../history.db (96.0 KB + 4.1 KB WAL, schema v5)
+ActivityWatch: http://127.0.0.1:54054/api/0 (sources: aw-afk, aw-web, aw-window)
+Ingest:        FAILING since 2026-12-01 15:45 (2 cycles), last cycle 2026-12-01 15:46 (8s ago)
+  last success  2026-12-01 15:44 (2m 8s ago)
 
 Watchdog checks (run now, nothing notified):
-  capture agent  ok: recording, last seen 2026-11-23 16:13 (1m 1s ago)
-  ActivityWatch  cannot tell: no AFK or window bucket for this host
-  backend        FAILING: running, but its cycles fail (ingest alerts on that), last seen 2026-11-23 16:14 (1s ago) (aw-afk: no such table: ingest_progress)
+  capture agent  cannot tell: nothing recorded yet
+  ActivityWatch  ok: recording, last seen 2026-12-01 15:46 (0s ahead of now)
+  backend        FAILING: running, but its cycles fail (ingest alerts on that), last seen 2026-12-01 15:46 (8s ago) (aw-afk: database is locked)
 ```
 
 Before the agent has stored anything, or with no screenshot records, its
@@ -742,12 +745,12 @@ carries `ts` (UTC), `level`, `logger`, `msg`, `run` (an id per invocation),
 fields; nested ones (`streams`, `failures`) are in the JSON. Real output:
 
 ```
-2026-11-20 17:16:32 ERROR   sources.cycle_report [ingest --watch d5f6018a]  cycle failed: ingest failed on aw-afk: database error: no such table: ingest_progress  duration_ms=2 retry_s=60 streak=1
+2026-12-01 15:45:49 ERROR   sources.cycle_report [ingest --watch 59eb34fe]  cycle failed: ingest failed on aw-afk: database error: database is locked  duration_ms=5199 retry_s=55 streak=1
   | Traceback (most recent call last):
-  |   File ".../computer_history/sources/runner.py", line 85, in poll
+  |   File ".../computer_history/sources/runner.py", line 88, in poll
   |     _poll_stream(conn, source, stream, project, outcomes, now=at)
   ...
-  | sqlite3.OperationalError: no such table: ingest_progress
+  | sqlite3.OperationalError: database is locked
 ```
 
 A command that crashes logs `command crashed` as CRITICAL with its traceback

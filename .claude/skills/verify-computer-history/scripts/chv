@@ -64,7 +64,7 @@ record() {
 }
 
 cmd_up() {
-  [ -x "$CLI" ] || die "missing $CLI; run the setup in AGENTS.md first"
+  [ -x "$CLI" ] || die "missing $CLI; in a worktree run \"\$(scripts/venv-python)\" -c pass once to create its .venv (about a minute), otherwise run the setup in AGENTS.md"
   CHV_RUN="chv-$(date -u +%Y%m%dT%H%M%SZ)-$$"
   STATE="$STATE_ROOT/$CHV_RUN"
   EVIDENCE="$EVIDENCE_ROOT/$CHV_RUN"

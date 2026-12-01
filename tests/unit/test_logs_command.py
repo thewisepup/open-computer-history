@@ -16,6 +16,7 @@ from computer_history.logs import (
     LOG_FILE_NAME,
     LOG_FOLDER_NAME,
 )
+from computer_history.logs import query as log_query
 from computer_history.stable import stable_layout
 
 NOW = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
@@ -133,8 +134,29 @@ def test_logs_skips_lines_without_a_usable_time(
     rows = [json.dumps(row) for row in [*lines, good]]
     (log_dir / LOG_FILE_NAME).write_text("\n".join(rows) + "\n")
 
-    assert len(shown(capsys)) == 1
+    assert cli.main(["logs"]) == 0
+    captured = capsys.readouterr()
+    assert len(captured.out.splitlines()) == 1
+    assert after_profile_line(captured.err) == (
+        "skipped 3 log lines that are not a JSON record with a time\n"
+    )
     assert messages(shown(capsys, "--json", "--since", "1h")) == ["cycle ok"]
+
+
+def test_logs_counts_a_file_rotated_away_before_it_was_read(
+    written: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listed = log_query.log_files(written)
+    monkeypatch.setattr(log_query, "log_files", lambda _: [written / "gone.jsonl", *listed])
+
+    assert cli.main(["logs", "--json"]) == 0
+    captured = capsys.readouterr()
+
+    assert messages(captured.out.splitlines()) == [d["msg"] for d in OLD + RECENT]
+    assert after_profile_line(captured.err) == (
+        "skipped 1 log line that is not a JSON record with a time\n"
+        "skipped 1 log file that was rotated away before being read\n"
+    )
 
 
 def test_dev_and_stable_runs_log_to_their_own_folders(

@@ -752,7 +752,9 @@ fields; nested ones (`streams`, `failures`) are in the JSON. Real output:
 
 A command that crashes logs `command crashed` as CRITICAL with its traceback
 and exits 1. With no records yet, `logs` says `no log records yet in
-<folder>`.
+<folder>`. Lines that are not a JSON record with a time are skipped, and
+`logs` counts them on stderr (`skipped 3 log lines that are not a JSON
+record with a time`).
 
 ## When the database can't be used
 

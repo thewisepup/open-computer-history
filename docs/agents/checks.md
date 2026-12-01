@@ -12,9 +12,8 @@ earliest stage it fits; move it later when it outgrows that stage.
 `main` requires `lint`, `unit`, `data`, `poc`, `secrets`, `macos-capture-agent-tests` and `macos-capture-agent-e2e` to pass before a merge.
 `typecheck` is required on pull requests too; the release gate leaves it out.
 Push to `main` reruns pull request CI; there is no separate main-only stage.
-`scripts/check-changed` is not a stage: it runs the pre-commit hook's
-pytest, ruff and pyright on only what a diff reaches, while you work, and
-gates nothing.
+`scripts/check-changed` (AGENTS.md, "Setup and checks") is a helper for
+while you work, not a stage: it gates nothing.
 
 ## Skipping what a pull request can't reach
 

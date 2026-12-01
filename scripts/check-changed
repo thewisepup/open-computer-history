@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""Check only what this checkout's diff touches: the unit tests it can reach, then ruff and pyright.
+"""Run the unit tests a diff can reach, then ruff and pyright on its changed files.
 
-The diff is the working tree, untracked files included, against `git merge-base HEAD origin/main`
-(or `--base`). A unit test runs when it changed, when it imports a changed module directly or
-through other modules and test helpers, when a conftest fixture it asks for does, or when it
-names a changed non-Python file. A change to a conftest, to `pyproject.toml`, to a module an
-autouse fixture uses, or to a file nothing maps runs all of `tests/unit`. `tests/data` and
-`tests/e2e` are left to CI. `--dry-run` prints the plan alone.
+A unit test runs when it changed, imports a changed file through any chain of imports or
+conftest fixtures, or names a changed file that isn't Python. Changes the tests all share, or
+that nothing maps, run all of tests/unit. `--dry-run` prints the plan and why each test runs.
 """
 
 from __future__ import annotations
@@ -29,9 +26,7 @@ REPO = Path(__file__).resolve().parent.parent
 UNIT = "tests/unit"
 CONFTESTS = ("tests/conftest.py", "tests/unit/conftest.py")
 RUN_EVERYTHING = ("pyproject.toml", *CONFTESTS)
-NEVER_REACHES_UNIT = re.compile(
-    r"^(capture-agent/|formal/|\.scratch/|scripts/|(history|history_mcp|test_history|test_mcp)\.py$)"
-)
+CHANGED = "changed"
 LINTED = ("computer_history/", "tests/")
 DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
@@ -49,7 +44,7 @@ def load_ci_changes() -> ModuleType:
 @dataclass(frozen=True)
 class Edge:
     target: str
-    deep: bool
+    transitive: bool
     label: str = ""
 
 
@@ -72,7 +67,7 @@ def is_helper(path: str) -> bool:
     )
 
 
-class Tree:
+class ImportGraph:
     """The repository's Python files as an import graph, read without running any of them."""
 
     def __init__(self, root: Path) -> None:
@@ -114,13 +109,13 @@ class Tree:
     def chain(self, package: str) -> list[Edge]:
         parts = package.split(".")
         prefixes = (".".join(parts[:i]) for i in range(1, len(parts) + 1))
-        return [Edge(self.modules[p], deep=False) for p in prefixes if p in self.packages]
+        return [Edge(self.modules[p], transitive=False) for p in prefixes if p in self.packages]
 
     def module_edges(self, name: str) -> list[Edge]:
         if name not in self.modules:
             return []
         parent = name.rpartition(".")[0]
-        return [Edge(self.modules[name], deep=True), *(self.chain(parent) if parent else [])]
+        return [Edge(self.modules[name], transitive=True), *(self.chain(parent) if parent else [])]
 
     def absolute(self, node: ast.ImportFrom, path: str) -> str:
         if not node.level:
@@ -157,7 +152,7 @@ class Tree:
         if f"{base}.{name}" in self.modules:
             return self.module_edges(f"{base}.{name}")
         if base in self.packages:
-            return [Edge(self.reexport(base, name, set()), deep=True), *self.chain(base)]
+            return [Edge(self.reexport(base, name, set()), transitive=True), *self.chain(base)]
         return self.module_edges(base)
 
     def bindings(self, path: str) -> list[tuple[str, Edge]]:
@@ -253,13 +248,13 @@ def asked_for(tree: ast.Module) -> set[str]:
     }
 
 
-def names_file(text: str, name: str) -> bool:
+def mentions(text: str, name: str) -> bool:
     return re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", text) is not None
 
 
 def select(changed: list[str], root: Path, is_doc: Callable[[str], bool] = lambda _: False) -> Plan:
     """Map changed paths to the unit tests they can reach, with the reason for each one."""
-    tree = Tree(root)
+    tree = ImportGraph(root)
     plan = Plan(unit_test_count=len(tree.unit_tests))
     seeds: dict[str, str] = {}
     readers = [*tree.unit_tests, *CONFTESTS, *(p for p in tree.names if is_helper(p))]
@@ -272,15 +267,15 @@ def select(changed: list[str], root: Path, is_doc: Callable[[str], bool] = lambd
             plan.left_to_ci.append(path)
         elif is_unit_test(path):
             if exists:
-                plan.tests[path] = "changed"
+                plan.tests[path] = CHANGED
         elif path.endswith(".py") and (path.startswith("computer_history/") or is_helper(path)):
             if exists:
-                seeds[path] = "changed"
+                seeds[path] = CHANGED
             else:
                 plan.everything.append(f"{path} was deleted, so what imported it is unknown")
         else:
             name = path.rpartition("/")[2]
-            naming = [p for p, text in texts.items() if names_file(text, name)]
+            naming = [p for p, text in texts.items() if mentions(text, name)]
             for reader in naming:
                 if reader in CONFTESTS:
                     plan.everything.append(f"{reader} names {name}")
@@ -290,7 +285,7 @@ def select(changed: list[str], root: Path, is_doc: Callable[[str], bool] = lambd
                     seeds.setdefault(reader, f"names {name}")
             if naming:
                 continue
-            if is_doc(path) or NEVER_REACHES_UNIT.match(path):
+            if is_doc(path):
                 plan.unreached.append(path)
             else:
                 plan.everything.append(f"{path}: no unit test or helper names it")
@@ -311,7 +306,9 @@ def select(changed: list[str], root: Path, is_doc: Callable[[str], bool] = lambd
     for test in tree.unit_tests:
         for name in sorted(asked_for(tree.ast_of(test)) & fixtures.keys()):
             for edge in fixtures[name]:
-                reverse[edge.target].append((test, Edge(edge.target, edge.deep, f"fixture {name}")))
+                reverse[edge.target].append(
+                    (test, Edge(edge.target, edge.transitive, f"fixture {name}"))
+                )
 
     for seed in seeds:
         if seed in every_test:
@@ -321,16 +318,18 @@ def select(changed: list[str], root: Path, is_doc: Callable[[str], bool] = lambd
     while queue:
         node = queue.popleft()
         for importer, edge in reverse.get(node, []):
-            if importer not in parent and (edge.deep or node in seeds):
+            if importer not in parent and (edge.transitive or node in seeds):
                 parent[importer] = (node, edge.label)
                 queue.append(importer)
     for test in tree.unit_tests:
         if test in parent and test not in plan.tests:
-            plan.tests[test] = why(test, parent, seeds)
+            plan.tests[test] = chain_reason(test, parent, seeds)
     return plan
 
 
-def why(test: str, parent: dict[str, tuple[str, str] | None], seeds: dict[str, str]) -> str:
+def chain_reason(
+    test: str, parent: dict[str, tuple[str, str] | None], seeds: dict[str, str]
+) -> str:
     hops: list[str] = []
     labels: list[str] = []
     node = test
@@ -339,7 +338,7 @@ def why(test: str, parent: dict[str, tuple[str, str] | None], seeds: dict[str, s
         hops.append(node)
         labels.append(label)
     lead = f"{labels[0]} ->" if labels[0] else "imports"
-    note = "" if seeds[node] == "changed" else f" ({seeds[node]})"
+    note = "" if seeds[node] == CHANGED else f" ({seeds[node]})"
     return f"{lead} {' -> '.join(hops)}{note}"
 
 
@@ -372,7 +371,7 @@ def print_plan(paths: list[str], label: str, plan: Plan, ci: ModuleType, linted:
     else:
         print("Unit tests: none; nothing changed reaches a unit test")
     if plan.unreached:
-        print(f"Can't reach a unit test: {', '.join(plan.unreached)}")
+        print(f"Docs no unit test reads: {', '.join(plan.unreached)}")
     changed_ci = f" (changed here: {', '.join(plan.left_to_ci)})" if plan.left_to_ci else ""
     print(f"Left to CI: tests/data and tests/e2e{changed_ci}")
     print(f"ruff and pyright: {len(linted)} changed .py file(s) under computer_history/ and tests/")

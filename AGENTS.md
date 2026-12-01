@@ -80,8 +80,8 @@ each CI job run, which checks `main` requires, and where a new check belongs.
 
 While working, run `scripts/check-changed` instead of composing pytest lines:
 it runs the unit tests your diff can reach, then ruff and pyright on the
-changed files, all through the worktree's venv and `-n 4`. `--dry-run` prints
-the plan with why each test was picked; the script's docstring has the rules.
+changed files, through the worktree's venv and `-n 4`. `--dry-run` prints the
+plan and why each test runs.
 
 Tests sit in three folders, and the folder decides which stage runs a test
 (`docs/agents/checks.md` has the stages):

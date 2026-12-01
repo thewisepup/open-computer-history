@@ -92,7 +92,7 @@ def selected(repo: Path, *changed: str) -> set[str] | str:
         (("tests/fake_spool.py",), {"test_spool.py"}),
         (("tests/fake_clock.py",), {"test_clock.py"}),
         (("docs/spec.md",), {"test_docs.py"}),
-        (("docs/plan.md", "capture-agent/Sources/Agent.swift"), set()),
+        (("docs/plan.md", "notes/todo.md"), set()),
         (("tests/data/test_dataset.py",), set()),
     ],
 )

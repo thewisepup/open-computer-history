@@ -34,8 +34,12 @@ Preconditions:
   `Ingest:        no \`ingest --watch\` has reported yet`; the checks read
   `capture agent  cannot tell: nothing recorded yet`,
   `ActivityWatch  ok: recording, last seen ...` and
-  `backend        cannot tell: silent, but aw-afk does not show you active`. Then
-  `$C sql "SELECT 1"` refuses with `chv: no database at ... yet`: none was created.
+  `backend        cannot tell: silent, but aw-afk does not show you active`
+  while the run is under about a minute old; after that the fake's growing
+  `not-afk` event counts as active time and it reads
+  `backend        PROBLEM: silent while you were active` (seen 2026-12-01 at
+  64s). Then `$C sql "SELECT 1"` refuses with `chv: no database at ... yet`:
+  none was created.
 - **Agent before any record.** Run `$C cli backfill` (a database with
   ActivityWatch rows only), `$C spool-seed --now`, then `$C cli status`.
   The section is one line plus the spool:

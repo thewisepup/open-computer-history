@@ -1,6 +1,6 @@
 ---
 name: verify-computer-history
-description: Drive the real computer-history CLI (ingest, status, backfill, rebuild-signals, backup, restore, logs) against an isolated run with a seeded fake ActivityWatch and its own database and spool, and capture transcripts as proof. Use when asked to prove, demo or verify a CLI change end to end in the real app, beyond pytest, and when reproducing a bug in one of those commands, checking what a migration does to a fresh database, or seeing what a command really prints.
+description: Drive the real computer-history CLI (ingest, status, backfill, rebuild-signals, backup, restore, logs, watchdog) against an isolated run with a seeded fake ActivityWatch and its own database and spool, and capture transcripts as proof. Use when asked to prove, demo or verify a CLI change end to end in the real app, beyond pytest, and when reproducing a bug in one of those commands, checking what a migration does to a fresh database, or seeing what a command really prints.
 ---
 
 # Verify computer-history
@@ -112,7 +112,7 @@ to apply when it fails:
 
 | Command | Does |
 |---|---|
-| `$C cli <command> [flags]` | Runs `computer-history --db-path <run db> <command> [--aw-url <fake>] [flags]`; `--aw-url` is added for `ingest`, `status`, `backfill`. The spool defaults to `spool/` beside the run's database. Exits with the CLI's exit code. |
+| `$C cli <command> [flags]` | Runs `computer-history --db-path <run db> <command> [--aw-url <fake>] [flags]`; `--aw-url` is added for `ingest`, `status`, `backfill`, `watchdog`. The spool defaults to `spool/` beside the run's database. Exits with the CLI's exit code. |
 | `$C spool-seed` | Writes `fixtures/spool/records.jsonl` (14 records: 4 captures, 1 excluded, paused, resumed, slept, woke, and 5 screenshot records, one per status; dated 2026-11-18) into the spool as a finished `*.jsonl` file. |
 | `$C spool-seed --now` | Writes one fresh `capture` record timestamped now (makes the agent's check read `ok: recording`). |
 | `$C spool-seed --bad` | Writes a file with 2 valid records and one torn line (the ingest must reject the line and set the file aside). |
@@ -180,6 +180,4 @@ this way.
   out of scope until M5 deletes it.
 - Not in this map: `install`, `uninstall`, `update`, `rollback`,
   `check-agent-install` and `dev snapshot` act on or read the live install,
-  so a run never drives them; `watchdog` probes the real ActivityWatch app
-  (`pgrep`, and `open` when it isn't running) whatever `--aw-url` says;
-  `dev build-db` and `dev perf` are covered by `tests/data/`.
+  so a run never drives them; `dev build-db` and `dev perf` are covered by `tests/data/`.

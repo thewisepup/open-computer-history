@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from computer_history.sources import (
     CycleSummary,
     FailureKind,
     IngestOutcome,
+    Pull,
     StreamFailure,
     plan_backfill,
     poll,
@@ -89,7 +91,7 @@ def test_held_back_captures_wait_for_a_later_poll(conn: sqlite3.Connection) -> N
 def test_unavailable_source_mid_cycle_keeps_earlier_streams_and_other_sources(
     conn: sqlite3.Connection,
 ) -> None:
-    now = datetime.now(UTC)
+    now = at(60)
     spool = FakeSource("a", "b", "c")
     for stream in ("a", "b", "c"):
         spool.add(stream, f"{stream}1", 0)
@@ -119,7 +121,7 @@ def test_source_that_cannot_list_its_streams_is_reported_without_a_stream(
 def test_busy_database_mid_cycle_keeps_earlier_streams_and_ends_the_cycle(
     conn: sqlite3.Connection, locker: sqlite3.Connection
 ) -> None:
-    now = datetime.now(UTC)
+    now = at(60)
     spool = FakeSource("a", "b")
     spool.add("a", "a1", 0)
     spool.add("b", "b1", 0)
@@ -148,7 +150,7 @@ def test_busy_database_mid_cycle_keeps_earlier_streams_and_ends_the_cycle(
 def test_an_unexpected_error_skips_its_source_and_the_other_sources_still_poll(
     conn: sqlite3.Connection,
 ) -> None:
-    now = datetime.now(UTC)
+    now = at(60)
     spool = FakeSource("a", "b")
     spool.add("a", "a1", 0)
     spool.add("b", "b1", 0)
@@ -240,8 +242,18 @@ def test_poll_refuses_a_stream_fed_by_two_sources(conn: sqlite3.Connection) -> N
     assert second.pulled == []
 
 
-def three_hours() -> FakeSource:
-    spool = FakeSource("a")
+class UnsettledRanges(FakeSource):
+    def pull_range(self, stream: str, start: datetime, end: datetime, *, now: datetime) -> Pull:
+        return replace(super().pull_range(stream, start, end, now=now), settled_until=None)
+
+
+class PositionlessRanges(UnsettledRanges):
+    def pull_range(self, stream: str, start: datetime, end: datetime, *, now: datetime) -> Pull:
+        return replace(super().pull_range(stream, start, end, now=now), position=None)
+
+
+def three_hours(source: type[FakeSource] = FakeSource) -> FakeSource:
+    spool = source("a")
     for capture_id, minute in [("a1", 10), ("a2", 70), ("held", 90), ("a3", 100), ("a4", 130)]:
         spool.add("a", capture_id, minute)
     spool.unsettled.add("held")
@@ -272,20 +284,6 @@ def test_backfill_reports_an_incomplete_chunk_once_and_sets_progress_from_it(
     assert progress.position == spool.positions[1] == f"range:{at(90).isoformat()}"
     assert progress.settled_until == at(90) and progress.advanced_at == at(180)
     assert stored(conn, "a") == ["a1", "a2", "a3", "a4"]
-
-
-def test_backfill_commits_each_chunk_once_and_progress_only_with_the_last(
-    conn: sqlite3.Connection,
-) -> None:
-    spool = three_hours()
-    statements: list[str] = []
-    conn.set_trace_callback(statements.append)
-    run_backfill(conn, spool, [hourly_plan(spool, conn)], clock=lambda: at(180))
-    conn.set_trace_callback(None)
-    commits = [i for i, sql in enumerate(statements) if sql == "COMMIT"]
-    progress_writes = [i for i, sql in enumerate(statements) if "INTO ingest_progress" in sql]
-    assert len(commits) == 3
-    assert len(progress_writes) == 1 and commits[1] < progress_writes[0] < commits[2]
 
 
 def test_backfill_stops_at_an_unavailable_source_and_keeps_committed_chunks(
@@ -384,22 +382,10 @@ def test_ctrl_c_while_reporting_a_finished_stream_is_reported_as_interrupted(
     assert [result.chunks_done for result in run.results] == [3]
 
 
-def test_backfill_without_a_position_reports_that_progress_was_not_sent(
-    conn: sqlite3.Connection,
-) -> None:
-    spool = three_hours()
-    spool.unsettled.clear()
-    spool.range_reports_progress = False
-    (result,) = run_backfill(conn, spool, [hourly_plan(spool, conn)], clock=lambda: at(180)).results
-    assert result.progress is BackfillProgress.NO_POSITION
-    assert get_progress(conn, "a") is None
-
-
 def test_held_back_events_without_a_settled_time_make_the_chunk_incomplete(
     conn: sqlite3.Connection,
 ) -> None:
-    spool = three_hours()
-    spool.range_reports_progress = False
+    spool = three_hours(UnsettledRanges)
     plan = hourly_plan(spool, conn)
     chunks: list[ChunkDone] = []
     (result,) = run_backfill(
@@ -409,6 +395,18 @@ def test_held_back_events_without_a_settled_time_make_the_chunk_incomplete(
     assert [done.incomplete_from for done in chunks] == [None, second.start, None]
     assert result.incomplete == [(second, second.start)]
     assert result.complete_until == second.start
+    assert result.progress is BackfillProgress.SET
+    progress = stored_progress(conn, "a")
+    assert progress.position == spool.positions[1] and progress.settled_until is None
+
+
+def test_backfill_refuses_a_range_pull_without_a_position_to_set_progress_from(
+    conn: sqlite3.Connection,
+) -> None:
+    spool = three_hours(PositionlessRanges)
+    with pytest.raises(ValueError, match="gave no position to set its progress from"):
+        run_backfill(conn, spool, [hourly_plan(spool, conn)], clock=lambda: at(180))
+    assert stored(conn, "a") == ["a1", "a2", "a3"] and get_progress(conn, "a") is None
 
 
 def test_backfill_refuses_two_plans_for_one_stream(conn: sqlite3.Connection) -> None:

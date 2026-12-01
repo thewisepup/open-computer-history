@@ -55,7 +55,7 @@ Review findings ratchet into rules:
 - **S9** Setup and teardown that two modules repeat becomes one context manager
   beside the owner of the resource (`started` in `synthetic/operations.py`).
 - **S10** A threshold constant is named for what it bounds
-  (`VM_STEP_TOLERANCE`, `SLOWDOWN_TOLERANCE`), never as an adjective.
+  (`VM_STEP_TOLERANCE`, `WINDOWED_GROWTH`), never as an adjective.
 - **S11** A name joins a package's `__all__` only when code outside its
   module uses it (tests count); a helper only its own module calls stays
   `_private` (`_within` in `store/paths.py`).
@@ -207,3 +207,10 @@ Review findings ratchet into rules:
 - **H17** A new test never repeats a scenario another layer's test already
   covers: test it once, at the lowest layer that shows it, and test the layer
   above only for what that layer adds.
+- **H18** A unit test never reads the wall clock, really sleeps or draws
+  unseeded randomness: it passes a fixed instant (`now=`, `clock=`) or a fake
+  sleep, pins the CLI's clock with the `pin_now` fixture, or names itself in
+  `NEEDS_THE_REAL_CLOCK` with the reason. **[checked]** in part, in
+  `tests/unit/test_standards.py`: only direct uses written in `tests/unit/`
+  (`datetime.now`, `time.sleep` and the like, called or passed on); a product
+  default left to read the clock, and helpers in `tests/`, are for review.

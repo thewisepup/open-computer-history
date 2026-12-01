@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from socket import gethostname
@@ -10,22 +12,24 @@ from computer_history.cli.db import outdated_note, store_unavailable
 from computer_history.cli.formatting import (
     ago,
     app_name,
+    before_now,
     db_size,
     duration,
     finding_lines,
     human_size,
-    lag,
     local_midnight,
+    plural,
     printable,
     when,
 )
 from computer_history.cli.sources import AW_CHECK_TIMEOUT_SECONDS
+from computer_history.cli.status_json import status_document
 from computer_history.sources import (
     ActivityWatch,
     AWClient,
     CaptureHealth,
+    HealthFile,
     IngestHealth,
-    health_path,
     resolve_spool_path,
 )
 from computer_history.sources.capture_spool import (
@@ -43,6 +47,7 @@ from computer_history.stable import (
     AgentStatus,
     BackupInventory,
     UpdateAction,
+    UpdateLogEntry,
     stable_layout,
     version_name,
 )
@@ -58,6 +63,7 @@ from computer_history.status import (
 from computer_history.store import (
     MIN_GAP_SECONDS,
     STATUS_WINDOW,
+    Gap,
     OpenedStore,
     Profile,
     Purpose,
@@ -66,9 +72,10 @@ from computer_history.store import (
     default_db_path,
     open_store,
 )
-from computer_history.watchdog import REOPEN_LIMIT, Finding, Reason, Verdict, watchdog_state_path
+from computer_history.watchdog import REOPEN_LIMIT, Finding, Reason, watchdog_state_path
 
 MAX_GAPS_SHOWN = 10
+LIVE_CHECKS_TITLE = "Watchdog checks (run now, nothing notified):"
 MAX_APP_PAIRS_SHOWN = 3
 
 
@@ -90,6 +97,12 @@ def cmd_status(args: argparse.Namespace) -> int:
             hostname=gethostname(),
             day_start=local_midnight(now),
         )
+    if args.json:
+        document = status_document(
+            store, report, aw_url=args.aw_url, spool=spool_path, profile=args.profile, now=now
+        )
+        print(json.dumps(document, indent=2, ensure_ascii=False))
+        return _exit_code(store, report.store)
     code = _print_store(store, report, args.aw_url, spool_path, now)
     print()
     _print_backups(report.backups, report.backups_overdue, now)
@@ -107,59 +120,54 @@ def _print_store(
 ) -> int:
     db_path = store.path
     assessment = report.assessment
-    banner, ingest_line = _ingest(
-        assessment.health, assessment.health_error, assessment.backend, db_path, now
-    )
-    if banner is not None:
-        print(banner)
+    ingest_banner, ingest_line = _ingest(assessment.health, assessment.health_error, db_path, now)
+    aw_banner, aw_line = _activitywatch(assessment.activitywatch, assessment.aw_sources, aw_url)
+    banners = [banner for banner in (ingest_banner, aw_banner) if banner is not None]
+    if banners:
+        print("\n".join(banners))
         print()
-    aw_line = _activitywatch(assessment.activitywatch, assessment.aw_sources, aw_url)
-    aw_line += "\n" + ingest_line
-
     if store.state is StoreState.MISSING:
         print(f"Database:      {db_path} (not created yet; run `computer-history ingest`)")
-        print(aw_line)
-        return 0
-    if store.state in (StoreState.BUSY, StoreState.UNREADABLE):
-        print(aw_line)
-        return store_unavailable(store)
-    print(f"Database:      {db_path} ({db_size(db_path)}, schema v{store.version})")
+    elif store.state not in (StoreState.BUSY, StoreState.UNREADABLE):
+        print(f"Database:      {db_path} ({db_size(db_path)}, schema v{store.version})")
     print(aw_line)
+    print(ingest_line)
     if store.state is StoreState.OUTDATED:
         print(f"  note: {outdated_note(store)}. No store details until then.")
-        return 0
+    print()
+    print(LIVE_CHECKS_TITLE)
+    for line in finding_lines(assessment.findings, now):
+        print(line)
     details = report.store
-    if details is None:
-        return store_unavailable(store)
-    print()
-    _print_sources(details.sources, now)
-    print()
-    _print_gaps(details)
-    print()
-    _print_agent(details.capture, assessment.capture_agent, spool_path, now)
-    print()
-    _print_screenshots(details.screenshots, now)
-    print()
-    _print_counts(details.counts)
-    return 0
-
-
-def _activitywatch(found: Finding, streams: tuple[str, ...] | None, aw_url: str) -> str:
-    if found.reason is Reason.UNREACHABLE:
-        print(f"!! ActivityWatch is UNREACHABLE at {aw_url}: nothing new can be ingested.")
-        print(f"!! {found.detail}")
+    if details is not None:
         print()
-        return f"ActivityWatch: no  ({aw_url})"
+        _print_sources(details.sources, now)
+        print()
+        _print_gaps(details)
+        print()
+        _print_agent(details.capture, spool_path, now)
+        print()
+        _print_screenshots(details.screenshots, now)
+        print()
+        _print_counts(details.counts)
+    return _exit_code(store, details)
+
+
+def _exit_code(store: OpenedStore, details: StoreDetails | None) -> int:
+    """0 unless the database exists but cannot be read, when it prints why and returns 1."""
+    if details is not None or store.state in (StoreState.MISSING, StoreState.OUTDATED):
+        return 0
+    return store_unavailable(store)
+
+
+def _activitywatch(
+    found: Finding, streams: tuple[str, ...] | None, aw_url: str
+) -> tuple[str | None, str]:
+    if found.reason is Reason.UNREACHABLE:
+        banner = f"!! ActivityWatch is UNREACHABLE at {aw_url}: nothing new can be ingested."
+        return banner, f"ActivityWatch: {aw_url}"
     names = ", ".join(streams or []) or "none of window/AFK/web"
-    line = f"ActivityWatch: yes ({aw_url}; sources: {names})"
-    if found.verdict is Verdict.PROBLEM:
-        line += f"; {_verdict(found)}"
-    return line
-
-
-def _verdict(found: Finding) -> str:
-    detail = f" ({found.detail})" if found.detail else ""
-    return f"{found.verdict.value}: {found.reason.value}{detail}"
+    return None, f"ActivityWatch: {aw_url} (sources: {names})"
 
 
 def _print_install(install: InstallDetails, profile: Profile, now: datetime) -> None:
@@ -176,10 +184,8 @@ def _print_install(install: InstallDetails, profile: Profile, now: datetime) -> 
     else:
         built = version_name(agent.built_from)
         print(f"  agent         built from {built}, installed {ago(agent.installed_at, now)}")
-    fallback = install.agent_fallback
-    if fallback is not None:
-        moved = f"{fallback.from_version} -> {fallback.to_version}"
-        print(f"                fell back {moved}, {ago(fallback.at, now)}: {fallback.reason}")
+    if install.agent_fallback is not None:
+        print(f"                {_update_entry(install.agent_fallback, now, fell_back=True)}")
     print(f"  last update   {_last_update(install, now)}")
 
 
@@ -189,10 +195,13 @@ def _last_update(install: InstallDetails, now: datetime) -> str:
     entry = install.last_update
     if entry is None:
         return "none yet"
-    moved = f"{entry.from_version} -> {entry.to_version}"
-    if entry.action is UpdateAction.FELL_BACK:
-        return f"fell back {moved}, {ago(entry.at, now)}: {entry.reason}"
-    return f"{entry.action.value} {moved}, {ago(entry.at, now)}"
+    return _update_entry(entry, now, fell_back=entry.action is UpdateAction.FELL_BACK)
+
+
+def _update_entry(entry: UpdateLogEntry, now: datetime, *, fell_back: bool) -> str:
+    shown = "fell back" if fell_back else entry.action.value
+    line = f"{shown} {entry.from_version} -> {entry.to_version}, {ago(entry.at, now)}"
+    return f"{line}: {entry.reason}" if fell_back else line
 
 
 def _print_launch_agents(statuses: list[AgentStatus] | None, error: str | None) -> None:
@@ -265,7 +274,7 @@ def _print_watchdog(saved: SavedWatchdog, now: datetime) -> None:
     reopens = saved.reopens
     if reopens:
         print(
-            f"  reopened       ActivityWatch {len(reopens)} time{'' if len(reopens) == 1 else 's'}"
+            f"  reopened       ActivityWatch {len(reopens)} {plural('time', len(reopens))}"
             f" in the last hour (at most {REOPEN_LIMIT})"
         )
     for error in state.errors:
@@ -278,24 +287,13 @@ def _print_watchdog(saved: SavedWatchdog, now: datetime) -> None:
 
 
 def _ingest(
-    health: IngestHealth | None,
-    error: str | None,
-    backend: Finding,
-    db_path: Path,
-    now: datetime,
+    health: IngestHealth | None, error: str | None, db_path: Path, now: datetime
 ) -> tuple[str | None, str]:
     if error is not None:
-        return None, f"Ingest:        cannot read {health_path(db_path)}: {error}"
+        return None, f"Ingest:        cannot read {HealthFile.beside(db_path).path}: {error}"
     if health is None:
         return None, "Ingest:        no `ingest --watch` has reported yet"
     line = f"Ingest:        {_ingest_state(health)}, last cycle {ago(health.cycle_at, now)}"
-    if backend.verdict is Verdict.PROBLEM:
-        line += (
-            f"; NOT REPORTING for {duration((now - health.cycle_at).total_seconds())}"
-            " (is `ingest --watch` running?)"
-        )
-    elif backend.verdict is Verdict.UNKNOWN:
-        line += f"; {_verdict(backend)}"
     if not health.consecutive_failures:
         return None, line
     last = "never" if health.last_success_at is None else ago(health.last_success_at, now)
@@ -333,7 +331,7 @@ def _freshness(summary: SourceSummary, now: datetime) -> str:
         return "never ingested"
     if summary.settled_until is None:
         return f"progress moved {duration((now - summary.advanced_at).total_seconds())} ago"
-    return lag(now - summary.settled_until)
+    return before_now(now - summary.settled_until, " behind now")
 
 
 def _print_gaps(details: StoreDetails) -> None:
@@ -358,16 +356,7 @@ def _print_gaps(details: StoreDetails) -> None:
         if not checked.checkable:
             print(f"  {source}: no settled span to check yet")
             continue
-        start, gaps = checked.span[0], checked.gaps
-        if not gaps:
-            print(f"  {source}: no gaps since {when(start)}")
-        for gap in gaps[:MAX_GAPS_SHOWN]:
-            print(
-                f"  warning: no {source} coverage from {when(gap.start)} to"
-                f" {when(gap.end)} ({duration(gap.seconds)})"
-            )
-        if len(gaps) > MAX_GAPS_SHOWN:
-            print(f"  warning: ... and {len(gaps) - MAX_GAPS_SHOWN} more {source} gaps")
+        _print_gap_list(source, checked.span[0], [(gap, "") for gap in checked.gaps])
 
 
 def _print_capture_gaps(checked: CaptureGaps) -> None:
@@ -380,26 +369,30 @@ def _print_capture_gaps(checked: CaptureGaps) -> None:
         f" aw-afk shows you active, no record within {duration(CAPTURE_TOLERANCE.total_seconds())},"
         " not paused or asleep):"
     )
-    gaps = checked.gaps
+    gaps = [(gap, f", {cause.value}") for gap, cause in checked.gaps]
+    _print_gap_list(WINDOW_TEXT_SOURCE, coverage.start, gaps)
+
+
+def _print_gap_list(source: str, start: datetime, gaps: Sequence[tuple[Gap, str]]) -> None:
+    """Each gap up to the first few, with what follows it on its line, then how many more."""
     if not gaps:
-        print(f"  {WINDOW_TEXT_SOURCE}: no gaps since {when(coverage.start)}")
+        print(f"  {source}: no gaps since {when(start)}")
     for gap, cause in gaps[:MAX_GAPS_SHOWN]:
         print(
-            f"  warning: no {WINDOW_TEXT_SOURCE} coverage from {when(gap.start)} to {when(gap.end)}"
-            f" ({duration(gap.seconds)}), {cause.value}"
+            f"  warning: no {source} coverage from {when(gap.start)} to {when(gap.end)}"
+            f" ({duration(gap.seconds)}){cause}"
         )
     if len(gaps) > MAX_GAPS_SHOWN:
-        print(f"  warning: ... and {len(gaps) - MAX_GAPS_SHOWN} more {WINDOW_TEXT_SOURCE} gaps")
+        print(f"  warning: ... and {len(gaps) - MAX_GAPS_SHOWN} more {source} gaps")
 
 
-def _print_agent(health: CaptureHealth, found: Finding, spool_path: Path, now: datetime) -> None:
+def _print_agent(health: CaptureHealth, spool_path: Path, now: datetime) -> None:
     if not health.reported:
         print(f"Capture agent: has not reported yet (no {WINDOW_TEXT_SOURCE} records stored)")
         print(f"  spool         {_spool(health, spool_path, now)}")
         return
     print("Capture agent:")
     print(f"  last capture  {ago(health.last_capture, now)}")
-    print(f"  alive         {_alive(found, now)}")
     print(f"  spool         {_spool(health, spool_path, now)}")
     t = health.today
     print(
@@ -433,35 +426,13 @@ def _print_agreement(health: CaptureHealth) -> None:
         print(f"                {n:,} x {app_name(captured)} -> {app_name(seen)}")
 
 
-def _alive(found: Finding, now: datetime) -> str:
-    last = ago(found.last_seen, now)
-    match found.reason:
-        case Reason.RECORDING:
-            return f"yes (last record {last})"
-        case Reason.SILENT:
-            return f"NO: no record since {last}, although aw-afk shows you active since then"
-        case Reason.PAUSED:
-            return f"paused, so no records are expected (last record {last})"
-        case Reason.AFK:
-            return (
-                f"cannot tell: no record since {last}, and aw-afk does not show you active since"
-                " then"
-            )
-        case Reason.RESUMED:
-            return f"cannot tell: no record since {last}, watched only since the watchdog resumed"
-        case _:
-            return _verdict(found)
-
-
 def _spool(health: CaptureHealth, spool_path: Path, now: datetime) -> str:
     spool = health.spool
     if spool is None:
         return f"cannot be inspected: {health.spool_error}"
-    waiting = f"{spool.waiting:,} finished file{'' if spool.waiting == 1 else 's'} waiting"
+    waiting = f"{spool.waiting:,} finished {plural('file', spool.waiting)} waiting"
     if spool.oldest_finished_at is not None:
-        age = (now - spool.oldest_finished_at).total_seconds()
-        oldest = duration(age) if age >= 0 else f"{duration(-age)} ahead of now"
-        waiting += f" (oldest {oldest})"
+        waiting += f" (oldest {before_now(now - spool.oldest_finished_at)})"
     return f"{waiting}, {spool.unreadable:,} in {UNREADABLE_FOLDER}/  ({spool_path})"
 
 

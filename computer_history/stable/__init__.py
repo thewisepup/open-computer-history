@@ -9,14 +9,14 @@
         +-- gate.py           the release gate: the checks a main commit must pass
         |                     (the capture agent's among them), and the walk to the
         |                     newest one that does
-        +-- versions.py       build a commit into its marked version folder, noting what
-        |                     its backend reads, and point current at it, undoing it all
-        |                     on failure; the pointers; a name that is not a short commit
-        |                     hash is refused before any folder is touched
+        +-- versions.py       build a commit into its marked version folder and point
+        |                     current at it, undoing it all on failure; the pointers; a
+        |                     name that is not a short commit hash is refused before any
+        |                     folder is touched
         +-- capture_agent.py  the installed agent's record, the agent app a version
         |                     folder carries (built when its source changed, else
-        |                     copied), the installed app kept in the old version before
-        |                     a swap, and whether rollback must move the agent back
+        |                     copied), and the installed app kept in the old version
+        |                     before a swap
         +-- launch_agents.py  the plists (kept running, run every minute, run daily or
         |                     once at login: the backend, the backup, the watchdog and
         |                     ActivityWatch), loading, stopping, starting and removing
@@ -30,9 +30,9 @@
         |             for the backend's first ok cycle with spool deletion held, swap
         |             in a changed capture agent and wait for its first record, and
         |             fall back on its own) and rollback (current and previous swapped,
-        |             the agent moved back when needed), one module per stage
-        +-- update_log.py  one line per update, fallback, agent fallback, rollback and
-                           agent move, read by status, which skips actions it doesn't know
+        |             the backend only), one module per stage
+        +-- update_log.py  one line per update, fallback, agent fallback and rollback,
+                           read by status, which skips actions it doesn't know
 
     backups.py        the daily backup (seven kept) and the pre-update one beside the
                       database, the inventory status shows, and restore, which stops
@@ -61,6 +61,7 @@ from computer_history.stable.backups import (
     BackupFailed,
     BackupInventory,
     DailyOutcome,
+    KeptBackup,
     RestoreFailed,
     backup_inventory,
     daily_backup_path,
@@ -73,7 +74,7 @@ from computer_history.stable.capture_agent import (
     installed_agent,
     record_installed_agent,
 )
-from computer_history.stable.gate import RELEASE_GATE
+from computer_history.stable.gate import RELEASE_GATE, GateVerdict
 from computer_history.stable.install import InstallFailed, install, uninstall
 from computer_history.stable.install_lock import InstallBusy, holding_install_lock
 from computer_history.stable.launch_agents import (
@@ -110,6 +111,7 @@ from computer_history.stable.updates import (
     AGENT_WAIT_SECONDS,
     FIRST_CYCLE_WAIT_SECONDS,
     AgentCheck,
+    NewestSeen,
     RollbackFailed,
     UpdateFailed,
     UpdateReport,
@@ -153,13 +155,16 @@ __all__ = [
     "BackupFailed",
     "BackupInventory",
     "DailyOutcome",
+    "GateVerdict",
     "GuardFailed",
     "InstallBusy",
     "InstallFailed",
     "InstalledAgent",
     "InstalledVersion",
+    "KeptBackup",
     "LaunchAgent",
     "Layout",
+    "NewestSeen",
     "RestoreFailed",
     "RollbackFailed",
     "Schedule",

@@ -6,12 +6,14 @@ earliest stage it fits; move it later when it outgrows that stage.
 | Stage | Runs | Budget | Holds |
 |---|---|---|---|
 | Pre-commit hook (`.githooks/pre-commit`) | on every commit, on your machine | seconds; nothing enforces it. A slow unit test is made faster; a test that builds a dataset goes in `tests/data/` | gitleaks on the staged changes, ruff check and format, `pytest -n 4 tests/unit`, pyright. Beside it, `.githooks/commit-msg` refuses a ticket or milestone prefix on the subject |
-| Pull request CI (`.github/workflows/ci.yml`) | on every pull request and push to `main` | about 20 min per job | `lint`: ruff check and ruff format --check. `unit`: `pytest -n auto tests/unit`, with its temporary files on tmpfs (`/dev/shm`). `data`: `pytest -n auto --dist worksteal tests/data`, one pytest-xdist worker per core. `poc`: the POC suite (`python -m unittest`). `secrets`: gitleaks on the history. `typecheck`: pyright (`computer_history` strict, `tests` standard). `perf`: the performance gate on day and month datasets, its scratch on tmpfs. `changes`: decides which of the others a pull request's diff reaches (see below). `macos-capture-agent-tests`: the Swift tests and a release build of the app bundle, signed ad hoc. `macos-capture-agent-e2e`: the end-to-end check through the real agent |
-| Nightly (`.github/workflows/nightly.yml`) | once a day, and on demand | hours | `perf`: the gate on year and heavy-year datasets, and wall-clock benchmarks. |
+| Pull request CI (`.github/workflows/ci.yml`) | on every pull request and push to `main` | about 20 min per job | `lint`: ruff check and ruff format --check. `unit`: `pytest -n auto tests/unit`, with its temporary files on tmpfs (`/dev/shm`). `data`: `pytest -n auto --dist worksteal tests/data`, one pytest-xdist worker per core. `poc`: the POC suite (`python -m unittest`). `secrets`: gitleaks on the history. `typecheck`: pyright (`computer_history` strict, `tests` standard). `perf`: the performance gate on day and month datasets (the CLI README's `dev perf` section), its scratch on tmpfs. `changes`: decides which of the others a pull request's diff reaches (see below). `macos-capture-agent-tests`: the Swift tests and a release build of the app bundle, signed ad hoc. `macos-capture-agent-e2e`: the end-to-end check through the real agent |
+| Nightly (`.github/workflows/nightly.yml`) | once a day, and on demand | hours | `perf`: the gate on year and heavy-year datasets. |
 
 `main` requires `lint`, `unit`, `data`, `poc`, `secrets`, `macos-capture-agent-tests` and `macos-capture-agent-e2e` to pass before a merge.
 `typecheck` is required on pull requests too; the release gate leaves it out.
 Push to `main` reruns pull request CI; there is no separate main-only stage.
+`scripts/check-changed` (AGENTS.md, "Setup and checks") is a helper for
+while you work, not a stage: it gates nothing.
 
 ## Skipping what a pull request can't reach
 
@@ -84,6 +86,6 @@ that comment are redacted, cut to 40 lines and put in a code block.
 - **Pull request CI** holds everything that must pass before a merge and fits
   its budget. A check here is a merge gate, so it must give the same answer on
   every run.
-- **Nightly** holds what is too slow for a pull request, measures wall-clock
-  time, or needs a platform build that rarely changes. It reports and never
+- **Nightly** holds what is too slow for a pull request, or needs a platform
+  build that rarely changes. It reports and never
   blocks a merge.

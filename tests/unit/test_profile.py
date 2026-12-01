@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from aw_http import served_over_http
-from cli_output import RunCli
+from cli_output import PinNow, RunCli
 from fake_aw import FakeAW
 
 from computer_history.cli import dev as cli_dev
@@ -147,9 +147,13 @@ def test_stable_is_not_walled_off_from_its_own_folder(run: RunCli, live: Path) -
 
 
 def test_dev_ingests_activitywatch_into_its_own_database(
-    run: RunCli, live: Path, dev: Path, checkout: Path
+    run: RunCli,
+    live: Path,
+    dev: Path,
+    checkout: Path,
+    pin_now: PinNow,
 ) -> None:
-    now = datetime.now(UTC)
+    now = pin_now(datetime(2026, 11, 17, 12, 0, tzinfo=UTC))
     aw = FakeAW({WINDOW_BUCKET: "currentwindow"}, t0=now - timedelta(minutes=60))
     aw.add(WINDOW_BUCKET, 0, 600, {"app": "Code", "title": "cli.py"})
 

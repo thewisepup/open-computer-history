@@ -6,6 +6,7 @@ import sys
 from functools import partial
 from pathlib import Path
 
+from computer_history.cli import formatting
 from computer_history.cli.db import db_busy_hint, store_unavailable
 from computer_history.cli.sources import source_failed, unavailable_on
 from computer_history.host import Host, HostError
@@ -18,16 +19,13 @@ from computer_history.sources import (
     CycleSummary,
     FailureKind,
     FailureStreak,
-    IngestHealth,
+    HealthFile,
     IngestOutcome,
     StreakAlert,
     StreamFailure,
-    health_path,
     poll,
-    read_health,
     resolve_spool_path,
     watch,
-    write_health,
 )
 from computer_history.store import Purpose, SpoolHold, open_store
 
@@ -47,12 +45,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         return store_unavailable(store)
     with store:
         if args.watch:
-            health = health_path(db_path)
-            streak = FailureStreak(
-                save=partial(write_health, health),
-                notify=partial(_notify, args.host),
-                health=_saved(health),
-            )
+            streak = FailureStreak(HealthFile.beside(db_path), notify=partial(_notify, args.host))
             log.info(
                 "watching (Ctrl-C to stop)",
                 extra={
@@ -69,12 +62,13 @@ def cmd_ingest(args: argparse.Namespace) -> int:
                     conn,
                     sources,
                     report=CycleReporter(cycle_line, streak=streak),
+                    clock=formatting.utc_now,
                     hold=hold,
                 )
             except KeyboardInterrupt:
                 log.info("stopped")
             return 0
-        summary = poll(conn, sources)
+        summary = poll(conn, sources, now=formatting.utc_now())
     CycleReporter(cycle_line, shown=True)(summary)
     code = _print_summary(summary, f"{args.aw_url} and {spool_path}", db_path)
     if hold.active:
@@ -87,14 +81,6 @@ def _notify(host: Host, alert: StreakAlert) -> None:
         host.notify(alert.message)
     except HostError as exc:
         log.warning("notification not shown", extra={"error": str(exc)})
-
-
-def _saved(path: Path) -> IngestHealth | None:
-    try:
-        return read_health(path)
-    except (OSError, ValueError) as exc:
-        log.warning("ingest health unreadable, starting afresh", extra={"error": str(exc)})
-        return None
 
 
 def cycle_line(summary: CycleSummary) -> str:

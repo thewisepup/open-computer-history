@@ -75,7 +75,7 @@ What an update does on its own when the new version's backend crashes, fails its
 _Avoid_: Revert, auto-rollback
 
 **Rollback**:
-Switching `current` to the previous version by hand, keeping the version left as previous; no network and no backup restored. It is refused when the database's schema is newer than the previous version can open, until its pre-update backup is restored.
+Switching `current` to the previous version by hand, keeping the version left as previous; no network, no backup restored, and the capture agent left as it is. It is refused when the database's schema is newer than the previous version can open, until its pre-update backup is restored.
 _Avoid_: Downgrade, revert
 
 **Installed agent**:
@@ -87,7 +87,7 @@ Update installing a changed capture agent's app from the new version folder over
 _Avoid_: Agent deploy, agent rollback (rollback is the command)
 
 **Update log**:
-`update-log.jsonl` in the live folder, one line per update, fallback, agent fallback, rollback and agent moved by rollback; an `updated` line carries the capture agent's outcome, and `status` shows the last one that moved `current` and whose action it knows, and the last agent fallback until a later update installs or keeps an agent or a rollback moves it.
+`update-log.jsonl` in the live folder, one line per update, fallback, agent fallback and rollback; an `updated` line carries the capture agent's outcome, and `status` shows the last one that moved `current` and whose action it knows, and the last agent fallback until a later update installs or keeps an agent (or an older version's `agent rolled back` line, which this version still reads but never writes).
 _Avoid_: Changelog, audit log
 
 **Spool hold**:
@@ -278,6 +278,22 @@ _Avoid_: Reclassify, refresh
 The one-time re-label of every uncorrected block when the user adds their first work type.
 _Avoid_: Backfill
 
+**Spend cap**:
+The most the classifier may spend on the model: $20 a calendar month, with a $2 limit on any one day. At either limit classification stops until the next day or month; nothing already labelled is lost.
+_Avoid_: Budget (the planned spend), quota, rate limit
+
+**Labelled window**:
+A classification window carrying the project and work type a person checked by hand, used to score models against. Real labelled windows come from the user's own history; synthetic ones are written for other kinds of work and audited.
+_Avoid_: Gold, golden set, ground truth (the manifest is a synthetic dataset's truth)
+
+**Planted check**:
+A deliberately wrong suggested label hidden among labelled windows under review, to measure whether the reviewer is catching mistakes or only accepting.
+_Avoid_: Honeypot, trap, canary
+
+**Hidden project**:
+A real project left out of the list a model is given during an eval, so its windows test whether the model says no listed project fits.
+_Avoid_: Held-out project, unknown project
+
 ### Review
 
 **Weekly review**:
@@ -351,5 +367,5 @@ One deterministic measure of the SQLite work an operation does: statements run, 
 _Avoid_: Metric, timing, benchmark
 
 **Baseline**:
-The committed cost counters per operation and dataset that the performance gate compares against. It changes only on purpose, with the reason in the pull request.
+The committed cost counters per operation and dataset that the performance gate compares against (`computer_history/cli/README.md`, `dev perf`). It changes only on purpose, with the reason in the pull request.
 _Avoid_: Budget, threshold

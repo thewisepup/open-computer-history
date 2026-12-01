@@ -9,27 +9,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from cli_output import RunCli, after_profile_line, run_here
+from cli_output import PinNow, RunCli, after_profile_line, live_check, run_here
 from db_states import SUPPORTED, newer_db, outdated_db, user_version, write_locked
 from fake_aw import FakeAW
 from projectors import no_signal
 
-import computer_history
 from computer_history import cli
 from computer_history.cli import backfill as cli_backfill
 from computer_history.cli import formatting
 from computer_history.cli import ingest as cli_ingest
 from computer_history.cli import status as cli_status
-from computer_history.sources import (
-    POLL_INTERVAL_SECONDS,
-    CycleReporter,
-    FailureKind,
-    StreamFailure,
-    cycle_report,
-    poll,
-    watch,
-)
-from computer_history.sources.activitywatch import AFK_SOURCE, WINDOW_SOURCE, ActivityWatch, AWError
+from computer_history.sources import CycleSummary, FailureKind, IngestOutcome, StreamFailure
+from computer_history.sources.activitywatch import AFK_SOURCE, WINDOW_SOURCE, AWError
 from computer_history.sources.capture_spool import RECORD_KINDS, SPOOL_VERSION
 from computer_history.store import (
     DB_ENV_VAR,
@@ -39,10 +30,13 @@ from computer_history.store import (
     insert_observations,
     table_counts,
 )
+from computer_history.watchdog import Check
 
 WINDOW_BUCKET = "aw-watcher-window_test-host.local"
 AFK_BUCKET = "aw-watcher-afk_test-host.local"
 UNREACHABLE = "ActivityWatch unreachable at http://127.0.0.1:5600/api/0: [Errno 61] refused"
+HTTP_500 = "ActivityWatch HTTP 500 for /events"
+NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
 
 
 def seeded_aw(now: datetime) -> FakeAW:
@@ -65,6 +59,11 @@ class DownAW(FakeAW):
         raise AWError(UNREACHABLE)
 
 
+@pytest.fixture(autouse=True)
+def fixed_now(pin_now: PinNow) -> None:
+    pin_now(NOW)
+
+
 @pytest.fixture
 def use_aw(monkeypatch: pytest.MonkeyPatch):
     def install(fake: FakeAW) -> FakeAW:
@@ -83,10 +82,6 @@ def counts_in(db_path: Path) -> dict[str, int]:
         conn.close()
 
 
-def test_package_imports() -> None:
-    assert computer_history.__name__ == "computer_history"
-
-
 def test_help_lists_commands(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         cli.main(["--help"])
@@ -97,12 +92,8 @@ def test_help_lists_commands(capsys: pytest.CaptureFixture[str]) -> None:
     assert "--db-path" in out
 
 
-def test_every_command_has_a_handler() -> None:
-    assert set(cli.HANDLERS) == set(cli.COMMANDS)
-
-
 def test_ingest_writes_rows_and_prints_counts(run: RunCli, use_aw, db_path: Path) -> None:
-    use_aw(seeded_aw(datetime.now(UTC)))
+    use_aw(seeded_aw(NOW))
     code, out, _ = run_here(run, "--db-path", str(db_path), "ingest")
     assert code == 0
     assert str(db_path) in out
@@ -117,7 +108,7 @@ def test_ingest_writes_rows_and_prints_counts(run: RunCli, use_aw, db_path: Path
 def test_ingest_honors_db_env_var_and_flag_after_subcommand(
     run: RunCli, use_aw, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    use_aw(seeded_aw(datetime.now(UTC)))
+    use_aw(seeded_aw(NOW))
     env_db, flag_db = tmp_path / "env.db", tmp_path / "flag.db"
     monkeypatch.setenv(DB_ENV_VAR, str(env_db))
     assert run_here(run, "ingest")[0] == 0
@@ -142,86 +133,42 @@ def test_ingest_with_aw_down_fails_cleanly(run: RunCli, use_aw, db_path: Path) -
     assert "Traceback" not in err + out
 
 
-def poll_aw(conn: sqlite3.Connection, fake: FakeAW, *, now: datetime | None = None):
-    return poll(conn, [ActivityWatch(fake)], now=now)
-
-
-def test_poll_returns_outcomes(conn: sqlite3.Connection) -> None:
-    now = datetime.now(UTC)
-    summary = poll_aw(conn, seeded_aw(now), now=now)
-    assert summary.ok
-    assert summary.at == now
-    assert set(summary.outcomes) == {AFK_SOURCE, WINDOW_SOURCE}
-    assert summary.outcomes[WINDOW_SOURCE].inserted == 1
-    assert "aw-window +1 (0 dup, 1 held)" in cli_ingest.cycle_line(summary)
-
-
-def test_poll_reports_aw_errors(conn: sqlite3.Connection) -> None:
-    summary = poll_aw(conn, DownAW())
-    assert not summary.ok
-    assert summary.outcomes == {}
-    assert summary.failures == (StreamFailure(None, UNREACHABLE, FailureKind.SOURCE),)
-    assert cli_ingest.cycle_line(summary) == f"ingest failed: {UNREACHABLE}"
-
-
-def test_poll_reports_aw_errors_mid_pull(conn: sqlite3.Connection) -> None:
-    class BrokenEvents(FakeAW):
-        def get_events(self, bucket_id: str, **kwargs: Any) -> list[dict[str, Any]]:
-            raise AWError("ActivityWatch HTTP 500 for /events")
-
-    summary = poll_aw(conn, BrokenEvents({WINDOW_BUCKET: "currentwindow"}))
-    assert [f.error for f in summary.failures] == ["ActivityWatch HTTP 500 for /events"]
-    assert table_counts(conn)["observations"] == 0
-
-
-def test_watch_survives_aw_outage_and_logs_each_cycle(
-    conn: sqlite3.Connection, caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level(logging.INFO)
-    healthy = seeded_aw(datetime.now(UTC))
-
-    class FlakyAW(FakeAW):
-        calls = 0
-
-        def get_buckets(self) -> dict[str, dict[str, Any]]:
-            FlakyAW.calls += 1
-            if FlakyAW.calls == 1:
-                raise AWError(UNREACHABLE)
-            return healthy.get_buckets()
-
-    flaky = FlakyAW({})
-    flaky.buckets, flaky.events = healthy.buckets, healthy.events
-    sleeps: list[float] = []
-
-    def fake_sleep(seconds: float) -> None:
-        sleeps.append(seconds)
-        if len(sleeps) == 2:
-            raise KeyboardInterrupt
-
-    with pytest.raises(KeyboardInterrupt):
-        watch(
-            conn,
-            [ActivityWatch(flaky)],
-            report=CycleReporter(cli_ingest.cycle_line),
-            interval=POLL_INTERVAL_SECONDS,
-            sleep=fake_sleep,
-        )
-
-    assert len(sleeps) == 2
-    assert all(0 <= s <= POLL_INTERVAL_SECONDS for s in sleeps)
-    failed, succeeded = [r for r in caplog.records if r.name == cycle_report.__name__]
-    assert failed.levelno == logging.ERROR
-    assert UNREACHABLE in failed.getMessage()
-    assert vars(failed)["retry_s"] == POLL_INTERVAL_SECONDS
-    assert succeeded.levelno == logging.INFO
-    assert "aw-window +1" in succeeded.getMessage()
-    assert table_counts(conn)["observations"] == 2
+@pytest.mark.parametrize(
+    ("summary", "line"),
+    [
+        (
+            CycleSummary(
+                NOW,
+                {
+                    WINDOW_SOURCE: IngestOutcome(1, 0, 1, None),
+                    "ax-text": IngestOutcome(2, 3, 0, None, rejected=4),
+                },
+            ),
+            "aw-window +1 (0 dup, 1 held); ax-text +2 (3 dup, 0 held, rejected 4)",
+        ),
+        (
+            CycleSummary(NOW, failures=(StreamFailure(None, UNREACHABLE, FailureKind.SOURCE),)),
+            f"ingest failed: {UNREACHABLE}",
+        ),
+        (
+            CycleSummary(
+                NOW,
+                {AFK_SOURCE: IngestOutcome(1, 0, 1, None)},
+                (StreamFailure(WINDOW_SOURCE, HTTP_500, FailureKind.SOURCE),),
+            ),
+            f"aw-afk +1 (0 dup, 1 held); then ingest failed on aw-window: {HTTP_500}",
+        ),
+    ],
+    ids=["ok", "nothing-read", "partly-read"],
+)
+def test_cycle_line_lists_each_stream_then_what_failed(summary: CycleSummary, line: str) -> None:
+    assert cli_ingest.cycle_line(summary) == line
 
 
 class HalfBrokenAW(FakeAW):
     def get_events(self, bucket_id: str, **kwargs: Any) -> list[dict[str, Any]]:
         if bucket_id == WINDOW_BUCKET:
-            raise AWError("ActivityWatch HTTP 500 for /events")
+            raise AWError(HTTP_500)
         return super().get_events(bucket_id, **kwargs)
 
 
@@ -232,98 +179,22 @@ def half_broken_aw(now: datetime) -> HalfBrokenAW:
     return fake
 
 
-def test_poll_keeps_outcomes_committed_before_a_failure(conn: sqlite3.Connection) -> None:
-    summary = poll_aw(conn, half_broken_aw(datetime.now(UTC)))
-    assert not summary.ok
-    assert list(summary.outcomes) == [AFK_SOURCE]
-    assert [f.stream for f in summary.failures] == [WINDOW_SOURCE]
-    assert cli_ingest.cycle_line(summary) == (
-        "aw-afk +1 (0 dup, 1 held); "
-        "then ingest failed on aw-window: ActivityWatch HTTP 500 for /events"
-    )
-    assert table_counts(conn)["observations"] == 1
-
-
 def test_ingest_prints_partial_progress_then_fails(run: RunCli, use_aw, db_path: Path) -> None:
-    use_aw(half_broken_aw(datetime.now(UTC)))
+    use_aw(half_broken_aw(NOW))
     code, out, err = run_here(run, "--db-path", str(db_path), "ingest")
     assert code == 1
     assert re.search(r"aw-afk\s+inserted\s+1", out)
     assert "aw-window" not in out
-    assert "error on aw-window: ActivityWatch HTTP 500 for /events" in err
+    assert f"error on aw-window: {HTTP_500}" in err
     assert "cycle failed" not in err
     assert counts_in(db_path)["observations"] == 1
-
-
-def test_poll_survives_a_locked_database(db_path: Path) -> None:
-    conn, locker = connect(db_path), connect(db_path)
-    try:
-        conn.execute("PRAGMA busy_timeout = 50")
-        locker.execute("BEGIN IMMEDIATE")
-        aw = seeded_aw(datetime.now(UTC))
-        summary = poll_aw(conn, aw)
-        assert summary.failures == (
-            StreamFailure(AFK_SOURCE, "database is locked", FailureKind.DATABASE_BUSY),
-        )
-        assert cli_ingest.cycle_line(summary) == (
-            "ingest failed on aw-afk: database error: database is locked"
-        )
-        locker.execute("ROLLBACK")
-        assert poll_aw(conn, aw).ok
-        assert table_counts(conn)["observations"] == 2
-    finally:
-        conn.close()
-        locker.close()
-
-
-def test_watch_survives_a_locked_database_and_logs_the_real_delay(
-    db_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level(logging.INFO)
-    conn, locker = connect(db_path), connect(db_path)
-    conn.execute("PRAGMA busy_timeout = 50")
-    locker.execute("BEGIN IMMEDIATE")
-    start = datetime.now(UTC)
-    ticks = iter([0.0, 15.0, 100.0, 102.0])
-    sleeps: list[float] = []
-
-    def fake_sleep(seconds: float) -> None:
-        sleeps.append(seconds)
-        if locker.in_transaction:
-            locker.execute("ROLLBACK")
-        if len(sleeps) == 2:
-            raise KeyboardInterrupt
-
-    try:
-        with pytest.raises(KeyboardInterrupt):
-            watch(
-                conn,
-                [ActivityWatch(seeded_aw(start))],
-                report=CycleReporter(cli_ingest.cycle_line),
-                interval=POLL_INTERVAL_SECONDS,
-                clock=lambda: start,
-                monotonic=lambda: next(ticks),
-                sleep=fake_sleep,
-            )
-    finally:
-        conn.close()
-        locker.close()
-
-    assert sleeps == [45.0, 58.0]
-    failed, succeeded = [r for r in caplog.records if r.name == cycle_report.__name__]
-    assert failed.levelno == logging.ERROR
-    assert failed.getMessage() == (
-        "cycle failed: ingest failed on aw-afk: database error: database is locked"
-    )
-    assert vars(failed)["retry_s"] == 45
-    assert "aw-afk +1" in succeeded.getMessage()
 
 
 def test_ingest_watch_exits_zero_on_ctrl_c(
     run: RunCli, use_aw, db_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO)
-    seeded = seeded_aw(datetime.now(UTC))
+    seeded = seeded_aw(NOW)
 
     class InterruptedAW(FakeAW):
         def get_events(self, bucket_id: str, **kwargs: Any) -> list[dict[str, Any]]:
@@ -344,12 +215,12 @@ def test_ingest_watch_exits_zero_on_ctrl_c(
 
 
 def test_status_reports_sources_lag_gaps_and_counts(run: RunCli, use_aw, db_path: Path) -> None:
-    use_aw(seeded_aw(datetime.now(UTC)))
+    use_aw(seeded_aw(NOW))
     assert run_here(run, "--db-path", str(db_path), "ingest")[0] == 0
 
     code, out, _ = run_here(run, "--db-path", str(db_path), "status")
     assert code == 0
-    assert "ActivityWatch: yes (http://127.0.0.1:5600/api/0; sources: aw-afk, aw-window)" in out
+    assert "ActivityWatch: http://127.0.0.1:5600/api/0 (sources: aw-afk, aw-window)" in out
     assert re.search(rf"Database:\s+{re.escape(str(db_path))} \(\d+(\.\d)? [KM]?B", out)
     assert f"schema v{SUPPORTED}" in out
     assert re.search(r"aw-window\s+1 observations .* settled until .* \(20m( \d+s)? behind", out)
@@ -365,8 +236,7 @@ def test_status_reports_sources_lag_gaps_and_counts(run: RunCli, use_aw, db_path
 
 
 def test_status_gap_window_ends_at_settled_time_not_now(run: RunCli, use_aw, db_path: Path) -> None:
-    now = datetime.now(UTC)
-    fake = FakeAW({WINDOW_BUCKET: "currentwindow"}, t0=now - timedelta(minutes=60))
+    fake = FakeAW({WINDOW_BUCKET: "currentwindow"}, t0=NOW - timedelta(minutes=60))
     fake.add(WINDOW_BUCKET, 50, 590, {"app": "Code"})
     fake.add(WINDOW_BUCKET, 59.9, 1, {"app": "Code"})
     use_aw(fake)
@@ -377,8 +247,7 @@ def test_status_gap_window_ends_at_settled_time_not_now(run: RunCli, use_aw, db_
 
 
 def test_status_lists_many_gaps_compactly(run: RunCli, use_aw, db_path: Path) -> None:
-    now = datetime.now(UTC)
-    fake = FakeAW({WINDOW_BUCKET: "currentwindow"}, t0=now - timedelta(hours=20))
+    fake = FakeAW({WINDOW_BUCKET: "currentwindow"}, t0=NOW - timedelta(hours=20))
     for hour in range(15):
         fake.add(WINDOW_BUCKET, hour * 60, 60, {"app": "Code"})
     fake.add(WINDOW_BUCKET, 15 * 60, 5 * 3600 - 30, {"app": "Code"})
@@ -390,21 +259,23 @@ def test_status_lists_many_gaps_compactly(run: RunCli, use_aw, db_path: Path) ->
 
 
 def test_status_with_aw_down_still_reports_store(run: RunCli, use_aw, db_path: Path) -> None:
-    use_aw(seeded_aw(datetime.now(UTC)))
+    use_aw(seeded_aw(NOW))
     run_here(run, "--db-path", str(db_path), "ingest")
     use_aw(DownAW())
     code, out, err = run_here(run, "--db-path", str(db_path), "status")
     assert code == 0
     first_line = after_profile_line(out).splitlines()[0]
     assert "ActivityWatch is UNREACHABLE at http://127.0.0.1:5600/api/0" in first_line
-    assert UNREACHABLE in out
-    assert "ActivityWatch: no" in out
+    assert live_check(out.splitlines(), Check.ACTIVITYWATCH) == (
+        f"  ActivityWatch  cannot tell: unreachable, since {formatting.when(NOW)} (0s ago)"
+        f" ({UNREACHABLE})"
+    )
     assert re.search(r"aw-window\s+1 observations", out)
     assert "Traceback" not in err
 
 
 def test_status_on_missing_db_does_not_create_it(run: RunCli, use_aw, tmp_path: Path) -> None:
-    use_aw(seeded_aw(datetime.now(UTC)))
+    use_aw(seeded_aw(NOW))
     missing = tmp_path / "nowhere" / "history.db"
     code, out, _ = run_here(run, "status", "--db-path", str(missing))
     assert code == 0
@@ -417,14 +288,14 @@ def test_status_on_fresh_db(run: RunCli, use_aw, db_path: Path) -> None:
     use_aw(FakeAW({}))
     code, out, _ = run_here(run, "--db-path", str(db_path), "status")
     assert code == 0
-    assert "ActivityWatch: yes (http://127.0.0.1:5600/api/0; sources: none of" in out
+    assert "ActivityWatch: http://127.0.0.1:5600/api/0 (sources: none of" in out
     assert "Sources:\n  none yet" in out
     assert "nothing to check yet" in out
     assert re.search(r"observations\s+0\n", out)
 
 
 def test_status_writes_nothing(run: RunCli, use_aw, db_path: Path) -> None:
-    use_aw(seeded_aw(datetime.now(UTC)))
+    use_aw(seeded_aw(NOW))
     run_here(run, "--db-path", str(db_path), "ingest")
     before = db_path.read_bytes()
     assert run_here(run, "--db-path", str(db_path), "status")[0] == 0
@@ -457,7 +328,7 @@ def test_status_reports_a_newer_schema(run: RunCli, use_aw, db_path: Path) -> No
     code, out, err = run_here(run, "--db-path", str(db_path), "status")
     assert code == 1
     assert f"schema v{SUPPORTED + 1})" in out
-    assert "ActivityWatch: yes" in out
+    assert "ActivityWatch: http://127.0.0.1:5600/api/0 (sources:" in out
     assert "Sources:" not in out
     assert f"schema v{SUPPORTED + 1} is newer than this CLI understands (v{SUPPORTED})" in err
 
@@ -465,15 +336,14 @@ def test_status_reports_a_newer_schema(run: RunCli, use_aw, db_path: Path) -> No
 def test_status_checks_sources_without_progress_up_to_latest_observation(
     run: RunCli, use_aw, db_path: Path
 ) -> None:
-    now = datetime.now(UTC)
     obs = [
         Observation(
-            WINDOW_SOURCE, f"w/{i}", now + timedelta(minutes=a), now + timedelta(minutes=b), "{}"
+            WINDOW_SOURCE, f"w/{i}", NOW + timedelta(minutes=a), NOW + timedelta(minutes=b), "{}"
         )
         for i, (a, b) in enumerate([(-60, -50), (-20, -10)])
     ]
     conn = connect(db_path)
-    insert_observations(conn, obs, project=no_signal)
+    insert_observations(conn, obs, project=no_signal, now=NOW)
     conn.close()
     use_aw(FakeAW({}))
     _, out, _ = run_here(run, "--db-path", str(db_path), "status")
@@ -485,19 +355,20 @@ def test_status_checks_sources_without_progress_up_to_latest_observation(
 def test_status_uses_settled_until_for_an_opaque_position(
     run: RunCli, use_aw, db_path: Path
 ) -> None:
-    now = datetime.now(UTC)
     obs = [
         Observation(
-            "transcript", f"c/{i}", now + timedelta(minutes=a), now + timedelta(minutes=b), ""
+            "transcript", f"c/{i}", NOW + timedelta(minutes=a), NOW + timedelta(minutes=b), ""
         )
         for i, (a, b) in enumerate([(-60, -50), (-20, -10)])
     ]
     opaque = ProgressUpdate(
-        "transcript", "shots/2026-11-18T10:0042", settled_until=now - timedelta(minutes=8)
+        "transcript", "shots/2026-11-18T10:0042", settled_until=NOW - timedelta(minutes=8)
     )
     conn = connect(db_path)
-    insert_observations(conn, obs, progress=opaque, project=no_signal)
-    insert_observations(conn, [], progress=ProgressUpdate("ocr", "ocr/0042"), project=no_signal)
+    insert_observations(conn, obs, progress=opaque, project=no_signal, now=NOW)
+    insert_observations(
+        conn, [], progress=ProgressUpdate("ocr", "ocr/0042"), project=no_signal, now=NOW
+    )
     conn.close()
     use_aw(FakeAW({}))
     code, out, _ = run_here(run, "--db-path", str(db_path), "status")
@@ -521,7 +392,7 @@ def test_status_honors_aw_url(run: RunCli, monkeypatch: pytest.MonkeyPatch, db_p
         run, "--db-path", str(db_path), "status", "--aw-url", "http://127.0.0.1:5666/api/0"
     )
     assert seen == ["http://127.0.0.1:5666/api/0"]
-    assert "(http://127.0.0.1:5666/api/0;" in out
+    assert "ActivityWatch: http://127.0.0.1:5666/api/0 (sources:" in out
 
 
 EVERY_COMMAND = [
@@ -535,7 +406,7 @@ EVERY_COMMAND = [
 
 @pytest.fixture
 def aw_everywhere(monkeypatch: pytest.MonkeyPatch) -> FakeAW:
-    fake = seeded_aw(datetime.now(UTC))
+    fake = seeded_aw(NOW)
     for module in (cli_ingest, cli_status, cli_backfill):
         monkeypatch.setattr(module, "AWClient", lambda *args, **kwargs: fake)
     return fake
@@ -637,9 +508,9 @@ def test_duration(seconds: float, text: str) -> None:
     assert formatting.duration(seconds) == text
 
 
-def test_lag() -> None:
-    assert formatting.lag(timedelta(seconds=42)) == "42s behind now"
-    assert formatting.lag(timedelta(seconds=-90)) == "1m 30s ahead of now"
+def test_before_now() -> None:
+    assert formatting.before_now(timedelta(seconds=42), " behind now") == "42s behind now"
+    assert formatting.before_now(timedelta(seconds=-90), " behind now") == "1m 30s ahead of now"
 
 
 @pytest.mark.parametrize(
@@ -649,7 +520,7 @@ def test_bytes(n: int, text: str) -> None:
     assert formatting.human_size(n) == text
 
 
-def test_spool_reads_prints_the_spool_version_and_record_kinds_this_code_reads(
+def test_spool_reads_still_answers_the_older_installs_that_ask_every_version_they_build(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     with pytest.raises(SystemExit) as exited:

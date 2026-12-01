@@ -34,9 +34,9 @@ still win over the defaults, but dev refuses, with exit code 1, any of them
 inside the live folder, including through a symlink or in another letter case.
 The screenshots sit beside the database, so the database's refusal covers them.
 The capture agent writes into the live folder, so a dev `ingest` with no flags
-reads ActivityWatch and an empty dev spool. `dev build-db`, `dev perf` and
-`dev bench` open neither the database nor the spool, so they are never
-refused; `dev snapshot` is the one command that reads live data from dev.
+reads ActivityWatch and an empty dev spool. `dev build-db` and `dev perf`
+open neither the database nor the spool, so they are never refused;
+`dev snapshot` is the one command that reads live data from dev.
 
 Every command's first line names the profile, the version (stable) or the
 checkout's branch and commit (dev), and what the command uses. Real output,
@@ -111,8 +111,9 @@ computer-history --spool-reads
 
 Prints the spool version and record kinds this code's backend reads, as one
 JSON line, and exits before any command runs (no profile line, no database).
-`install` and `update` ask it of every version they build and keep the answer
-as that version's `spool-reads.json`. Real output:
+It is hidden from `--help`: nothing in this code reads the answer, but stable
+versions from before rollback stopped moving the capture agent ask it of
+every version they build, and fail the build without it. Real output:
 
 ```
 {"spool_version": 1, "kinds": ["capture", "excluded", "paused", "resumed", "slept", "woke", "screenshot"]}
@@ -160,9 +161,24 @@ Update to version 9f0e1d2 fell back: the backend crashed before its first ingest
 ```
 
 `rollback` points `current` at the previous version and restarts the backend;
-running it twice returns to where it started. It takes the capture agent back
-too when the previous version can't read what the installed agent writes. It
-never restores a backup, so when the database's schema is newer than the
+running it twice returns to where it started. The capture agent stays as it
+is: a spool file holding a record kind or spool version the older backend
+can't read has its other records stored and is moved to `spool/unreadable/`,
+never deleted. Once a version that reads it is current again, move the file
+back into `spool/` to ingest it. Output from the tests' fake host
+(illustrative names):
+
+```
+$ computer-history rollback
+Profile stable (version 8d23e3a), stable install .../ComputerHistory
+Rolled back to version 572c48b from 8d23e3a
+  previous      8d23e3a (rollback again returns to it)
+  agent         left as it is (8d23e3a's build)
+  backend       restarted
+  note: spool files 572c48b can't read are moved to .../ComputerHistory/spool/unreadable/, not deleted
+```
+
+It never restores a backup, so when the database's schema is newer than the
 previous version opens, it refuses (illustrative):
 
 ```
@@ -342,12 +358,18 @@ ends with `spool files kept: ...`.
 ```bash
 computer-history status
 computer-history status --spool-path /tmp/spool   # or $COMPUTER_HISTORY_SPOOL
+computer-history status --json                     # the same report as one JSON object
 ```
 
 ```
 Database:      .../ComputerHistory/history.db (5.2 MB, schema v5)
-ActivityWatch: yes (http://127.0.0.1:5600/api/0; sources: aw-afk, aw-web, aw-window)
+ActivityWatch: http://127.0.0.1:5600/api/0 (sources: aw-afk, aw-web, aw-window)
 Ingest:        ok, last cycle 2026-11-18 10:10 (20s ago)
+
+Watchdog checks (run now, nothing notified):
+  capture agent  ok: recording, last seen 2026-11-18 10:10 (12s ago)
+  ActivityWatch  ok: recording, last seen 2026-11-18 10:10 (5s ago)
+  backend        ok: recording, last seen 2026-11-18 10:10 (20s ago)
 
 Sources:
   aw-window     3,451 observations  latest end 2026-11-18 10:10  settled until 2026-11-18 10:10 (5s behind now)
@@ -362,7 +384,6 @@ Coverage gaps (unobserved: nothing recorded) of 5m or more ...
 
 Capture agent:
   last capture  2026-11-18 10:09 (40s ago)
-  alive         yes (last record 2026-11-18 10:10 (12s ago))
   spool         2 finished files waiting (oldest 1m 30s), 0 in unreadable/  (.../ComputerHistory/spool)
   today         812 captures stored, 14 excluded, 3 cut off, 1 timed out, 2 slept, 2 woke
   paused        no
@@ -412,20 +433,25 @@ Stable watchdog:
 Read-only: it never creates, migrates or writes, never changes the spool, and
 never notifies. Everything down to `Backups:` is the given database's own; the
 three `Stable` sections describe the stable install whichever profile runs.
-`Ingest:`, `ActivityWatch:` and the capture agent's `alive` take the
-watchdog's verdicts by its thresholds. Gaps are unobserved time, never assumed
+`Watchdog checks` are the watchdog's findings, judged now by its thresholds,
+in the same words as `Stable watchdog`. Gaps are unobserved time, never assumed
 idle; where aw-afk has no data the stretch *cannot be judged*.
 `docs/DESIGN.md` §8.7 has how each line is judged. While ingest
-cycles fail, status opens with a banner (real output, seven cycles into a
-renamed `ingest_progress`):
+cycles fail, status opens with a banner (real output, one cycle into a
+renamed `ingest_progress`, renamed back before status ran):
 
 ```
-!! ingest is FAILING since 2026-11-20 16:13 (7 cycles): aw-afk: no such table: ingest_progress
+!! ingest is FAILING since 2026-11-23 16:14 (1 cycles): aw-afk: no such table: ingest_progress
 
-Database:      .../history.db (112.0 KB + 16.1 KB WAL, schema v5)
-ActivityWatch: yes (http://127.0.0.1:50057/api/0; sources: aw-afk, aw-web, aw-window)
-Ingest:        FAILING since 2026-11-20 16:13 (7 cycles), last cycle 2026-11-20 16:19 (15s ago)
-  last success  2026-11-20 16:12 (7m 15s ago)
+Database:      .../history.db (4.0 KB + 265.6 KB WAL, schema v5)
+ActivityWatch: http://127.0.0.1:50660/api/0 (sources: aw-afk, aw-web, aw-window)
+Ingest:        FAILING since 2026-11-23 16:14 (1 cycles), last cycle 2026-11-23 16:14 (1s ago)
+  last success  2026-11-23 16:13 (1m 1s ago)
+
+Watchdog checks (run now, nothing notified):
+  capture agent  ok: recording, last seen 2026-11-23 16:13 (1m 1s ago)
+  ActivityWatch  cannot tell: no AFK or window bucket for this host
+  backend        ok: running, but its cycles fail (ingest alerts on that), last seen 2026-11-23 16:14 (1s ago) (aw-afk: no such table: ingest_progress)
 ```
 
 Before the agent has stored anything, or with no screenshot records, its
@@ -435,6 +461,83 @@ section is one line:
 Capture agent: has not reported yet (no ax-text records stored)
   spool         3 finished files waiting (oldest 2m 30s), 0 in unreadable/  (.../ComputerHistory/spool)
 Screenshots: none stored yet (no screenshot records)
+```
+
+`status --json` prints the same report as one JSON object on stdout (the
+profile line moves to stderr), with the same exit code. Times are UTC ISO
+8601, sizes and durations raw numbers, enum values lowercase names
+(`ok`/`problem`/`unknown`), and every coverage gap carries `"state":
+"unobserved"`. Sections the database cannot answer yet (`sources`,
+`coverage_gaps`, `capture_agent`, `screenshots`, `rows`) are `null`, and a
+database not created yet reads `"state": "missing", "created": false`. Real
+output on a `dev build-db` day dataset with ActivityWatch down, trimmed to
+one entry per list:
+
+```bash
+computer-history status --db-path /tmp/dev/history.db --aw-url http://127.0.0.1:1/api/0 --json
+```
+
+```json
+{
+  "generated_at": "2026-11-26T21:33:32.899417+00:00",
+  "database": {
+    "path": "/tmp/dev/history.db",
+    "state": "ready",
+    "created": true,
+    "size_bytes": 20090880,
+    "wal_bytes": 0,
+    "schema_version": 5,
+    "supported_schema_version": 5,
+    "error": null
+  },
+  "activitywatch": {"url": "http://127.0.0.1:1/api/0", "reachable": false, "sources": null},
+  "watchdog_checks": [
+    {
+      "check": "activitywatch",
+      "state": "unknown",
+      "reason": "unreachable",
+      "last_seen": "2026-11-26T21:33:32.899417+00:00",
+      "detail": "ActivityWatch unreachable at http://127.0.0.1:1/api/0: <urlopen error [Errno 61] Connection refused>",
+      "notified_at": null
+    }
+  ],
+  "sources": [
+    {
+      "source": "aw-web",
+      "observations": 1122,
+      "earliest_started_at": "2026-01-05T16:47:55.918000+00:00",
+      "latest_ended_at": "2026-01-06T01:17:26.337000+00:00",
+      "settled_until": "2026-01-06T08:03:00+00:00",
+      "advanced_at": "2026-01-06T08:03:00+00:00"
+    }
+  ],
+  "coverage_gaps": {
+    "min_gap_seconds": 300,
+    "window_seconds": 86400.0,
+    "sources": [
+      {
+        "source": "aw-web",
+        "span": {"start": "2026-01-05T16:47:55.918000+00:00", "end": "2026-01-06T08:03:00+00:00"},
+        "checkable": true,
+        "gaps": [
+          {
+            "state": "unobserved",
+            "start": "2026-01-05T17:29:15.084000+00:00",
+            "end": "2026-01-05T17:34:44.558000+00:00",
+            "seconds": 329.474
+          }
+        ]
+      }
+    ]
+  },
+  "capture_agent": {"reported": true, "spool": {"waiting": 0, "...": "..."}, "...": "..."},
+  "screenshots": {"reported": true, "...": "..."},
+  "rows": {"observations": 6564, "signals": 6515, "...": "..."},
+  "backups": {"overdue": true, "daily": [], "pre_update": [], "...": "..."},
+  "stable_install": {"this_run": "dev", "...": "..."},
+  "launch_agents": {"error": null, "agents": ["..."]},
+  "stable_watchdog": {"last_run": "...", "findings": ["..."], "stopped": false, "...": "..."}
+}
 ```
 
 ## backfill — one-time history import
@@ -551,22 +654,24 @@ computer-history dev perf                      # day and month, against the comm
 computer-history dev perf --update-baselines   # record a deliberate change of cost
 computer-history dev perf --dataset day --dataset year   # a nightly dataset (also: heavy-year)
 computer-history dev perf --counters costs.json          # also write what an update would write
+computer-history dev perf --baseline /tmp/sqlite-<version>.json   # another file; its name gives its SQLite
 ```
+
+Real output, on a Mac whose SQLite is not CI's:
 
 ```
 SQLite 3.54.1, 54 compile options:
   ATOMIC_INTRINSICS=1 COMPILER=clang-21.0.0 DEFAULT_AUTOVACUUM ...
-Baseline: .../computer_history/synthetic/perf_baselines/sqlite-3.54.1.json
+Baseline: .../computer_history/synthetic/perf_baselines/sqlite-3.45.1.json
+  SQLite 3.54.1 is not the baseline's 3.45.1: compared statements, full scans and pages but not VM steps, which CI's perf job checks
 
 operation        dataset      statements      VM steps    pages
-ingest           day               8,861       281,335    2,225
-rebuild-signals  day               3,619       232,084    2,225
-status-reads     day                  15        78,718        -
-capture-health   day                   6        71,743        -
-ingest           month           251,848     8,087,820   83,286
+ingest           day              13,558       466,079    4,210
+rebuild-signals  day               5,192       332,768    4,210
+status-reads     day                  15       102,448        -
 ...
-expected to fail, status-reads on month: 340,350 VM steps, over the 45,922 the day dataset allows
-expected to fail, capture-health on month: 481,452 VM steps, over the 143,486 the day dataset allows
+expected to fail, status-reads on month: 340,382 VM steps, over the 45,986 the day dataset allows
+...
 
 Performance gate passed.
 ```
@@ -576,17 +681,18 @@ store reads `status` makes, and the capture agent's health) on the developer
 persona's `messy` datasets from the dataset cache, once untimed and once with
 SQLite's work counted: statements run, VM instructions, full table scans in
 the query plans of the reads it ran, and the pages of a database it writes.
-It compares those with the baseline for the SQLite it runs on,
-`computer_history/synthetic/perf_baselines/sqlite-<version>.json`, and
-exits 1 on any difference: statements, scans and pages exactly, VM steps past
-2%, cheaper ones too, so an improvement is locked in by rerunning with
-`--update-baselines` and saying why in the pull request. A scan fails unless
-its statement is on the gate's short allowlist (the row counts and source
-totals `status` prints, and rebuild's pass over every observation). The
-scaling check fails when a windowed read on month costs more than twice its
-day cost, or another operation grows half again faster than the events; the
-two known failures are tracked in #84. Each failure names the operation,
-counter, before and after, and the statements that changed most:
+It compares those with the committed baseline (`BASELINE` in
+`computer_history/synthetic/baseline.py`), counted on the SQLite CI's `perf`
+job runs and named for it, and exits 1 on any difference: statements,
+scans and pages exactly, VM steps past 2%, cheaper ones too, so an improvement
+is locked in by rerunning with `--update-baselines` and saying why in the pull
+request. A scan fails unless its statement is on the gate's short allowlist
+(the row counts and source totals `status` prints, and rebuild's pass over
+every observation). The scaling check fails when a windowed read on month
+costs more than twice its day cost, or another operation grows half again
+faster than the events; the two known failures are tracked in #84. Each
+failure names the operation, counter, before and after, and the statements
+that changed most:
 
 ```
 ingest on day: statements 8,861 -> 12,535 (+41.5%), worse than the baseline
@@ -594,68 +700,28 @@ ingest on day: statements 8,861 -> 12,535 (+41.5%), worse than the baseline
     0 -> 3,674 runs, 0 -> 29,392 VM steps: SELECT id FROM observations WHERE id = ?
 ```
 
-The scaling check needs `day` beside a larger dataset and says so when it is
-missing. A dataset with no entry reports `no baseline yet` until it is recorded
-with `--update-baselines`.
-
-There is one baseline file per SQLite version, because VM steps differ between
-versions: CI's 3.45.1 runs one more instruction per inserted row than 3.54.1,
-so `ingest` costs 2.6% more there, past the tolerance. Statements, scans and
-pages match exactly across both. A SQLite with no file of its own is compared
-with the newest version's file, and the run says so. `--update-baselines`
-writes only the running SQLite's file, so a deliberate change of cost updates
-two files: yours, and CI's from the `perf-counters` artifact of the failed CI
-run, whose `perf-counters.json` is the file an update would write:
+VM steps differ between SQLite versions (by up to 11% between two recent
+ones), while statements, scans and pages match exactly. So on another SQLite
+the gate leaves VM steps out and says so in one line, and `--update-baselines`
+rewrites everything but them, taking this machine's VM steps only for an entry
+or statement the baseline lacks. If CI's `perf` job then fails on VM steps
+alone, take its counters, the file an update on CI would write:
 
 ```bash
 gh run download <run-id> -n perf-counters -D /tmp/perf
-cp /tmp/perf/perf-counters.json computer_history/synthetic/perf_baselines/sqlite-<CI version>.json
+cp /tmp/perf/perf-counters.json <the committed baseline>
 ```
 
-The nightly run measures day, year and heavy-year on `ubuntu-24.04` in about
-two hours; heavy-year peaks near 12 GB of memory, and at 17 GB it is built
-afresh each night rather than cached.
+CI's `perf` job fails when its own SQLite is not the baseline's, since it
+would otherwise skip VM steps unseen. After a runner image upgrade, rename
+the baseline to `sqlite-<the runner's version>.json` along with `BASELINE`,
+push, and if VM steps then fail, take that run's counters as above.
 
-`pytest -m perf` runs the same gate; the default `pytest` leaves it out.
-
-## dev bench — the wall-clock benchmark
-
-```bash
-computer-history dev bench                     # day and month, against this machine's last timings
-computer-history dev bench --dataset year      # any dataset dev perf takes
-computer-history dev bench --update-baseline   # record these timings as the machine's new ones
-```
-
-Real output, on an M5 Max, after a first run recorded the baseline:
-
-```
-Median of 5 runs, against this machine's baseline ~/Library/Caches/ComputerHistory/datasets/bench_baseline.json
-
-operation        dataset         median   baseline    change
-ingest           day            0.128 s    0.130 s     -1.4%
-rebuild-signals  day            0.041 s    0.041 s     -0.2%
-status-reads     day            0.002 s    0.002 s     -0.1%
-capture-health   day            0.010 s    0.010 s     -0.3%
-ingest           month          4.816 s    4.837 s     -0.4%
-rebuild-signals  month          1.657 s    1.681 s     -1.4%
-status-reads     month          0.040 s    0.040 s     +0.1%
-capture-health   month          0.040 s    0.040 s     +0.5%
-
-Nothing more than 25% slower than this machine's baseline, of 8.
-```
-
-Times each operation `dev perf` counts five times, without the cost meter,
-each run started afresh, and reports the median. It catches Python-side
-slowdowns the counters can't see. The baseline is `bench_baseline.json` in the
-dataset cache folder, so it belongs to this machine: a timing it lacks is
-recorded (`recorded`), and one more than 25% slower is marked `SLOWER`. A run
-with no baseline at all says so (`No baseline on this machine yet: these
-medians become it, nothing compared.`) rather than that nothing got slower,
-and `--update-baseline` says `Baseline rewritten from these medians`.
-`--update-baselines` is accepted for `--update-baseline`, as `dev perf` spells
-it. It exits 0 either way; only a run that can't happen at all exits 1. The nightly
-CI run keeps no baseline, since each night lands on a different VM, so there it
-reports medians only.
+The scaling check needs `day` beside a larger dataset and says so when it is
+missing. A dataset with no entry reports `no baseline yet` until it is recorded
+with `--update-baselines`. The nightly run measures day, year and heavy-year
+on `ubuntu-24.04` in about two hours; heavy-year peaks near 12 GB of memory,
+and at 17 GB it is built afresh each night rather than cached.
 
 ## logs — what the commands did
 

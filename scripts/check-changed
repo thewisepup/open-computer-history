@@ -27,6 +27,7 @@ UNIT = "tests/unit"
 CONFTESTS = ("tests/conftest.py", "tests/unit/conftest.py")
 RUN_EVERYTHING = ("pyproject.toml", *CONFTESTS)
 CHANGED = "changed"
+WIRED_TOGETHER = ".claude/"
 LINTED = ("computer_history/", "tests/")
 DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
@@ -54,6 +55,7 @@ class Plan:
     everything: list[str] = field(default_factory=list)
     left_to_ci: list[str] = field(default_factory=list)
     unreached: list[str] = field(default_factory=list)
+    unparsable: list[str] = field(default_factory=list)
     unit_test_count: int = 0
 
 
@@ -76,6 +78,7 @@ class ImportGraph:
         self.packages: set[str] = set()
         self.names: dict[str, str] = {}
         self.parsed: dict[str, ast.Module] = {}
+        self.unparsable: list[str] = []
         for path in sorted((root / "computer_history").rglob("*.py")):
             parts = list(path.relative_to(root).with_suffix("").parts)
             if parts[-1] == "__init__":
@@ -104,6 +107,7 @@ class ImportGraph:
                 self.parsed[path] = ast.parse(text, path)
             except SyntaxError:
                 self.parsed[path] = ast.Module(body=[], type_ignores=[])
+                self.unparsable.append(path)
         return self.parsed[path]
 
     def chain(self, package: str) -> list[Edge]:
@@ -275,7 +279,7 @@ def select(changed: list[str], root: Path, is_doc: Callable[[str], bool] = lambd
                 plan.everything.append(f"{path} was deleted, so what imported it is unknown")
         else:
             name = path.rpartition("/")[2]
-            naming = [p for p, text in texts.items() if mentions(text, name)]
+            naming = [p for p, text in texts.items() if name and mentions(text, name)]
             for reader in naming:
                 if reader in CONFTESTS:
                     plan.everything.append(f"{reader} names {name}")
@@ -283,11 +287,12 @@ def select(changed: list[str], root: Path, is_doc: Callable[[str], bool] = lambd
                     plan.tests.setdefault(reader, f"names {name}")
                 else:
                     seeds.setdefault(reader, f"names {name}")
-            if naming:
-                continue
             if is_doc(path):
-                plan.unreached.append(path)
-            else:
+                if not naming:
+                    plan.unreached.append(path)
+            elif path.startswith(WIRED_TOGETHER):
+                plan.everything.append(f"{path}: tests reach {WIRED_TOGETHER} through its settings")
+            elif not naming:
                 plan.everything.append(f"{path}: no unit test or helper names it")
     if not seeds:
         return plan
@@ -324,6 +329,7 @@ def select(changed: list[str], root: Path, is_doc: Callable[[str], bool] = lambd
     for test in tree.unit_tests:
         if test in parent and test not in plan.tests:
             plan.tests[test] = chain_reason(test, parent, seeds)
+    plan.unparsable = sorted(tree.unparsable)
     return plan
 
 
@@ -349,8 +355,8 @@ def git(*args: str) -> str:
 
 
 def changed_files(base: str) -> list[str]:
-    tracked = git("diff", "--name-only", "--no-renames", base).splitlines()
-    untracked = git("ls-files", "--others", "--exclude-standard").splitlines()
+    tracked = git("diff", "--name-only", "--no-renames", "-z", base).split("\0")
+    untracked = git("ls-files", "--others", "--exclude-standard", "-z").split("\0")
     return sorted({p for p in tracked + untracked if p})
 
 
@@ -372,6 +378,8 @@ def print_plan(paths: list[str], label: str, plan: Plan, ci: ModuleType, linted:
         print("Unit tests: none; nothing changed reaches a unit test")
     if plan.unreached:
         print(f"Docs no unit test reads: {', '.join(plan.unreached)}")
+    if plan.unparsable:
+        print(f"Couldn't parse, so their imports are left out: {', '.join(plan.unparsable)}")
     changed_ci = f" (changed here: {', '.join(plan.left_to_ci)})" if plan.left_to_ci else ""
     print(f"Left to CI: tests/data and tests/e2e{changed_ci}")
     print(f"ruff and pyright: {len(linted)} changed .py file(s) under computer_history/ and tests/")
@@ -406,14 +414,16 @@ def main() -> int:
     parser.add_argument("--base", help="compare against this ref instead of the merge-base")
     parser.add_argument("--dry-run", action="store_true", help="print the plan and run nothing")
     args = parser.parse_args()
-    found = subprocess.run(
-        [str(REPO / "scripts" / "venv-python")], stdout=subprocess.PIPE, text=True
-    )
-    if found.returncode:
-        return found.returncode
-    py = found.stdout.strip()
-    if Path(sys.prefix).resolve() != Path(py).parent.parent.resolve():
-        os.execv(py, [py, __file__, *sys.argv[1:]])
+    py = ""
+    if not args.dry_run or (REPO / ".venv" / "bin" / "python").exists():
+        found = subprocess.run(
+            [str(REPO / "scripts" / "venv-python")], stdout=subprocess.PIPE, text=True
+        )
+        if found.returncode:
+            return found.returncode
+        py = found.stdout.strip()
+        if Path(sys.prefix).resolve() != Path(py).parent.parent.resolve():
+            os.execv(py, [py, __file__, *sys.argv[1:]])
     try:
         if args.base:
             base, label = args.base, args.base

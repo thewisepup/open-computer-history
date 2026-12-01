@@ -46,6 +46,7 @@ TREE = {
     "tests/unit/test_store.py": "def test_opens(conn): ...\n",
     "tests/unit/test_clock.py": "def test_ticks(clock): ...\n",
     "tests/unit/test_docs.py": "DOC = 'docs/spec.md'\n",
+    "tests/unit/test_hook.py": "HOOK = 'guard.py'\n",
     "tests/data/test_dataset.py": "",
 }
 
@@ -125,6 +126,8 @@ def test_a_name_a_package_reexports_ties_its_importers_to_the_defining_module_on
         "computer_history/store/migrations/001_init.sql",
         "computer_history/gone.py",
         ".github/workflows/nightly.yml",
+        ".claude/settings.json",
+        ".claude/hooks/guard.py",
     ],
 )
 def test_a_change_every_test_runs_or_nothing_maps_runs_all_of_tests_unit(

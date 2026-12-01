@@ -114,7 +114,7 @@ cmd_up() {
       die "--dataset takes <persona>/<scenario>/<tier>, e.g. developer/typical/day, not '$dataset'; the names are listed by: $CLI dev build-db --help"
     fi
   fi
-  [ -x "$CLI" ] || die "missing $CLI; run the setup in AGENTS.md first (or set CHV_CLI)"
+  [ -x "$CLI" ] || die "missing $CLI; in a worktree run \"\$(scripts/venv-python)\" -c pass once to create its .venv (about a minute), otherwise run the setup in AGENTS.md (or set CHV_CLI)"
   CHV_RUN="chv-$(date -u +%Y%m%dT%H%M%SZ)-$$"
   run_paths
   mkdir -p "$STATE" "$EVIDENCE"
@@ -123,12 +123,18 @@ cmd_up() {
     --port-file "$STATE/aw.port" --log "$STATE/aw.log" >"$STATE/aw.out" 2>&1 &
   echo $! >"$STATE/aw.pid"
   disown "$!"
-  for _ in $(seq 50); do
-    [ -s "$STATE/aw.port" ] && curl -sf "http://127.0.0.1:$(cat "$STATE/aw.port")/api/0/info" \
-      | grep -q "$CHV_RUN" && break
+  local ready=0
+  for _ in $(seq 150); do
+    if [ -s "$STATE/aw.port" ] && curl -sf -m 2 "http://127.0.0.1:$(cat "$STATE/aw.port")/api/0/info" \
+      | grep -q "$CHV_RUN"; then ready=1; break; fi
     sleep 0.1
   done
-  [ -s "$STATE/aw.port" ] || { cat "$STATE/aw.out" >&2; die "fake ActivityWatch did not start"; }
+  if [ "$ready" = 0 ]; then
+    cat "$STATE/aw.out" >&2
+    stop_aw || true
+    rm -rf "$STATE"
+    die "fake ActivityWatch did not answer /info for $CHV_RUN within 15s; its output is above. Run chv up again, and if it keeps failing check for a busy machine or a broken $SCRIPTS/fake_aw.py"
+  fi
   {
     echo "run:       $CHV_RUN"
     echo "revision:  $(cat "$STATE/revision")"
@@ -169,7 +175,7 @@ cmd_doctor() {
   local again="run chv down, then chv up again"
   check "fake ActivityWatch pid $(cat "$STATE/aw.pid") is ours" 'ours "$(cat "$STATE/aw.pid")"' \
     "the fake ActivityWatch is gone or not this run's: $again"
-  info="$(curl -sf -m 2 "$AW_URL/info" || true)"
+  info="$(curl -sf -m 5 "$AW_URL/info" || true)"
   check "$AW_URL/info answers for this run" 'printf %s "$info" | grep -q "\"run_id\": \"$CHV_RUN\""' \
     "something else answers on the run's port: $again"
   check "port is not ActivityWatch's 5600" '[ "$(cat "$STATE/aw.port")" != 5600 ]' \

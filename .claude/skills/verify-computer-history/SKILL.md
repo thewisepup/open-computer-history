@@ -1,6 +1,6 @@
 ---
 name: verify-computer-history
-description: Drive the real computer-history CLI (ingest, status, backfill, rebuild-signals, backup, restore, logs) against an isolated run with a seeded fake ActivityWatch and its own database and spool, and capture transcripts as proof. Use when asked to prove, demo or verify a CLI change end to end in the real app, beyond pytest.
+description: Drive the real computer-history CLI (ingest, status, backfill, rebuild-signals, backup, restore, logs) against an isolated run with a seeded fake ActivityWatch and its own database and spool, and capture transcripts as proof. Use when asked to prove, demo or verify a CLI change end to end in the real app, beyond pytest, and when reproducing a bug in one of those commands, checking what a migration does to a fresh database, or seeing what a command really prints.
 ---
 
 # Verify computer-history
@@ -39,7 +39,8 @@ eval "$($C up)"        # sets CHV_RUN in this shell; prints "chv: run <id> ready
 ```
 
 Ready means `up` printed that line: it waits until the fake ActivityWatch
-answers `/api/0/info` with this run's id. The database does not exist yet;
+answers `/api/0/info` with this run's id, and gives up after 15s with the
+fake's output, stopping it and deleting the run. The database does not exist yet;
 the first `ingest` (or `backfill`) creates and migrates it, exactly as for a
 new user.
 

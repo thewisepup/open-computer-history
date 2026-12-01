@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 
-/// One line of the spool: a capture of the focused window, or a labelled gap or moment with no text.
 public struct SpoolRecord: Equatable, Sendable {
     public static let formatVersion = 1
 
@@ -24,16 +23,13 @@ public struct SpoolRecord: Equatable, Sendable {
     public let fullTextBytes: Int?
     public let timedOut: Bool?
 
-    /// The lowercase hex SHA-256 of the text as UTF-8, for records that carry text.
     public var textSHA256: String? { text.map(sha256Hex) }
 
-    /// Whether the text is shorter than the full text read, for records that carry text.
     public var textCutOff: Bool? {
         guard let text, let fullTextBytes else { return nil }
         return fullTextBytes > text.utf8.count
     }
 
-    /// A reading of the focused window, whose text may be the cut-off or timed-out start of a longer full text.
     public static func capture(
         id: UUID = UUID(), at capturedAt: Date, trigger: Trigger, appName: String, bundleID: String?,
         windowTitle: String?, text: String, fullTextBytes: Int, timedOut: Bool
@@ -55,22 +51,18 @@ public struct SpoolRecord: Equatable, Sendable {
         )
     }
 
-    /// The moment capturing was paused.
     public static func paused(id: UUID = UUID(), at capturedAt: Date) -> SpoolRecord {
         SpoolRecord(id: id, capturedAt: capturedAt, kind: .paused)
     }
 
-    /// The moment capturing resumed.
     public static func resumed(id: UUID = UUID(), at capturedAt: Date) -> SpoolRecord {
         SpoolRecord(id: id, capturedAt: capturedAt, kind: .resumed)
     }
 
-    /// The moment the Mac went to sleep.
     public static func slept(id: UUID = UUID(), at capturedAt: Date) -> SpoolRecord {
         SpoolRecord(id: id, capturedAt: capturedAt, kind: .slept)
     }
 
-    /// The moment the Mac woke.
     public static func woke(id: UUID = UUID(), at capturedAt: Date) -> SpoolRecord {
         SpoolRecord(id: id, capturedAt: capturedAt, kind: .woke)
     }

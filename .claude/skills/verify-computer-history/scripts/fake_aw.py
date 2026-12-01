@@ -1,9 +1,4 @@
-"""Seeded, read-only stand-in for the ActivityWatch REST API, for verification runs only.
-
-Serves the endpoints computer-history reads (/info, /buckets/, events, one event)
-with the real API's range semantics, plus POST /__chv/advance, which closes the
-growing window and AFK events and starts new ones, as a heartbeat would.
-"""
+"""Seeded, read-only stand-in for the ActivityWatch REST API for verification runs. POST /__chv/advance closes the growing window and AFK events and starts new ones."""
 
 from __future__ import annotations
 

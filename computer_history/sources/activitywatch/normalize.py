@@ -13,10 +13,7 @@ from computer_history.text import clean_text, clean_url, extract_domain
 
 
 def project_signal(source: str, payload: Mapping[str, Any] | str) -> Signal | None:
-    """The signal for one event payload, or None for AFK.
-
-    Accepts the event as a dict or as the stored JSON text.
-    """
+    """The signal for one event payload, or None for AFK."""
     if source == AFK_SOURCE:
         return None
     if source not in (WINDOW_SOURCE, WEB_SOURCE):

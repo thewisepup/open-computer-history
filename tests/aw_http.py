@@ -1,5 +1,3 @@
-"""Any AWApi served over the ActivityWatch REST endpoints on loopback, for end-to-end tests."""
-
 from __future__ import annotations
 
 import json
@@ -28,13 +26,11 @@ class LoopbackHTTPServer(ThreadingHTTPServer):
 
 
 def aw_server(api: AWApi) -> ThreadingHTTPServer:
-    """An HTTP server for the API bound to an ephemeral loopback port, not yet serving."""
     return LoopbackHTTPServer((LOOPBACK, 0), _handler(api))
 
 
 @contextmanager
 def served_over_http(api: AWApi) -> Iterator[str]:
-    """Serve the API on an ephemeral loopback port and yield its base URL until the block ends."""
     server = aw_server(api)
     thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()

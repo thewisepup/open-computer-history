@@ -1,5 +1,3 @@
-"""The screenshot the capture agent takes with each capture, and whether it keeps the image."""
-
 from __future__ import annotations
 
 from collections import Counter, OrderedDict
@@ -20,7 +18,7 @@ Window = tuple[str, str]
 
 
 class Screenshot(NamedTuple):
-    """One capture's screenshot: its status, its window, and the capture whose image it shows."""
+    """One capture's screenshot, where kept is the capture whose image it shows."""
 
     capture: Capture
     status: str
@@ -36,18 +34,12 @@ class Screenshot(NamedTuple):
 
 @dataclass(frozen=True)
 class ScreenshotCounts:
-    """The screenshot records by status, and the bytes their kept images hold."""
-
     statuses: dict[str, int]
     image_bytes: int
 
 
 def agent_screenshots(captures: list[Capture]) -> list[Screenshot]:
-    """The screenshot for every capture of a window, as the agent's per-window dedup decides.
-
-    A frame is a duplicate when its window is among the last dozen kept and still shows the
-    same text, until ten minutes after that window's image was kept.
-    """
+    """The screenshot for every capture of a window, as the agent's per-window dedup decides."""
     shots: list[Screenshot] = []
     last_kept: OrderedDict[Window, Capture] = OrderedDict()
     for capture in captures:
@@ -74,17 +66,14 @@ def agent_screenshots(captures: list[Capture]) -> list[Screenshot]:
 
 
 def image_bytes(window: Window, at: datetime) -> int:
-    """A kept image's size, fixed by its window and capture time."""
     digest = sha256(f"{window[0]}\0{window[1]}\0{at.isoformat()}".encode()).digest()
     return SMALLEST_IMAGE_BYTES + int.from_bytes(digest[:4]) % IMAGE_BYTES_SPREAD
 
 
 def perceptual_hash(window: Window, text: str) -> str:
-    """A frame's 64-bit hash, the same for every frame of one window showing one text."""
     return sha256(f"{window[0]}\0{window[1]}\0{text}".encode()).hexdigest()[:16]
 
 
 def screenshot_counts(shots: list[Screenshot]) -> ScreenshotCounts:
-    """How many screenshot records carry each status, and the bytes the kept ones saved."""
     statuses = Counter(shot.status for shot in shots)
     return ScreenshotCounts(dict(sorted(statuses.items())), sum(shot.image_bytes for shot in shots))

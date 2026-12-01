@@ -15,7 +15,6 @@ struct ScreenshotThumbnail: Equatable, Sendable {
         self.pixels = pixels
     }
 
-    /// The thumbnail of a picture of a window the given size in points: one pixel per square of points, at most the max long edge, never more pixels than the picture.
     init?(_ image: CGImage, points: CGSize) {
         let (sourceWidth, sourceHeight) = (image.width, image.height)
         guard sourceWidth > 0, sourceHeight > 0, points.width > 0, points.height > 0 else { return nil }
@@ -45,7 +44,6 @@ struct ScreenshotThumbnail: Equatable, Sendable {
         self.init(width: width, height: height, pixels: zip(sums, counts).map { UInt8(($0 + $1 / 2) / $1) })
     }
 
-    /// How many pixels differ in brightness from the other thumbnail's by more than the tolerance, or nil when the sizes differ.
     func changedPixels(from other: ScreenshotThumbnail, tolerance: Int) -> Int? {
         guard width == other.width, height == other.height else { return nil }
         return zip(pixels, other.pixels).count { abs(Int($0) - Int($1)) > tolerance }

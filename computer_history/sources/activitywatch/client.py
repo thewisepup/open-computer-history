@@ -15,7 +15,7 @@ REQUEST_TIMEOUT_SECONDS = 30
 
 
 class AWError(SourceUnavailable):
-    """ActivityWatch was unreachable or answered with something unusable."""
+    pass
 
 
 class _NotFound(AWError):
@@ -38,8 +38,6 @@ class AWApi(Protocol):
 
 
 class AWClient:
-    """Small read-only client for the ActivityWatch REST API."""
-
     def __init__(
         self, base_url: str = DEFAULT_AW_URL, timeout: float = REQUEST_TIMEOUT_SECONDS
     ) -> None:
@@ -60,9 +58,8 @@ class AWClient:
         end: datetime | None = None,
         limit: int = -1,
     ) -> list[dict[str, Any]]:
-        """Events overlapping the range, newest first, clipped to the range.
-
-        A limit keeps the newest events, so pass limit=-1 for all of them.
+        """Events overlapping the range, newest first and clipped to it. limit=-1 returns all of
+        them.
         """
         params: dict[str, Any] = {"limit": limit}
         if start is not None:

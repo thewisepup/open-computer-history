@@ -1,6 +1,5 @@
 import Foundation
 
-/// One screenshot spool record: what became of the screenshot taken with a capture, and its recognized text.
 public struct ScreenshotRecord: Equatable, Sendable {
     public static let kind = "screenshot"
 
@@ -24,16 +23,13 @@ public struct ScreenshotRecord: Equatable, Sendable {
     public let text: String?
     public let fullTextBytes: Int?
 
-    /// The lowercase hex SHA-256 of the recognized text as UTF-8, for records that carry text.
     public var textSHA256: String? { text.map(sha256Hex) }
 
-    /// Whether the recognized text is shorter than the full text recognized, for records that carry text.
     public var textCutOff: Bool? {
         guard let text, let fullTextBytes else { return nil }
         return fullTextBytes > text.utf8.count
     }
 
-    /// A new image was saved at the path, relative to the data folder.
     public static func kept(
         id: UUID = UUID(), of capture: SpoolRecord, imagePath: String, imageBytes: Int, perceptualHash: String,
         text: String, fullTextBytes: Int
@@ -55,17 +51,14 @@ public struct ScreenshotRecord: Equatable, Sendable {
         )
     }
 
-    /// No screenshot was taken because a password field was focused.
     public static func secureField(id: UUID = UUID(), of capture: SpoolRecord) -> ScreenshotRecord {
         ScreenshotRecord(id: id, capture: capture, status: .secureField)
     }
 
-    /// No screenshot was taken because the Screen Recording grant is missing.
     public static func noPermission(id: UUID = UUID(), of capture: SpoolRecord) -> ScreenshotRecord {
         ScreenshotRecord(id: id, capture: capture, status: .noPermission)
     }
 
-    /// The screenshot could not be taken for any other reason.
     public static func failed(id: UUID = UUID(), of capture: SpoolRecord) -> ScreenshotRecord {
         ScreenshotRecord(id: id, capture: capture, status: .failed)
     }

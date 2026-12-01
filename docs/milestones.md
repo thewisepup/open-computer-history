@@ -153,6 +153,9 @@ per keep-after limit while its text is read. All on Brandon's Mac.
 - [ ] POC (`history.py` / `history_mcp.py`, its tests and CI job) deleted.
 - [ ] A day of multi-source activity → labelled blocks within an hour;
       re-running the same range changes nothing.
+- [ ] Verification: a `verify-classification` skill whose feature map has
+      one file per entry point, replaying recorded model responses against
+      a synthetic persona ([#227](https://github.com/thewisepup/computer-history/issues/227)).
 
 ### M5.5 — Evals
 
@@ -170,7 +173,8 @@ runs on both versions to confirm the scores agree.
 
 Its own milestone between classification and MCP: the server, its
 LaunchAgent, the read routes and their design, over a service layer M6's MCP
-tools wrap.
+tools wrap. Its routes get a verification feature map, one file per route
+group ([#235](https://github.com/thewisepup/computer-history/issues/235)).
 
 ### M6 — MCP + corrections
 
@@ -183,6 +187,8 @@ tools wrap.
 - [ ] Bootstrap re-label fires on the first work-type approval; 14-day
       re-label fires on project changes; corrections survive both (test).
 - [ ] Swagger `/docs` usable as the admin tool for every route.
+- [ ] Verification: a `verify-mcp` skill whose feature map has one file per
+      tool group, each write proven by a read-back ([#229](https://github.com/thewisepup/computer-history/issues/229)).
 
 ### M7 — Weekly review
 

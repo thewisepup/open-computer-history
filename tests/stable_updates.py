@@ -1,5 +1,3 @@
-"""A stable install to update: the commits it moves between and the state a test compares."""
-
 from __future__ import annotations
 
 import json
@@ -21,7 +19,6 @@ NEWEST = "d" * 40
 
 
 def install_older(run: RunCli, live: Path, checkout: Path) -> Layout:
-    """A stable install of OLDER over a live database holding two windows."""
     with writer(live / DATABASE_NAME, "a", "b"):
         pass
     assert run(checkout, "install", host=FakeHost(checks={OLDER: gate_runs()}))[0] == 0

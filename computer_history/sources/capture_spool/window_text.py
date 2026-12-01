@@ -58,7 +58,6 @@ def stored_records(conn: sqlite3.Connection, start: datetime, end: datetime) -> 
 def newest_stored(
     conn: sqlite3.Connection, *, until: datetime, kind: str | None = None
 ) -> tuple[datetime, str | None] | None:
-    """The time and kind of the newest stored record up to a time, of a kind if given."""
     found = latest_payload_value(conn, WINDOW_TEXT_SOURCE, KIND_PATH, until=until, matching=kind)
     if found is None:
         return None
@@ -67,7 +66,6 @@ def newest_stored(
 
 
 def day_counts(records: Iterable[StoredRecord], since: datetime) -> DayCounts:
-    """Count each kind of record from a time on, and the captures cut off or timed out."""
     captures = excluded = cut_off = timed_out = slept = woke = 0
     for record in records:
         if record.at < since:

@@ -326,8 +326,9 @@ def test_install_waits_for_the_stopgap_to_unload_before_starting_its_own_backend
 
 
 class VersionsWhileLoaded(FakeHost):
-    """A host that notes, at each lookup that finds the backend still loaded, whether its
-    versions folder is still there."""
+    """A host that records, at each lookup finding the backend loaded, whether its versions folder
+    exists.
+    """
 
     def __init__(self, layout: Layout, **options: Unpack[FakeHostOptions]) -> None:
         super().__init__(**options)

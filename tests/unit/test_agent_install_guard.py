@@ -44,7 +44,6 @@ def test_the_guard_passes_when_every_condition_is_met(
 
 
 def guard_host(git: GitState | None = None, **checks: list[CheckRun]) -> FakeHost:
-    """main holding NEWER, HEAD and OLDER, newest first, each passing the gate unless given."""
     runs = {NEWER: gate_runs(), HEAD: gate_runs(), OLDER: gate_runs()}
     return FakeHost(checks=runs | {COMMITS[name]: run for name, run in checks.items()}, git=git)
 

@@ -19,13 +19,11 @@ __all__ = [
 
 
 class StrayObservation(ValueError):
-    """A pull returned an observation from a stream other than the one pulled."""
+    pass
 
 
 @dataclass(frozen=True)
 class Committed:
-    """What one commit wrote, and whether it carried a progress update and moved the progress."""
-
     inserted: int
     skipped: int
     progress_sent: bool
@@ -42,9 +40,8 @@ def commit_pull(
     progress_from: Pull | None = None,
     only_if_none: bool = False,
 ) -> Committed:
-    """Write the pull's observations, signals and progress at once, then run its after-commit step.
-
-    A progress_from without a position sends no progress update.
+    """Write the pull's observations, signals and progress at once, then run its after-commit
+    step.
     """
     for observation in pulled.observations:
         if observation.source != stream:
@@ -68,11 +65,11 @@ def commit_pull(
 
 
 class FailureKind(Enum):
-    SOURCE = "source"  # the source was unavailable
+    SOURCE = "source"
     DATABASE_BUSY = "database busy"  # an operational database error, such as a lock held elsewhere
-    DATABASE = "database"  # any other database error
-    ADAPTER = "adapter"  # the adapter returned observations the stream cannot take
-    UNEXPECTED = "unexpected"  # any other error, such as a bug in the source
+    DATABASE = "database"
+    ADAPTER = "adapter"
+    UNEXPECTED = "unexpected"
 
 
 @dataclass(frozen=True)

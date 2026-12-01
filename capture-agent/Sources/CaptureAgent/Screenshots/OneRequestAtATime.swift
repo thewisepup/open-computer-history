@@ -1,6 +1,5 @@
 import Foundation
 
-/// Lets one request be outstanding at a time: while one has not answered, every other gets the fallback at once.
 final class OneRequestAtATime: @unchecked Sendable {
     private let lock = NSLock()
     private var outstanding = false
@@ -23,7 +22,6 @@ final class OneRequestAtATime: @unchecked Sendable {
     }
 }
 
-/// An answer another thread gives once, waited for up to a timeout; later answers are ignored.
 final class PendingAnswer<Answer: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private let done = DispatchSemaphore(value: 0)

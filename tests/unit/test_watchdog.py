@@ -1,5 +1,3 @@
-"""The watchdog through the CLI, with the fake host adapter and a fake ActivityWatch."""
-
 from __future__ import annotations
 
 import fcntl
@@ -66,8 +64,9 @@ class WatchedAW(FakeAW):
 
 
 class Mac:
-    """A Mac on a minute clock: ActivityWatch's watchers, the capture agent's spool and the
-    backend's ingest cycles, each kept going or stopped by the test."""
+    """A Mac on a minute clock whose watchers, agent spool and ingest cycles the test runs or
+    stops.
+    """
 
     def __init__(self, folder: Path, run: RunCli, checkout: Path, host: FakeHost) -> None:
         self.db = folder / DATABASE_NAME
@@ -119,7 +118,6 @@ class Mac:
             self.watch()
 
     def watched(self, bucket: str, start: float, seconds: float, data: dict[str, str]) -> None:
-        """A watcher's heartbeats: the newest event grows while its data stays the same."""
         events = self.aw.events[bucket]
         last = events[-1] if events else None
         if last is not None and last["data"] == data:
@@ -160,7 +158,6 @@ class Mac:
 
 
 def on_the_clock(monkeypatch: pytest.MonkeyPatch, mac: Mac) -> Mac:
-    """Point the watchdog command at the Mac's ActivityWatch, host name and clock."""
     monkeypatch.setattr(cli_watchdog, "AWClient", lambda *args, **kwargs: mac.client())
     monkeypatch.setattr(cli_watchdog, "gethostname", lambda: HOST)
     monkeypatch.setattr(cli_formatting, "utc_now", lambda: mac.now)

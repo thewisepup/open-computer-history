@@ -1,8 +1,4 @@
-"""One timestamp format for everything in the database.
-
-Every stored timestamp is UTC ISO-8601 with microseconds, so timestamps can
-be compared as plain text.
-"""
+"""Every stored timestamp is UTC ISO-8601 with microseconds and compares correctly as plain text."""
 
 from __future__ import annotations
 
@@ -12,10 +8,6 @@ CANONICAL_FORMAT = "%Y-%m-%dT%H:%M:%S.%f"
 
 
 def utc_iso(value: datetime | str) -> str:
-    """Format a datetime or ISO-8601 string as YYYY-MM-DDTHH:MM:SS.ffffffZ.
-
-    Timestamps without a timezone are rejected.
-    """
     return to_utc(value).strftime(CANONICAL_FORMAT) + "Z"
 
 

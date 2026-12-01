@@ -29,10 +29,7 @@ SCREENSHOT_EXTRA_KEYS = ("image_path", "image_bytes", "status", "capture_id", "p
 
 
 def project_capture(payload: str) -> Signal | None:
-    """The signal for a capture, slept or woke record, or None for excluded, paused and resumed.
-
-    A slept or woke signal carries only its kind, in extras.
-    """
+    """The signal for a capture, slept or woke record, or None for excluded, paused and resumed."""
     record = parse_record(payload)
     if record.kind in MOMENT_KINDS:
         return Signal(extras=json.dumps({"kind": record.kind}))
@@ -49,7 +46,6 @@ def project_capture(payload: str) -> Signal | None:
 
 
 def project_screenshot(payload: str) -> Signal:
-    """The signal for a screenshot record: app, title, capped recognized text, and extras."""
     data = parse_record(payload).fields
     extras = {key: data[key] for key in SCREENSHOT_EXTRA_KEYS if data.get(key) is not None}
     return Signal(

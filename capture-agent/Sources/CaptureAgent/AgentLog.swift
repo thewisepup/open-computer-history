@@ -1,6 +1,5 @@
 import os
 
-/// The agent's log: each record has a category, a level, a public message and an optional private detail, handed to one write closure.
 public struct AgentLog: Sendable {
     public enum Category: String, CaseIterable, Sendable {
         case lifecycle, capture, spool, screenshots, ocr
@@ -23,7 +22,6 @@ public struct AgentLog: Sendable {
         self.write = write
     }
 
-    /// Writes to the unified log under the agent's bundle id, one category per `Category`, with the detail marked private.
     public static func unified() -> AgentLog {
         let loggers = Dictionary(uniqueKeysWithValues: Category.allCases.map {
             ($0, Logger(subsystem: AgentIdentity.bundleIdentifier, category: $0.rawValue))
@@ -44,7 +42,6 @@ public struct AgentLog: Sendable {
         }
     }
 
-    /// Prints each message on its own line, leaving out the private detail.
     public static let standardOutput = AgentLog { print($0.message) }
 
     func debug(_ category: Category, _ message: String, private detail: String? = nil) {

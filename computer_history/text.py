@@ -9,24 +9,19 @@ _URL_CONTROL_CHARS = dict.fromkeys([*range(0x20), 0x7F])
 
 
 def clean_text(value: object, limit: int = MAX_TEXT_LENGTH) -> str | None:
-    """Strip and collapse whitespace and cap the length. Empty text and non-strings become None."""
     if not isinstance(value, str):
         return None
     return " ".join(_scrub(value).split())[:limit] or None
 
 
 def clean_url(value: str | None) -> str | None:
-    """Remove control characters and cap the length. Empty becomes None."""
     if value is None:
         return None
     return _sanitize_url(value)[:MAX_URL_LENGTH] or None
 
 
 def extract_domain(url: str | None) -> str | None:
-    """The lowercased host of a web URL, without port or a leading www.
-
-    Missing, unreadable and non-web URLs (chrome://, file://, ...) become None.
-    """
+    """The lowercased host of a web URL without port or leading www, or None for non-web URLs."""
     if not url:
         return None
     try:
@@ -47,5 +42,5 @@ def _sanitize_url(value: str) -> str:
 
 
 def _scrub(value: str) -> str:
-    # Replace characters SQLite cannot store.
+    # Replace lone surrogates, which SQLite cannot store.
     return value.encode("utf-8", "replace").decode("utf-8")

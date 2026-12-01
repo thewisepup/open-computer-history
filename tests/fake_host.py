@@ -155,7 +155,6 @@ class FakeHostOptions(TypedDict, total=False):
     activitywatch_running: bool
     opening_starts_activitywatch: bool
     notify_error: str | None
-    spool_reads: Mapping[str, SpoolReads] | None
     agent_trees: Mapping[str, str] | None
     agent_tree_error: str | None
     agent_toolchain_missing: str | None

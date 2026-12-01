@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """PreToolUse guard: blocks calls that name the live data folder or run the stable CLI from PATH.
 
-Read, Grep and Glob are not guarded: reading live data is allowed, writing and running are not.
+Read, Grep and Glob are not guarded, and the stable CLI may run its read-only commands
+(READ_ONLY_COMMANDS): reading live data is allowed, writing and running anything else are not.
 """
 
 import json
@@ -17,6 +18,8 @@ PATH_FIELDS = ("file_path", "notebook_path")
 CLI = "computer-history"
 DEV_CLI = ".venv/bin/" + CLI
 STABLE_LINK = ".local/bin/" + CLI
+READ_ONLY_COMMANDS = ("status", "logs")
+GLOBAL_OPTIONS_WITH_VALUE = ("--db-path", "--log-level")
 LIVE_FOLDER_MESSAGE = (
     "Blocked by .claude/hooks/guard-live-data.py: this call names Brandon's live data folder "
     f"({LIVE_FOLDER_PATH}/), which holds his real database, spool and screenshots. Use the "
@@ -26,7 +29,8 @@ LIVE_FOLDER_MESSAGE = (
 )
 BARE_CLI_MESSAGE = (
     f"Blocked by .claude/hooks/guard-live-data.py: a bare `{CLI}` resolves through PATH to "
-    f"~/{STABLE_LINK}, the stable install, which runs on Brandon's live data folder. Run the "
+    f"~/{STABLE_LINK}, the stable install, which runs on Brandon's live data folder. Only its "
+    f"read-only commands may run from PATH ({', '.join(READ_ONLY_COMMANDS)}). Run the "
     f"checkout's dev CLI instead: {DEV_CLI} (in a fresh worktree, run scripts/venv-python "
     "once to create .venv). If Brandon asked for this call on the stable install, tell him it "
     "is blocked and let him run it himself."
@@ -43,11 +47,31 @@ def names_live_folder(text):
     return bool(LIVE_FOLDER.search(flattened))
 
 
-def runs_cli_from_path(command):
-    """Says whether a Bash command runs the CLI by its bare name or through the stable link."""
-    from shell_commands import command_words
+def subcommand(args):
+    """Returns the subcommand the CLI's arguments name, skipping global options, or None."""
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--":
+            return args[i + 1] if i + 1 < len(args) else None
+        if not arg.startswith("-"):
+            return arg
+        takes_value = "=" not in arg and len(arg) > 2
+        takes_value = takes_value and any(o.startswith(arg) for o in GLOBAL_OPTIONS_WITH_VALUE)
+        i += 2 if takes_value else 1
+    return None
 
-    return any(w == CLI or w.endswith("/" + STABLE_LINK) for w in command_words(command))
+
+def runs_cli_from_path(command):
+    """Says whether a Bash command runs the CLI by its bare name or through the stable link,
+    for anything but a read-only command."""
+    from shell_commands import command_calls
+
+    return any(
+        (word == CLI or word.endswith("/" + STABLE_LINK))
+        and subcommand(args) not in READ_ONLY_COMMANDS
+        for word, args in command_calls(command)
+    )
 
 
 def blocked_reason(tool_name, tool_input, cwd):

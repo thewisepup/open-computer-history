@@ -221,8 +221,9 @@ def _inline_scripts(word, args):
     return []
 
 
-def command_words(command):
-    """Returns the program every simple command in a command line runs, nested scripts included."""
+def command_calls(command):
+    """Returns (program, arguments) for every simple command in a command line, nested scripts
+    included."""
     found = []
     for words in simple_commands(command):
         word, args = _split_command(words)
@@ -230,8 +231,8 @@ def command_words(command):
             continue
         looked_up = SUBSTITUTION.fullmatch(word)
         word = looked_up.group(1) if looked_up else word
-        found.append(word)
+        found.append((word, args))
         nested = [word] if re.search(r"\s", word) else _inline_scripts(word, args)
         for script in nested:
-            found.extend(command_words(script))
+            found.extend(command_calls(script))
     return found

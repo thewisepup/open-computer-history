@@ -53,11 +53,15 @@ from computer_history.sources.activitywatch.frontmost import (
     stored_app_spans,
 )
 from computer_history.sources.activitywatch.normalize import project_signal
-from computer_history.sources.activitywatch.pull import STABILITY_MARGIN_SECONDS
+from computer_history.sources.activitywatch.pull import (
+    AFK_STABILITY_MARGIN_SECONDS,
+    STABILITY_MARGIN_SECONDS,
+)
 from computer_history.sources.activitywatch.watchers import watcher_ends
 
 __all__ = [
     "AFK_SOURCE",
+    "AFK_STABILITY_MARGIN_SECONDS",
     "DEFAULT_AW_URL",
     "RESUME_OVERLAP_SECONDS",
     "STABILITY_MARGIN_SECONDS",

@@ -28,6 +28,7 @@ from computer_history.sources import (
 from computer_history.sources import activitywatch as aw
 from computer_history.sources.activitywatch import (
     AFK_SOURCE,
+    AFK_STABILITY_MARGIN_SECONDS,
     RESUME_OVERLAP_SECONDS,
     STABILITY_MARGIN_SECONDS,
     WEB_SOURCE,
@@ -185,6 +186,21 @@ def test_latest_event_settles_once_its_end_is_older_than_the_margin(
     assert len(pull.observations) == (1 if settled else 0)
     assert pull.held_back == (0 if settled else 1)
     assert pull.settled_until == (now if settled else at(0))
+
+
+@pytest.mark.parametrize(
+    ("age_seconds", "settled"),
+    [(AFK_STABILITY_MARGIN_SECONDS + 1, True), (AFK_STABILITY_MARGIN_SECONDS, False)],
+)
+def test_latest_afk_event_settles_only_after_the_watcher_can_no_longer_extend_it(
+    age_seconds: float, settled: bool
+) -> None:
+    fake = FakeAW({AFK_BUCKET: "afkstatus"})
+    fake.add(AFK_BUCKET, 0, 60, {"status": "not-afk"})
+    pull = ActivityWatch(fake).pull_after(
+        AFK_SOURCE, None, now=at(1) + timedelta(seconds=age_seconds)
+    )
+    assert pull.held_back == (0 if settled else 1)
 
 
 def test_event_created_during_the_pull_counts_as_latest() -> None:

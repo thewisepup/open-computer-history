@@ -104,7 +104,6 @@ def cmd_update(args: argparse.Namespace) -> int:
 
 
 def format_update(report: UpdateReport, layout: Layout) -> list[str]:
-    """The lines update prints for its report."""
     if report.action is None:
         line = f"Already up to date: version {report.kept} is current"
         if report.behind:

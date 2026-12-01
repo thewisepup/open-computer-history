@@ -14,13 +14,14 @@ from typing import Any
 
 from fake_aw import FakeAW
 
+from computer_history.sources.activitywatch.pull import AFK_POLL_SECONDS, AFK_TIMEOUT_SECONDS
 from computer_history.store import to_utc
 
 WINDOW_BUCKET = "aw-watcher-window_test-host.local"
 AFK_BUCKET = "aw-watcher-afk_test-host.local"
 
-AFK_TIMEOUT = 180.0
-AFK_POLL_TIME = 5
+AFK_TIMEOUT = AFK_TIMEOUT_SECONDS
+AFK_POLL_TIME = AFK_POLL_SECONDS
 AFK_PULSETIME = AFK_TIMEOUT + AFK_POLL_TIME
 WINDOW_PULSETIME = max(1.0 * 1.5, 1.0 + 1.0)
 TD1MS = timedelta(milliseconds=1)
@@ -30,10 +31,7 @@ T0 = datetime(2026, 11, 17, 9, 0, tzinfo=UTC)
 
 
 class HeartbeatAW(FakeAW):
-    """The fake ActivityWatch API, taking heartbeats the way aw-server-rust merges them.
-
-    It starts with no buckets: each watcher creates its own when it starts.
-    """
+    """The fake ActivityWatch API, taking heartbeats the way aw-server-rust merges them."""
 
     def __init__(self) -> None:
         super().__init__({}, t0=T0)
@@ -47,7 +45,6 @@ class HeartbeatAW(FakeAW):
         pulsetime: float,
         duration: float = 0.0,
     ) -> None:
-        """Merge the heartbeat into the bucket's last event, or store it as a new event."""
         events = self.events[bucket_id]
         last = max(events, key=lambda raw: to_utc(raw["timestamp"])) if events else None
         if last is not None and last["data"] == data:
@@ -169,7 +166,6 @@ def live_through(day: Day, aw: HeartbeatAW, poll: Poll) -> None:
 
 
 def bucket_events(aw: HeartbeatAW, bucket_id: str) -> dict[str, tuple[str, float]]:
-    """Each event ActivityWatch holds, by its source id: when it starts and how long it lasts."""
     return {
         f"{bucket_id}/{raw['id']}": (raw["timestamp"], raw["duration"])
         for raw in aw.events.get(bucket_id, [])
@@ -177,7 +173,6 @@ def bucket_events(aw: HeartbeatAW, bucket_id: str) -> dict[str, tuple[str, float
 
 
 def stored_events(conn: sqlite3.Connection, stream: str) -> dict[str, tuple[str, float]]:
-    """Each stored observation of the stream, by its source id, as its payload gives it."""
     rows = conn.execute("SELECT source_id, payload FROM observations WHERE source = ?", (stream,))
     stored = {}
     for source_id, payload in rows:

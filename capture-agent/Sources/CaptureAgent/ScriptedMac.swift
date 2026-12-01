@@ -43,7 +43,6 @@ final class ScriptedMac: Mac, @unchecked Sendable {
     func samplePresence() -> Presence { presence }
     func onSleepChange(_ handler: @escaping @Sendable (SleepChange, Date) -> Void) { sleepHandler = handler }
 
-    /// Tells the sleep handler of a sleep or wake now, as changing presence.asleep does.
     func sleepChanged(_ change: SleepChange) { sleepHandler(change, now()) }
 
     func accessibilityTrusted() -> Bool { trusted }
@@ -149,7 +148,6 @@ final class ScriptedElement: AccessibilityElement {
     func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 }
 
-/// A striped test image whose stripes shift with the seed, so different seeds give different pictures.
 func fixtureImage(width: Int, height: Int, seed: Int = 0) -> CGImage {
     let context = CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

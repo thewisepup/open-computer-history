@@ -2,25 +2,18 @@
 
     ActivityWatch HTTP API
           |
-      client.py      the HTTP calls, nothing else (AWError: source unavailable)
+      client.py      the HTTP calls (AWError: source unavailable)
           |
       discovery.py   buckets -> streams (aw-window, aw-afk, aw-web)
           |
-      pull.py        fetch each bucket's events, keep the settled ones as raw observations
-          |          (a source's frontier is the earliest bucket frontier), or fetch
-          |          each bucket's newest event, for status
-      adapter.py     ActivityWatch: the adapter the ingest runner drives, and the
-                     only way to pull; it owns the position (the frontier as a
-                     timestamp, rewound on resume), which nothing else decodes
+      pull.py        each bucket's settled events as raw observations, or its newest event
+          |
+      adapter.py     ActivityWatch, the adapter the ingest runner drives; owns the position
                      history.py: where a stream's history begins, for backfill
-                     normalize.py: its projectors, stored payload -> signal
-                     (app, domain, url, title)
-      afk.py         attended time for status: stored aw-afk spans plus each AFK
-                     bucket's newest, still-growing event
-      frontmost.py   the app in front on this host, for status: its stored aw-window
-                     spans plus each of its window buckets' newest, still-growing event
-      watchers.py    where this host's AFK and window sources last advanced, by
-                     their most recent bucket, for the watchdog
+                     normalize.py: stored payload -> signal
+      afk.py         attended time for status: stored aw-afk spans plus each bucket's newest event
+      frontmost.py   the app in front: stored aw-window spans plus each bucket's newest event
+      watchers.py    where this host's AFK and window sources last advanced, for the watchdog
 
 An event that may still be growing is held back for a later poll: delayed,
 never lost. AFK events wait longer than the others, since aw-watcher-afk can extend

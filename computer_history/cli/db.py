@@ -7,7 +7,6 @@ from computer_history.store import OpenedStore, StoreState
 
 
 def store_unavailable(store: OpenedStore) -> int:
-    """Print why the database cannot be used and return the exit code."""
     print(_unavailable_reason(store), file=sys.stderr)
     if store.state is StoreState.BUSY:
         print(db_busy_hint(store.path), file=sys.stderr)

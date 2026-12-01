@@ -1,6 +1,5 @@
 import Foundation
 
-/// The apps whose windows the agent never reads, matched by bundle id or a prefix of it, ignoring case.
 public struct Denylist: Equatable, Sendable {
     public static let builtIn: Set<String> = [
         "com.1password",
@@ -17,7 +16,6 @@ public struct Denylist: Equatable, Sendable {
 
     public let bundleIDs: Set<String>
 
-    /// The built-in apps plus the given bundle ids.
     public init(adding bundleIDs: some Sequence<String> = []) {
         self.bundleIDs = Set(Self.builtIn.union(bundleIDs).map { $0.lowercased() })
     }
@@ -28,7 +26,6 @@ public struct Denylist: Equatable, Sendable {
     }
 }
 
-/// Whether a bundle id is the given one or sits under it, ignoring case.
 func bundleID(_ id: String, isWithin prefix: String) -> Bool {
     let id = id.lowercased()
     let prefix = prefix.lowercased()

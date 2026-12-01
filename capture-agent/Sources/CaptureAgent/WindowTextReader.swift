@@ -1,6 +1,6 @@
 import Foundation
 
-/// The limits a window read keeps to, and the apps that never get the accessibility flag.
+/// Window read limits, and in flagOffList the apps that never get the accessibility flag.
 public struct WindowTextSettings: Equatable, Sendable {
     public var textCapBytes: Int
     public var callTimeout: TimeInterval
@@ -20,7 +20,7 @@ public struct WindowTextSettings: Equatable, Sendable {
     }
 }
 
-/// What one read of the focused window found: the title, the kept text, the full length in UTF-8 bytes and whether the read timed out, or an excluded window with no text.
+/// One read of the focused window, with fullLength in UTF-8 bytes.
 public struct WindowText: Equatable, Sendable {
     public let title: String?
     public let text: String
@@ -31,7 +31,6 @@ public struct WindowText: Equatable, Sendable {
     static let excluded = WindowText(title: nil, text: "", fullLength: 0, timedOut: false, excluded: true)
 }
 
-/// Reads the focused window's title and content text from an application's accessibility tree.
 public final class WindowTextReader<Element: AccessibilityElement> {
     let settings: WindowTextSettings
     let denylist: Denylist
@@ -54,8 +53,7 @@ public final class WindowTextReader<Element: AccessibilityElement> {
         self.now = now
     }
 
-    /// Reads the application's focused window, stopping early with the text so far if a call or the window budget times out.
-    /// Reads nothing of a private window or password-manager page.
+    /// Reads the application's focused window.
     public func read(_ application: FocusedApplication) -> WindowText {
         var walk = WindowWalk<Element>(
             capBytes: settings.textCapBytes,

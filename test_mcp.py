@@ -1,4 +1,3 @@
-"""Protocol-level checks using the official MCP client."""
 import unittest
 from unittest.mock import patch
 

@@ -1,5 +1,3 @@
-"""The ordinary days a persona lives through, as stretches from midnight to midnight."""
-
 from __future__ import annotations
 
 import random

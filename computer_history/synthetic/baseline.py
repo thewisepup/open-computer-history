@@ -21,7 +21,6 @@ def baseline_sqlite(path: Path) -> str:
 
 
 def recorded(operation: Operation, costs: Costs) -> Costs:
-    """The costs the gate keeps for the operation: pages only for one that writes."""
     return costs if operation.writes else replace(costs, pages=0, table_pages={})
 
 

@@ -1,9 +1,4 @@
-"""Turn the kill matrix into a keep/prune report, or compare two matrices.
-
-report: picks the smallest set of tests that still kills every caught mutant and
-writes markdown listing kept tests, prune candidates and surviving mutants.
-compare: lists mutants a before-matrix holds that an after-matrix no longer holds.
-"""
+"""Turn the kill matrix into a keep/prune report from the smallest killing test set, or list mutants lost between two matrices."""
 
 import argparse
 import json

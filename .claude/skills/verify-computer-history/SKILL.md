@@ -1,6 +1,6 @@
 ---
 name: verify-computer-history
-description: Drive the real computer-history CLI (ingest, status, backfill, rebuild-signals, backup, restore, logs) against an isolated run with a seeded fake ActivityWatch and its own database and spool, and capture transcripts as proof. Use when asked to prove, demo or verify a CLI change end to end in the real app, beyond pytest.
+description: Drive the real computer-history CLI (ingest, status, backfill, rebuild-signals, backup, restore, logs) against an isolated run with a seeded fake ActivityWatch and its own database and spool, and capture transcripts as proof. Use when asked to prove, demo or verify a CLI change end to end in the real app, beyond pytest, and when reproducing a bug in one of those commands, checking what a migration does to a fresh database, or seeing what a command really prints.
 ---
 
 # Verify computer-history

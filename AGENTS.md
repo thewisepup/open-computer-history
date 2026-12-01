@@ -23,6 +23,12 @@ summaries.
 - `computer_history/synthetic/` — synthetic datasets: a persona's timeline,
   rendered per source and built through the real backfill and poll, with a
   manifest of true answers that tests check against.
+- `.claude/skills/verify-computer-history/scripts/chv` — the CLI for
+  driving the real app: `up` starts an isolated run (its own database, spool
+  and fake ActivityWatch), then `doctor`, `cli <command>`, `spool-seed`,
+  `sql`, `down`; a whole session takes a few seconds. Use it to prove or
+  debug a change to `ingest`, `status`, `backfill`, `rebuild-signals`,
+  `backup`, `restore` or `logs` end to end; the `verify-computer-history` skill has the commands.
 - `capture-agent/` — the signed Swift capture agent macOS starts at login;
   its README has the build, install, test and log commands, and the spool
   record format.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +23,7 @@ from computer_history.cli.formatting import (
     when,
 )
 from computer_history.cli.sources import AW_CHECK_TIMEOUT_SECONDS
+from computer_history.cli.status_json import status_document
 from computer_history.sources import (
     ActivityWatch,
     AWClient,
@@ -95,6 +97,12 @@ def cmd_status(args: argparse.Namespace) -> int:
             hostname=gethostname(),
             day_start=local_midnight(now),
         )
+    if args.json:
+        document = status_document(
+            store, report, aw_url=args.aw_url, spool=spool_path, profile=args.profile, now=now
+        )
+        print(json.dumps(document, indent=2, ensure_ascii=False))
+        return _exit_code(store, report.store)
     code = _print_store(store, report, args.aw_url, spool_path, now)
     print()
     _print_backups(report.backups, report.backups_overdue, now)
@@ -130,22 +138,26 @@ def _print_store(
     print(LIVE_CHECKS_TITLE)
     for line in finding_lines(assessment.findings, now):
         print(line)
-    if store.state in (StoreState.MISSING, StoreState.OUTDATED):
-        return 0
     details = report.store
-    if details is None:
-        return store_unavailable(store)
-    print()
-    _print_sources(details.sources, now)
-    print()
-    _print_gaps(details)
-    print()
-    _print_agent(details.capture, spool_path, now)
-    print()
-    _print_screenshots(details.screenshots, now)
-    print()
-    _print_counts(details.counts)
-    return 0
+    if details is not None:
+        print()
+        _print_sources(details.sources, now)
+        print()
+        _print_gaps(details)
+        print()
+        _print_agent(details.capture, spool_path, now)
+        print()
+        _print_screenshots(details.screenshots, now)
+        print()
+        _print_counts(details.counts)
+    return _exit_code(store, details)
+
+
+def _exit_code(store: OpenedStore, details: StoreDetails | None) -> int:
+    """0 unless the database exists but cannot be read, when it prints why and returns 1."""
+    if details is not None or store.state in (StoreState.MISSING, StoreState.OUTDATED):
+        return 0
+    return store_unavailable(store)
 
 
 def _activitywatch(

@@ -22,6 +22,7 @@ public final class SpoolWriter: SpoolAppender, @unchecked Sendable {
     public static let finishedSuffix = ".jsonl"
     static let folderMode: mode_t = 0o700
     static let fileMode: mode_t = 0o600
+    static let lastFinishedReadLimit = 64
 
     /// Another agent holds the spool's lock.
     public struct InUse: Error, CustomStringConvertible {
@@ -119,7 +120,7 @@ public final class SpoolWriter: SpoolAppender, @unchecked Sendable {
         let descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC, Self.fileMode)
         guard descriptor >= 0 else { throw posixError() }
         fchmod(descriptor, Self.fileMode)
-        var bytes = [UInt8](repeating: 0, count: 64)
+        var bytes = [UInt8](repeating: 0, count: Self.lastFinishedReadLimit)
         let count = pread(descriptor, &bytes, bytes.count, 0)
         guard count >= 0 else {
             let error = posixError()
@@ -133,7 +134,8 @@ public final class SpoolWriter: SpoolAppender, @unchecked Sendable {
 
     private func saveLastFinished(_ stamp: SpoolTime) throws {
         let line = Array((stamp.fileStamp + "\n").utf8)
-        guard pwrite(lastFinishedFile, line, line.count, 0) == line.count else { throw posixError() }
+        let written = pwrite(lastFinishedFile, line, line.count, 0)
+        guard written == line.count else { throw written < 0 ? posixError() : POSIXError(.EIO) }
     }
 
     private func openHandle() throws -> FileHandle {

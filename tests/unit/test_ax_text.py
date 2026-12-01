@@ -267,7 +267,9 @@ def test_a_later_file_under_a_stored_name_is_left_for_the_next_read(
 
     assert reused.exists()
     poll(conn, [CaptureSpool(spool_dir)], now=NOW)
-    assert [row[0][-1] for row in observations(conn)] == ["1", "2", "3"]
+    assert [row[0] for row in observations(conn)] == [
+        json.loads(record(n, T0))["id"] for n in (1, 2, 3)
+    ]
     assert finished_files(spool_dir) == []
 
 

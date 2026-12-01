@@ -101,16 +101,16 @@ When a config gives an unexpected result:
    `test_a_later_file_under_a_stored_name_is_left_for_the_next_read` in
    `tests/unit/test_ax_text.py` shows how: two `CaptureSpool` instances, the
    test store, and `commit_pull`, with the agent's rename played by writing
-   the file. If the real code does not lose the record, the model is wrong. Fix the model to match the code before you
-   trust any result.
+   the file. If the real code does not lose the record, the model is wrong.
+   Fix the model to match the code before you trust any result.
 2. Check each step against the table above. A model step must be one
    indivisible step in the code: one syscall, or one SQLite transaction. If the
    code splits a step, split the action. If the model lets something happen
    that the code rules out, add the guard, and point to the code line that
    rules it out.
 3. Never weaken an invariant, drop a config, or mark a config as expected to
-   fail to make a result pass. A real violation is a finding: report it with the path in the
-   code's words. Do not change product code unless the user asks.
+   fail to make a result pass. A real violation is a finding: report it with
+   the path in the code's words. Do not change product code unless the user asks.
 
 ## Update the model for an intended change
 

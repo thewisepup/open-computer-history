@@ -59,7 +59,7 @@ def remove_finished(path: Path, identity: FileIdentity) -> None:
     """Delete a stored finished file, unless a later file has taken its name."""
     try:
         if _identity(path.lstat()) == identity:
-            path.unlink(missing_ok=True)
+            path.unlink()
     except FileNotFoundError:
         return
     except OSError as exc:
@@ -69,7 +69,7 @@ def remove_finished(path: Path, identity: FileIdentity) -> None:
 def set_aside(path: Path, identity: FileIdentity | None = None) -> Path | None:
     """Move a file into the spool's unreadable folder under a name no other file there has.
 
-    Returns where it went, or None if the file, or the one with that identity, is gone.
+    Returns where it went, or None if the file it read is gone.
     """
     folder = path.parent / UNREADABLE_FOLDER
     target = folder / path.name

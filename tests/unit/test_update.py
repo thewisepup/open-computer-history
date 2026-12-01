@@ -846,13 +846,20 @@ def test_rollback_refuses_a_database_the_previous_version_cannot_open(
 @pytest.mark.parametrize(
     ("breaks", "why"),
     [
-        (lambda migrations: shutil.rmtree(migrations), "it holds no migrations"),
+        (
+            lambda migrations: shutil.rmtree(migrations.parent.parent),
+            "no computer_history package found in {venv}",
+        ),
+        (
+            lambda migrations: [sql.unlink() for sql in migrations.glob("*.sql")],
+            "it holds no migrations",
+        ),
         (
             lambda migrations: (migrations / "bad.sql").write_text(""),
             "migration file 'bad.sql' is not named NNN_description.sql",
         ),
     ],
-    ids=["missing", "unreadable"],
+    ids=["no package", "no migrations", "unreadable"],
 )
 def test_rollback_refuses_a_previous_version_whose_schema_support_cannot_be_read(
     run: RunCli, layout: Layout, breaks: Callable[[Path], object], why: str
@@ -866,6 +873,7 @@ def test_rollback_refuses_a_previous_version_whose_schema_support_cannot_be_read
     old = version_name(OLDER)
     venv = layout.versions / old / VENV_FOLDER_NAME
     breaks(installed_package(venv) / "store" / "migrations")
+    why = why.format(venv=venv)
     host = FakeHost(loaded=[BACKEND.label])
     before = install_state(layout)
 

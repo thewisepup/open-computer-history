@@ -151,15 +151,20 @@ def installs(host: FakeHost) -> list[str]:
     return [label for call, label in host.calls if call == "install_agent"]
 
 
-def test_an_installed_agent_record_nested_past_the_parser_limit_reads_as_corrupt(
-    layout: Layout,
+@pytest.mark.parametrize(
+    ("record", "error"),
+    [(b"[" * 100_000, "RecursionError("), (b"\xff\xfe", "UnicodeDecodeError(")],
+    ids=["nested past the parser limit", "not UTF-8"],
+)
+def test_an_installed_agent_record_the_parser_cannot_take_reads_as_corrupt(
+    layout: Layout, record: bytes, error: str
 ) -> None:
-    layout.installed_agent.write_text("[" * 100_000)
+    layout.installed_agent.write_bytes(record)
 
     found = installed_agent(layout)
 
     assert isinstance(found, UnreadableAgentRecord)
-    assert found.error.startswith(f"{layout.installed_agent} is corrupt (RecursionError(")
+    assert found.error.startswith(f"{layout.installed_agent} is corrupt ({error}")
 
 
 def test_a_record_from_the_new_agent_verifies_it_and_the_update_line_says_so(

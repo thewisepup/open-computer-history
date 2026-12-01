@@ -47,13 +47,13 @@ def installed_agent(layout: Layout) -> InstalledAgent | UnreadableAgentRecord | 
     if not layout.capture_agent_app.is_dir():
         return None
     try:
-        text = layout.installed_agent.read_text(encoding="utf-8")
+        raw = layout.installed_agent.read_bytes()
     except FileNotFoundError:
         return None
     except OSError as exc:
         return UnreadableAgentRecord(f"{layout.installed_agent} could not be read ({exc})")
     try:
-        data = json.loads(text)
+        data = json.loads(raw.decode("utf-8"))
         return InstalledAgent(
             str(data["built_from"]), datetime.fromisoformat(str(data["installed_at"]))
         )

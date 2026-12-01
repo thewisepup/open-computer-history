@@ -132,7 +132,7 @@ def test_logs_skips_lines_without_a_usable_time(
     good = doc(5, "info", "cli.ingest", "cycle ok", "dddd4444")
     lines = [{**good, "ts": None}, {**good, "ts": "yesterday"}, {**good, "ts": "2026-11-20T10:00"}]
     rows = [json.dumps(row) for row in [*lines, good]]
-    (log_dir / LOG_FILE_NAME).write_text("\n".join(rows) + "\n")
+    (log_dir / LOG_FILE_NAME).write_text("\n".join(rows) + "\n" + '{"ts": "2026-11-19T11:5')
 
     assert cli.main(["logs"]) == 0
     captured = capsys.readouterr()

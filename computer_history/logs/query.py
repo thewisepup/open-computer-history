@@ -58,7 +58,7 @@ class LogRecords:
             return
         with path.open(encoding="utf-8", errors="replace") as lines:
             for line in lines:
-                if not line.strip():
+                if not line.strip() or not line.endswith("\n"):
                     continue
                 doc = _parse(line)
                 at = None if doc is None else _time(doc.get("ts"))

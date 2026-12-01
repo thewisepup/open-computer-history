@@ -59,7 +59,7 @@ need_run() {
 # A pid is ours only if it is alive and its command line names this run.
 ours() {
   local pid="$1"
-  [ -n "$pid" ] && ps -p "$pid" -o command= 2>/dev/null | grep -q -- "$CHV_RUN"
+  [ -n "$pid" ] && ps -ww -p "$pid" -o command= 2>/dev/null | grep -q -- "$CHV_RUN"
 }
 
 next_evidence() {

@@ -23,7 +23,8 @@
                      their most recent bucket, for the watchdog
 
 An event that may still be growing is held back for a later poll: delayed,
-never lost. Every event starting before a stream's settled-until time is stored.
+never lost. AFK events wait longer than the others, since aw-watcher-afk can extend
+one for longer. Every event starting before a stream's settled-until time is stored.
 An event written late that reaches back past where a poll resumes (aw-watcher-afk
 dates a new AFK event from the last input, even across a sleep) is refetched whole.
 """

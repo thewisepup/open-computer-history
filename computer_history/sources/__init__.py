@@ -11,9 +11,10 @@ capture_spool/   the same for the capture spool's ax-text and screenshot streams
   runner.py      poll every stream of every source, once or in the watch loop,
       |          pulling again while a pull says there is more; a source that
       |          fails, expectedly or not, skips only its own streams
-  ingest_health.py  the watch loop's last cycle and failure streak, in one file
-      |          beside the database rewritten after every cycle, with an alert
-      |          through the host adapter when a streak lasts and when it ends
+  ingest_health.py  the health file beside the database (the watch loop's last
+      |          cycle and failure streak), read with one error when unreadable;
+      |          the streak carries on from it, rewrites it after every cycle and
+      |          alerts through the host adapter when it lasts and when it ends
   cycle_report.py   each cycle's one log record, counted toward that streak
       |
   backfill.py    plan a stream's history in chunks, then ingest them oldest first
@@ -28,19 +29,18 @@ capture_spool/   the same for the capture spool's ax-text and screenshot streams
 
 agent_health.py  for status, the watchdog and update's agent check: the capture
                  agent's stored records and spool, judged against aw-afk and
-                 aw-window, drawing on both adapters; update reads them afresh
-                 through StoredAndSpooled
+                 aw-window, drawing on both adapters
 """
 
 from computer_history.sources.activitywatch import ActivityWatch, AWClient
 from computer_history.sources.agent_health import (
     CaptureHealth,
     CaptureLiveness,
-    DatabaseRead,
-    StoredAndSpooled,
     active_spans,
+    active_time,
     capture_health,
     capture_liveness,
+    newest_record,
 )
 from computer_history.sources.backfill import (
     BACKFILL_CHUNK,
@@ -66,12 +66,11 @@ from computer_history.sources.cycle_report import CycleReporter
 from computer_history.sources.ingest_health import (
     ALERT_AFTER_FAILURES,
     FailureStreak,
+    HealthFile,
+    HealthUnreadable,
     IngestHealth,
     Recovery,
     StreakAlert,
-    health_path,
-    read_health,
-    write_health,
 )
 from computer_history.sources.projection import KNOWN_SOURCES, projector_for, reproject_signals
 from computer_history.sources.runner import (
@@ -99,9 +98,10 @@ __all__ = [
     "ChunkDone",
     "CycleReporter",
     "CycleSummary",
-    "DatabaseRead",
     "FailureKind",
     "FailureStreak",
+    "HealthFile",
+    "HealthUnreadable",
     "HistorySource",
     "IngestHealth",
     "IngestOutcome",
@@ -109,24 +109,22 @@ __all__ = [
     "Recovery",
     "Source",
     "SourceUnavailable",
-    "StoredAndSpooled",
     "StreakAlert",
     "StreamFailure",
     "StreamProjector",
     "active_spans",
+    "active_time",
     "capture_health",
     "capture_liveness",
     "commit_pull",
     "failure_of",
-    "health_path",
+    "newest_record",
     "plan_all_backfills",
     "plan_backfill",
     "poll",
     "projector_for",
-    "read_health",
     "reproject_signals",
     "resolve_spool_path",
     "run_backfill",
     "watch",
-    "write_health",
 ]

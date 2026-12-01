@@ -3,11 +3,11 @@ from __future__ import annotations
 import argparse
 import sqlite3
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 
+from computer_history.cli import formatting
 from computer_history.cli.db import db_busy_hint, store_unavailable
-from computer_history.cli.formatting import duration, when
+from computer_history.cli.formatting import duration, plural, when
 from computer_history.cli.sources import source_failed
 from computer_history.sources import (
     BACKFILL_CHUNK,
@@ -33,7 +33,7 @@ from computer_history.store import (
 def cmd_backfill(args: argparse.Namespace) -> int:
     db_path: Path = args.database
     source = ActivityWatch(AWClient(args.aw_url))
-    now = datetime.now(UTC)
+    now = formatting.utc_now()
     if args.start is not None and args.end is not None and args.start >= args.end:
         print("--start must be before --end", file=sys.stderr)
         return 2
@@ -67,7 +67,14 @@ def cmd_backfill(args: argparse.Namespace) -> int:
 def _backfill(
     conn: sqlite3.Connection, source: ActivityWatch, plans: list[BackfillPlan], db_path: Path
 ) -> int:
-    run = run_backfill(conn, source, plans, on_chunk=_print_chunk, on_stream=_print_done)
+    run = run_backfill(
+        conn,
+        source,
+        plans,
+        clock=formatting.utc_now,
+        on_chunk=_print_chunk,
+        on_stream=_print_done,
+    )
     if run.ok:
         print()
         _print_backfill_totals(run.results)
@@ -144,8 +151,6 @@ def _progress_note(result: BackfillResult) -> str:
                 "progress not set: this range does not start before all of the source's"
                 " history, so the next `ingest` reads from the beginning"
             )
-        case BackfillProgress.NO_POSITION:
-            return "progress not set: the source reported no position to resume from"
         case BackfillProgress.SET_MEANWHILE | None:
             return "progress not set: another ingest set it meanwhile"
 
@@ -153,7 +158,7 @@ def _progress_note(result: BackfillResult) -> str:
 def _print_plan(plan: BackfillPlan, *, list_chunks: bool) -> None:
     name = plan.stream
     buckets = len(plan.parts)
-    head = f"  {name} ({buckets} bucket{'s' if buckets != 1 else ''}):"
+    head = f"  {name} ({buckets} {plural('bucket', buckets)}):"
     if plan.settled_until is not None:
         bound = f"up to its settled-until time {when(plan.settled_until)}"
     elif plan.has_progress:
@@ -171,8 +176,7 @@ def _print_plan(plan: BackfillPlan, *, list_chunks: bool) -> None:
         return
     count = len(plan.chunks)
     print(
-        f"{head} {_span(Chunk(plan.start, plan.end))} {bound},"
-        f" {count} chunk{'s' if count != 1 else ''}",
+        f"{head} {_span(Chunk(plan.start, plan.end))} {bound}, {count} {plural('chunk', count)}",
         flush=True,
     )
     for part, began in plan.earlier:

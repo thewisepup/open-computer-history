@@ -34,7 +34,8 @@ from stable_updates import (
 
 from computer_history.cli import ingest as cli_ingest
 from computer_history.host import CheckOutcome
-from computer_history.sources import read_health, runner
+from computer_history.sources import runner
+from computer_history.sources.capture_spool import UNREADABLE_FOLDER, default_spool_path
 from computer_history.stable import (
     BACKEND,
     BACKUPS_FOLDER_NAME,
@@ -358,6 +359,8 @@ def test_rollback_swaps_current_and_previous_without_the_network(
     )
     host = FakeHost(offline=True, loaded=[BACKEND.label])
     new, old = version_name(NEWER), version_name(OLDER)
+    agent = layout.installed_agent.read_bytes()
+    unreadable = default_spool_path(layout.database) / UNREADABLE_FOLDER
 
     code, out, err = run(stable_code(layout), "rollback", host=host)
 
@@ -367,14 +370,78 @@ def test_rollback_swaps_current_and_previous_without_the_network(
     assert ("main_commits", "20") not in host.calls
     assert restarted(host) == {BACKEND.label}
     assert host.calls.index(("unload", BACKEND.label)) < host.calls.index(("load", BACKEND.label))
+    assert not any(call == "install_agent" for call, _ in host.calls)
+    assert layout.installed_agent.read_bytes() == agent
     assert out[1:] == [
         f"Rolled back to version {old} from {new}",
         f"  previous      {new} (rollback again returns to it)",
-        f"  agent         not moved ({old} reads every record kind it writes)",
+        f"  agent         left as it is ({new}'s build)",
         "  backend       restarted",
+        f"  note: spool files {old} can't read are moved to {unreadable}/, not deleted",
     ]
     assert log_lines(layout)[-1]["action"] == "rolled back"
     _, out, _ = run(stable_code(layout), *STATUS, host=host)
+    assert section(out, INSTALL)[-1].startswith(f"  last update   rolled back {new} -> {old}, ")
+
+
+def test_rollback_with_no_record_of_the_agent_says_its_build_is_unknown(
+    run: RunCli, layout: Layout
+) -> None:
+    assert (
+        run(
+            stable_code(layout), "update", host=updating(layout, completes_a_cycle(health(layout)))
+        )[0]
+        == 0
+    )
+    layout.installed_agent.unlink()
+
+    code, out, err = run(stable_code(layout), "rollback", host=FakeHost(loaded=[BACKEND.label]))
+
+    assert code == 0, err
+    assert out[3] == "  agent         left as it is (its build unknown)"
+
+
+def test_status_skips_update_log_lines_whose_action_it_does_not_know(
+    run: RunCli, layout: Layout
+) -> None:
+    new, old = version_name(NEWER), version_name(OLDER)
+    known = {"at": "2026-11-20T17:22:03+00:00", "action": "rolled back", "from": new, "to": old}
+    unknown = {
+        "at": "2026-11-21T09:00:00+00:00",
+        "action": "agent wandered",
+        "from": "x",
+        "to": "y",
+    }
+    layout.update_log.write_text(f"{json.dumps(known)}\n{json.dumps(unknown)}\n")
+
+    _, out, _ = run(stable_code(layout), *STATUS, host=FakeHost())
+
+    assert section(out, INSTALL)[-1].startswith(f"  last update   rolled back {new} -> {old}, ")
+
+
+@pytest.mark.parametrize("agent_moved_back", [True, False])
+def test_an_older_versions_agent_rollback_line_still_clears_an_agent_fallback(
+    run: RunCli, layout: Layout, agent_moved_back: bool
+) -> None:
+    new, old = version_name(NEWER), version_name(OLDER)
+
+    def line(action: str, at: str, frm: str, to: str, **more: str) -> dict[str, str]:
+        return {"at": f"2026-11-20T{at}+00:00", "action": action, "from": frm, "to": to, **more}
+
+    lines = [
+        line("agent fell back", "10:00:00", new, old, reason="silent"),
+        line("updated", "10:00:01", old, new, agent="fell back"),
+        line("agent rolled back", "11:00:00", new, old, reason="older"),
+        line("rolled back", "11:00:01", new, old),
+    ]
+    if not agent_moved_back:
+        del lines[2]
+    layout.update_log.write_text("".join(f"{json.dumps(entry)}\n" for entry in lines))
+
+    _, out, _ = run(stable_code(layout), *STATUS, host=FakeHost())
+
+    fallbacks = [entry for entry in section(out, INSTALL) if "fell back" in entry]
+    assert len(fallbacks) == (0 if agent_moved_back else 1)
     assert section(out, INSTALL)[-1].startswith(f"  last update   rolled back {new} -> {old}, ")
 
 
@@ -450,7 +517,7 @@ def test_a_backend_whose_first_cycle_fails_keeps_holding(
     assert code == 0
     assert hold.exists()
     assert (spool / SPOOL_FILE).exists()
-    written = read_health(health(layout))
+    written = health(layout).read()
     assert written is not None
     assert written.sources_unavailable
 

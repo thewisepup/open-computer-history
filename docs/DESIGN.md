@@ -612,9 +612,10 @@ in the live folder and starts the backend at login from it:
   ingest-health.json       # {"cycle_at", "consecutive_failures", "failing_since", "last_success_at",
                            #  "last_error", "alerted_at", "sources_unavailable" (every failure was an
                            #  unreadable source)}, rewritten by ingest --watch after each cycle
-  update-log.jsonl         # one JSON line per update, fallback, agent fallback, rollback and agent moved
-                           #  by rollback; an "updated" line carries the capture agent's outcome;
-                           #  status shows the last whose action it knows
+  update-log.jsonl         # one JSON line per update, fallback, agent fallback and rollback; an
+                           #  "updated" line carries the capture agent's outcome; status shows the
+                           #  last whose action it knows (an older version's "agent rolled back"
+                           #  line still clears an earlier agent fallback)
   installed-agent.json     # {"built_from": <full commit>, "installed_at": <ISO time>}: the commit the app
                            #  at ~/Applications/ComputerHistoryAgent.app was built from; missing = unknown
   spool-deletion-held      # placed by update: ingest keeps stored spool files until the backend's ok cycle
@@ -627,7 +628,6 @@ in the live folder and starts the backend at login from it:
   versions/<short commit>/
     venv/                  # built with uv on a uv-managed Python 3.12
     packages.txt           # uv pip freeze of that venv
-    spool-reads.json       # {"spool_version", "kinds"}: what its backend reads, from `--spool-reads`
     installed              # empty marker: the backend is complete
     ComputerHistoryAgent.app/   # the capture agent app for this version, signed; never registered here
     agent-commit.txt       # the full commit that app was built from
@@ -665,8 +665,8 @@ in the live folder and starts the backend at login from it:
   `install_agent`, the call `update` swaps the agent with.
 - **Install** with no current version builds the newest passing commit with
   `uv` (`uv venv`, `uv pip install git+...@<commit>`, a smoke run of
-  `computer-history --spool-reads` whose answer becomes `spool-reads.json`,
-  `uv pip freeze`), writes the marker last and points `current` at it.
+  `computer-history --help`, `uv pip freeze`), writes the marker last and
+  points `current` at it.
   Install does not build or deploy the capture agent; its first install is
   `capture-agent/scripts/install.sh`. A
   failed lookup, build or file write removes what it created, so nothing
@@ -742,10 +742,10 @@ in the live folder and starts the backend at login from it:
   `installed-agent.json`. The swap time is when the host first registered the
   new app, after unregistering the old one. Then wait for a record captured
   at or after the swap, stored or in the spool beside the live database (never
-  `$COMPUTER_HISTORY_SPOOL`), read through an injected reader
-  (`sources/agent_health.py`'s `StoredAndSpooled`: the newest record's time
-  and kind, why the database could not be searched if so, and aw-afk's active
-  time between two times) built on the reads status and the watchdog use, not
+  `$COMPUTER_HISTORY_SPOOL`), read through two callables `cli/update.py`
+  builds (the newest record's time and whether it marks a pause, why the
+  database could not be searched if so, and aw-afk's active time between two
+  times) on `sources/agent_health.py`'s reads status and the watchdog use, not
   the watchdog's verdict. A record of any kind verifies it; a newest `paused`
   record from before the swap, ActivityWatch unreachable or without an aw-afk
   bucket, aw-afk's stored spans unreadable, 120 active seconds without a
@@ -782,18 +782,14 @@ in the live folder and starts the backend at login from it:
   migration in the previous version's own package and, when that version
   cannot open it, refuses and names the pre-update backup to `restore` first.
   With no previous version it changes nothing.
-- **Rollback takes the agent along** when the previous version can't read
-  what the installed agent writes: the `spool-reads.json` of the version
-  folder whose `agent-commit.txt` matches `installed-agent.json`'s
-  `built_from` (the spool contract fixture ties an agent's output to its
-  commit's backend), against the previous version's `spool-reads.json`. A
-  different spool version or a kind it doesn't read moves the agent: the
-  previous version's app goes over the fixed path through the host's
-  `install_agent`, before the backend restarts, and `installed-agent.json`
-  is rewritten. No record wait, no network. Either note unreadable, no
-  installed-agent record, or no app in the previous folder: a warning and
-  the agent stays. An agent that doesn't start is a warning and its record is
-  removed, so the next update counts it as unknown and deploys it.
+- **Rollback leaves the capture agent** at the build `installed-agent.json`
+  names and says so. A record kind or spool version the older backend doesn't
+  read is an unusable line: ingest stores the file's other records and moves
+  the file to `spool/unreadable/` (4.2), never deleting it, and rollback's
+  output names that folder. Nothing reads it from there; once a version that
+  reads it is current, moving the file back into `spool/` ingests it
+  (duplicates are skipped). `--spool-reads` stays, hidden, only because
+  versions from before this ask it of every version they build.
 - **Watchdog LaunchAgent:** `current/venv/bin/computer-history watchdog`,
   `RunAtLoad`, `StartInterval` 60s, no `KeepAlive`. Its stdout goes to
   `/dev/null` and only its stderr (notifications posted, errors, config
@@ -813,8 +809,8 @@ in the live folder and starts the backend at login from it:
   `~/Applications/ComputerHistoryAgent.app`: the old app's `uninstall` (a
   failure raises `AgentNotUnregistered` and leaves everything as it was),
   `ditto`, `install` (its time returned as the swap time), then up to three tries of waiting for launchd to show it running,
-  each retry a `launchctl kickstart`, `uninstall` and `install` as
-  `scripts/install.sh` does), ActivityWatch's app
+  each retry a logged `launchctl kickstart`, `uninstall` and `install`;
+  `scripts/install.sh` reaches it through `install-agent`), ActivityWatch's app
   (`pgrep -x -U <uid> aw-qt`, and the same `open` the login agent runs) and
   user notifications. Nothing else in the install or the watchdog reaches
   macOS or the network.
@@ -897,18 +893,21 @@ the three "Stable" sections describe the stable install whichever profile
 runs.
 
 - **Ingest:** read from `ingest-health.json` beside the database, before the
-  database itself; while cycles fail, a banner opens the report. The line
-  takes the watchdog's backend verdict by its threshold: a last cycle older
-  than it while aw-afk shows you active adds `NOT REPORTING for <time>`,
-  while you were away `cannot tell: silent, but aw-afk does not show you
-  active`. While a watchdog runs beside the database, silence counts from
-  when it began watching, so just after it resumes the line can read `cannot
-  tell: ... watched only since the watchdog resumed`; with none run in the
-  last 3 minutes (as in dev) the whole recent past counts as watched. No file
-  reads `no ingest --watch has reported yet`.
-- **ActivityWatch:** the watchdog's verdict too: `no` and the banner while
-  it is unreachable, and `PROBLEM: not advancing (<sources>)` when this
-  host's AFK or window source has not advanced past its threshold.
+  database itself: whether cycles fail and when the last one ran. While they
+  fail, a banner opens the report. No file reads `no ingest --watch has
+  reported yet`.
+- **ActivityWatch:** the URL read and the sources found there, with a banner
+  opening the report while it is unreachable.
+- **Watchdog checks:** the watchdog's three findings (§8.6), judged as status
+  runs by the watchdog's thresholds and printed in the watchdog's own words,
+  the same lines as under "Stable watchdog"; nothing is notified or saved.
+  While a watchdog runs beside the database, silence counts from when it
+  began watching, so just after a resume a check can read `cannot tell: ...
+  watched only since the watchdog resumed`; with none run in the last 3
+  minutes (as in dev) the whole recent past counts as watched. An outage
+  counts from the start the last watchdog run beside the database saved,
+  stopped or not, or from now when none is saved, so it then reads `cannot
+  tell: unreachable` until it outlasts the threshold.
 - **Coverage gaps** are unobserved time, never idle, checked up to each
   source's settled-until time. `ax-text` captures are instants, so its gaps
   have their own rule: a record of any kind explains the minute on either
@@ -922,11 +921,8 @@ runs.
   records, otherwise now. `screenshot` coverage is not checked: it is judged
   from `ax-text`.
 - **Capture agent:** `last capture` is the newest capture, stored or in the
-  spool (excluded, pause and sleep records are not captures). `alive` is the
-  watchdog's capture-agent verdict by its threshold: `yes` when the newest
-  record, stored or in the spool, is within it; `NO` when aw-afk shows you
-  active for over a minute since it; `paused` while capture is paused;
-  otherwise `cannot tell`, with why. `paused` is the newest record being a
+  spool (excluded, pause and sleep records are not captures); whether it is
+  alive is its watchdog check. `paused` is the newest record being a
   `paused` one. `app agreement` checks each stored capture in the coverage
   range against an `aw-window` span of this machine's buckets within 2s of
   it (the window watcher polls once a second): the same app, ignoring case,

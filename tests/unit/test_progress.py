@@ -145,7 +145,7 @@ def test_set_if_none_never_overwrites(conn: sqlite3.Connection) -> None:
 def test_progress_does_not_move_outside_a_batch_transaction(conn: sqlite3.Connection) -> None:
     update = ProgressUpdate("ax-text", SPOOL_POSITION)
     with pytest.raises(RuntimeError, match="inside a batch"):
-        write_with_batch(conn, update, advanced_at=utc_iso(datetime.now(UTC)))
+        write_with_batch(conn, update, advanced_at=utc_iso(at(1)))
     assert get_progress(conn, "ax-text") is None
 
 

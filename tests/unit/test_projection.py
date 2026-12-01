@@ -3,12 +3,12 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
-from cli_output import after_profile_line
+from cli_output import PinNow, after_profile_line
 from db_states import corrupt_payloads
 from fake_aw import FakeAW
 from fake_source import FakeSource, at
@@ -49,6 +49,7 @@ from computer_history.store import (
 WINDOW_BUCKET = "aw-watcher-window_test-host.local"
 AFK_BUCKET = "aw-watcher-afk_test-host.local"
 WEB_BUCKET = "aw-watcher-web-chrome_test-host.local"
+NOW = at(120)
 
 
 def full_aw(now: datetime) -> ActivityWatch:
@@ -108,11 +109,10 @@ def test_the_same_adapter_listed_twice_is_one_claim() -> None:
 
 
 def test_rebuild_reproduces_what_the_runner_ingested_row_for_row(conn: sqlite3.Connection) -> None:
-    now = datetime.now(UTC)
     spool = FakeSource("transcript")
     spool.add("transcript", "c1", 0)
     spool.add("transcript", "c2", 1)
-    poll(conn, [full_aw(now), spool], now=now)
+    poll(conn, [full_aw(NOW), spool], now=NOW)
     history = FakeSource("ocr")
     history.add("ocr", "o1", 0)
     history.add("ocr", "o2", 90)
@@ -247,9 +247,12 @@ def test_watch_logs_an_unprojected_stream_and_keeps_polling(
 
 
 def test_cli_ingest_prints_an_unprojected_stream_and_exits_nonzero(
-    capsys: pytest.CaptureFixture[str], db_path: Path, monkeypatch: pytest.MonkeyPatch
+    capsys: pytest.CaptureFixture[str],
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pin_now: PinNow,
 ) -> None:
-    aw = full_aw(datetime.now(UTC))
+    aw = full_aw(pin_now(NOW))
     monkeypatch.setattr(cli_ingest, "AWClient", lambda *args, **kwargs: aw.client)
     claims = {s: p for s, p in ActivityWatch.projectors.items() if s != WINDOW_SOURCE}
     monkeypatch.setattr(ActivityWatch, "projectors", claims)
@@ -266,7 +269,7 @@ def test_cli_ingest_prints_an_unprojected_stream_and_exits_nonzero(
 def test_rebuild_with_an_unclaimed_source_aborts_without_calling_it_malformed(
     conn: sqlite3.Connection,
 ) -> None:
-    poll(conn, [full_aw(datetime.now(UTC))])
+    poll(conn, [full_aw(NOW)], now=NOW)
     unclaimed_capture(conn)
     before = signal_rows(conn)
     assert before
@@ -285,7 +288,7 @@ def test_rebuild_with_an_unclaimed_source_aborts_without_calling_it_malformed(
 
 
 def test_unclaimed_rows_win_over_earlier_malformed_ones(conn: sqlite3.Connection) -> None:
-    poll(conn, [full_aw(datetime.now(UTC))])
+    poll(conn, [full_aw(NOW)], now=NOW)
     before = signal_rows(conn)
     with transaction(conn):
         corrupt_payloads(conn, "source != ?", (AFK_SOURCE,))
@@ -304,7 +307,7 @@ def test_cli_rebuild_with_an_unclaimed_source_fails_loudly(
 ) -> None:
     conn = connect(db_path)
     try:
-        poll(conn, [full_aw(datetime.now(UTC))])
+        poll(conn, [full_aw(NOW)], now=NOW)
         unclaimed_capture(conn)
         before = signal_rows(conn)
     finally:

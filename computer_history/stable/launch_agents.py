@@ -100,6 +100,10 @@ class AgentStatus:
     installed: bool
     state: JobState | None
 
+    @property
+    def loaded(self) -> bool:
+        return self.state is not None and self.state.loaded
+
 
 def load_agent(
     host: Host, layout: Layout, agent: LaunchAgent, *, sleep: Callable[[float], None] = time.sleep

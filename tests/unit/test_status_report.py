@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 from aw_http import served_over_http
-from cli_output import RunCli, ingest_line, status_out
+from cli_output import PinNow, RunCli, ingest_line, live_check, status_out
 from fake_aw import FakeAW, UnreachableAW
 from fake_host import FakeHost, write_record
 from projectors import AW
 from spool_records import spool_line
 
-from computer_history.sources import IngestHealth, health_path, write_health
+from computer_history.sources import HealthFile, IngestHealth
 from computer_history.sources.activitywatch import AWError
 from computer_history.sources.capture_spool import (
     CAPTURE_KIND,
@@ -40,6 +40,7 @@ from computer_history.watchdog.state import WatchdogState, write_watchdog_state
 HOST = "test-host.local"
 T0 = datetime(2026, 11, 17, 10, 0, tzinfo=UTC)
 NOW = T0 + timedelta(minutes=60)
+BACKEND_SILENT = "backend        PROBLEM: silent while you were active, last seen"
 UNREACHABLE_ERROR = "ActivityWatch unreachable at http://127.0.0.1:5600/api/0: refused"
 
 
@@ -59,7 +60,7 @@ def watchers(host: str = HOST, *, t0: datetime = T0, away_from: float = 60) -> F
 
 
 def last_cycle(db_path: Path, when: datetime) -> None:
-    write_health(health_path(db_path), IngestHealth(when, last_success_at=when))
+    HealthFile.beside(db_path).write(IngestHealth(when, last_success_at=when))
 
 
 def watching(
@@ -162,12 +163,29 @@ def test_without_a_running_watchdog_the_recent_past_counts_as_watched(db: Path, 
     assert assessment.activitywatch.reason is Reason.STALLED
 
 
-def test_without_a_running_watchdog_an_outage_counts_from_now(db: Path) -> None:
-    watching(db, since=at(-60), ran_at=at(50), unreachable_since=at(-30))
+def test_without_a_running_watchdog_a_silence_while_you_were_away_cannot_tell(db: Path) -> None:
+    last_cycle(db, at(40))
+
+    backend = report(db, watchers(away_from=40)).assessment.backend
+
+    assert backend == Finding(Check.BACKEND, Verdict.UNKNOWN, Reason.AFK, at(40))
+
+
+@pytest.mark.parametrize(
+    ("saved", "verdict", "since"),
+    [(at(-60), Verdict.PROBLEM, at(-60)), (None, Verdict.UNKNOWN, NOW)],
+    ids=["saved", "none-saved"],
+)
+def test_a_stopped_watchdogs_saved_outage_start_is_kept(
+    db: Path, saved: datetime | None, verdict: Verdict, since: datetime
+) -> None:
+    watching(db, since=at(-120), ran_at=at(50), unreachable_since=saved)
 
     activitywatch = report(db, UnreachableAW()).assessment.activitywatch
 
-    assert (activitywatch.verdict, activitywatch.last_seen) == (Verdict.UNKNOWN, NOW)
+    assert activitywatch == Finding(
+        Check.ACTIVITYWATCH, verdict, Reason.UNREACHABLE, since, UNREACHABLE_ERROR
+    )
 
 
 def test_the_stable_watchdog_state_beside_the_database_is_read_for_both_uses(db: Path) -> None:
@@ -262,10 +280,13 @@ def test_window_text_gaps_come_from_the_capture_agents_records(db: Path) -> None
 
 
 def test_status_after_twenty_minutes_away_shows_the_afk_verdict(
-    run: RunCli, monkeypatch: pytest.MonkeyPatch, db: Path
+    run: RunCli,
+    monkeypatch: pytest.MonkeyPatch,
+    db: Path,
+    pin_now: PinNow,
 ) -> None:
     monkeypatch.delenv(SPOOL_ENV_VAR, raising=False)
-    now = datetime.now(UTC)
+    now = pin_now(NOW)
     start = now - timedelta(minutes=60)
     last_cycle(db, at(40, start))
     watching(db, since=at(-60, start), ran_at=now - timedelta(minutes=1))
@@ -274,17 +295,20 @@ def test_status_after_twenty_minutes_away_shows_the_afk_verdict(
     with served_over_http(aw) as url:
         lines = status_out(run, "--db-path", str(db), "--aw-url", url).splitlines()
 
-    line = ingest_line(lines)
-    assert line.startswith("Ingest:        ok, last cycle ")
-    assert line.endswith("; cannot tell: silent, but aw-afk does not show you active")
-    assert "NOT REPORTING" not in line
+    assert ingest_line(lines).startswith("Ingest:        ok, last cycle ")
+    backend = live_check(lines, Check.BACKEND)
+    assert "cannot tell: silent, but aw-afk does not show you active, last seen" in backend
+    assert backend.endswith(" (20m ago)")
 
 
 def test_status_says_not_reporting_when_the_backend_is_silent_while_you_were_active(
-    run: RunCli, monkeypatch: pytest.MonkeyPatch, db: Path
+    run: RunCli,
+    monkeypatch: pytest.MonkeyPatch,
+    db: Path,
+    pin_now: PinNow,
 ) -> None:
     monkeypatch.delenv(SPOOL_ENV_VAR, raising=False)
-    now = datetime.now(UTC)
+    now = pin_now(NOW)
     start = now - timedelta(minutes=60)
     last_cycle(db, at(40, start))
     watching(db, since=at(-60, start), ran_at=now - timedelta(minutes=1))
@@ -293,36 +317,6 @@ def test_status_says_not_reporting_when_the_backend_is_silent_while_you_were_act
     with served_over_http(aw) as url:
         lines = status_out(run, "--db-path", str(db), "--aw-url", url).splitlines()
 
-    assert ingest_line(lines).endswith("; NOT REPORTING for 20m (is `ingest --watch` running?)")
+    backend = live_check(lines, Check.BACKEND)
+    assert BACKEND_SILENT in backend and backend.endswith(" (20m ago)")
     assert not any(line.startswith("!! ") for line in lines)
-
-
-@pytest.mark.parametrize("saved", ["none", "stopped"])
-@pytest.mark.parametrize(
-    ("away_from", "suffix"),
-    [
-        (60, "; NOT REPORTING for 20m (is `ingest --watch` running?)"),
-        (40, "; cannot tell: silent, but aw-afk does not show you active"),
-    ],
-    ids=["active", "away"],
-)
-def test_status_without_a_running_watchdog_judges_the_recent_past(
-    run: RunCli,
-    monkeypatch: pytest.MonkeyPatch,
-    db: Path,
-    saved: str,
-    away_from: float,
-    suffix: str,
-) -> None:
-    monkeypatch.delenv(SPOOL_ENV_VAR, raising=False)
-    now = datetime.now(UTC)
-    start = now - timedelta(minutes=60)
-    last_cycle(db, at(40, start))
-    if saved == "stopped":
-        watching(db, since=at(-60, start), ran_at=at(45, start))
-    aw = watchers(socket.gethostname(), t0=start, away_from=away_from)
-
-    with served_over_http(aw) as url:
-        lines = status_out(run, "--db-path", str(db), "--aw-url", url).splitlines()
-
-    assert ingest_line(lines).endswith(suffix)

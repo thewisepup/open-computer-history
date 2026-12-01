@@ -1,8 +1,9 @@
 """The computer-history command line.
 
-app.py         parser + dispatch: one entry per command, the log folder of the
-  |              profile, and the install lock around the commands that change
-  |              the stable install
+app.py         the command table (one Command record per command: help, handler,
+  |              arguments, database and install use), parser + dispatch, the log
+  |              folder of the profile, and the install lock around the commands
+  |              that change the stable install
   +-- ingest.py    one poll, or the --watch loop, through the ingest runner
   |                (ActivityWatch and the capture spool in one loop), with
   |                the ingest health file, the cycle's log record and the
@@ -11,7 +12,8 @@ app.py         parser + dispatch: one entry per command, the log folder of the
   +-- status.py    the status report formatted: the given database's ingest,
   |                freshness, coverage gaps, row counts and backups, then the
   |                stable install's version and last update, its LaunchAgents and
-  |                the watchdog's findings
+  |                the watchdog's findings, or with --json the same report as one
+  |                object through status_json.py (UTC ISO times, raw counts and sizes)
   +-- rebuild.py   rebuild-signals
   +-- backfill.py  plan, then ingest history chunk by chunk through the runner
   +-- install.py   install and uninstall the stable install, through the host adapter
@@ -28,20 +30,20 @@ app.py         parser + dispatch: one entry per command, the log folder of the
   |                findings as lines
   +-- dev.py       dev build-db (a database of synthetic history from the dataset cache),
         |          dev snapshot (the live database copied into the dev folder),
-        |          dev perf (the performance gate), dev bench (wall-clock timings)
+        |          dev perf (the performance gate)
         |
 profile.py (the first line: profile, version or checkout, database),
 db.py and sources.py (unusable database / source messages, and the ActivityWatch
 timeout status and the watchdog share),
-formatting.py (durations, times, sizes, app names, watchdog findings as lines, and
-the clock every command reads)
+formatting.py (durations, times, sizes, app names, plurals, "ahead of now", the
+release-gate and database-copy lines, watchdog findings as lines, and the clock every
+command reads)
 """
 
-from computer_history.cli.app import COMMANDS, HANDLERS, build_parser, main
+from computer_history.cli.app import COMMANDS, build_parser, main
 
 __all__ = [
     "COMMANDS",
-    "HANDLERS",
     "build_parser",
     "main",
 ]

@@ -3,6 +3,7 @@ from pathlib import Path
 
 import live_data_guard  # noqa: F401
 import pytest
+from chv_run import Chv, needs_tools
 from fake_aw import UnreachableAW
 from fake_host import FakeHost
 from hypothesis import HealthCheck, settings
@@ -32,15 +33,6 @@ settings.register_profile(
     database=settings.get_profile("default").database,
 )
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "deterministic"))
-
-PERF_TESTS = Path(__file__).resolve().parent / "perf"
-
-
-@pytest.hookimpl(tryfirst=True)
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    for item in items:
-        if item.path.resolve().is_relative_to(PERF_TESTS):
-            item.add_marker("perf")
 
 
 @pytest.fixture(autouse=True)
@@ -75,6 +67,12 @@ def dataset_cache(
     folder = tmp_path_factory.mktemp("datasets")
     monkeypatch.setenv(CACHE_ENV_VAR, str(folder))
     return folder
+
+
+@pytest.fixture
+def chv(tmp_path: Path) -> Chv:
+    needs_tools()
+    return Chv(tmp_path)
 
 
 @pytest.fixture

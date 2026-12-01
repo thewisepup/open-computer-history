@@ -24,7 +24,7 @@ M5 deletes it; AI clients wait for M6.
 ### M2 — Capture agent: AX text
 
 Remaining before ✅: a full restart of the Mac and real sizes after a day of
-use ([#12](https://github.com/thewisepup/computer-history/issues/12)).
+use ([#12](https://github.com/thewisepup/open-computer-history/issues/12)).
 
 - [ ] Swift CLI builds to a stable path, signed and started by its own
       LaunchAgent; Accessibility permission granted and surviving a rebuild
@@ -47,9 +47,9 @@ use ([#12](https://github.com/thewisepup/computer-history/issues/12)).
 ### M3 — Capture agent: screenshots + text recognition
 
 Remaining before ✅: the measurements on real screens
-([#38](https://github.com/thewisepup/computer-history/issues/38)), the
+([#38](https://github.com/thewisepup/open-computer-history/issues/38)), the
 Screen Recording unknowns
-([#39](https://github.com/thewisepup/computer-history/issues/39)), a normal
+([#39](https://github.com/thewisepup/open-computer-history/issues/39)), a normal
 day within the storage budget, and a static screen saving at most one image
 per keep-after limit while its text is read. All on Brandon's Mac.
 
@@ -123,6 +123,17 @@ per keep-after limit while its text is read. All on Brandon's Mac.
       skipped (no LLM call).
 - [ ] OpenRouter client, one hard-coded model, batched windows, strict JSON
       schema validation on output.
+- [ ] The model is picked by an eval of 8 candidates on zero-data-retention
+      endpoints: about 100 of Brandon's labelled windows decide the ranking,
+      100 audited synthetic windows (research, sales, design, operations) set
+      a floor, and hidden projects test "none fits"
+      ([#158](https://github.com/thewisepup/computer-history/issues/158)).
+- [ ] `dev eval review`: a local, keyboard-driven page for labelling, auditing
+      and comparing finalists, Space to accept, with planted checks and
+      repeated windows measuring the labels' reliability.
+- [ ] Spend cap: $20 a calendar month plus $2 a day, from the cost OpenRouter
+      reports per call; a capped run stops cleanly, notifies once, and
+      `status` shows spend today and this month.
 - [ ] Projects: new names create `proposed` rows; archived names resolve via
       merge forwarding.
 - [ ] Work types: selected from active list only; unknown value rejected →
@@ -142,18 +153,28 @@ per keep-after limit while its text is read. All on Brandon's Mac.
 - [ ] POC (`history.py` / `history_mcp.py`, its tests and CI job) deleted.
 - [ ] A day of multi-source activity → labelled blocks within an hour;
       re-running the same range changes nothing.
+- [ ] Verification: a `verify-classification` skill whose feature map has
+      one file per entry point, replaying recorded model responses against
+      a synthetic persona ([#227](https://github.com/thewisepup/computer-history/issues/227)).
 
 ### M5.5 — Evals
 
-Its own wayfinder map. Scope so far: hand-labelled gold days, synthetic eval
-data, a score for every prompt or model change, and cutting cost from about
-$20 toward $5 a month.
+Its own wayfinder map. Scope so far: a score for every prompt or model
+change, built on M5's eval harness and labelled windows; cutting cost from
+about $20 toward $5 a month; and committing Brandon's labelled windows to
+this public repo, anonymized first: a swap list kept on the Mac (real names
+to fake, applied to text and labels alike), the secret scrubber and pattern
+rules, then paraphrase through a zero-data-retention model. Brandon reviews
+every window in `dev eval review`, a CI test checks the set against hashes
+of his sensitive strings, the first commit goes through a PR, and the eval
+runs on both versions to confirm the scores agree.
 
 ### M5.6 — REST API
 
 Its own milestone between classification and MCP: the server, its
 LaunchAgent, the read routes and their design, over a service layer M6's MCP
-tools wrap.
+tools wrap. Its routes get a verification feature map, one file per route
+group ([#235](https://github.com/thewisepup/computer-history/issues/235)).
 
 ### M6 — MCP + corrections
 
@@ -166,6 +187,8 @@ tools wrap.
 - [ ] Bootstrap re-label fires on the first work-type approval; 14-day
       re-label fires on project changes; corrections survive both (test).
 - [ ] Swagger `/docs` usable as the admin tool for every route.
+- [ ] Verification: a `verify-mcp` skill whose feature map has one file per
+      tool group, each write proven by a read-back ([#229](https://github.com/thewisepup/computer-history/issues/229)).
 
 ### M7 — Weekly review
 

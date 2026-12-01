@@ -10,6 +10,10 @@ if [ -x "$root/.venv/bin/python" ]; then
   echo "$root/.venv/bin/python"
   exit 0
 fi
+if ! command -v uv >/dev/null 2>&1; then
+  echo "venv-python: no .venv in $root and no uv to create one (brew install uv; see Setup and checks in AGENTS.md)" >&2
+  exit 1
+fi
 base=""
 for candidate in /opt/homebrew/bin/python3.12 python3.12; do
   if command -v "$candidate" >/dev/null 2>&1; then
@@ -21,9 +25,10 @@ if [ -z "$base" ]; then
   echo "venv-python: no .venv in $root and no python3.12 to create one (see Setup and checks in AGENTS.md)" >&2
   exit 1
 fi
-echo "venv-python: no .venv in $root; creating one with $base" >&2
-"$base" -m venv "$root/.venv" >&2
-if ! "$root/.venv/bin/python" -m pip install -q -e "$root[test,dev]" >&2; then
+echo "venv-python: no .venv in $root; creating one with uv and $base" >&2
+# --seed keeps pip in the venv for scripts/mutate.sh and the hooks' hints.
+if ! uv venv -q --seed --python "$base" "$root/.venv" >&2 ||
+  ! uv pip install -q --python "$root/.venv/bin/python" -e "$root[test,dev]" >&2; then
   rm -rf "$root/.venv"
   echo "venv-python: installing into $root/.venv failed; removed it" >&2
   exit 1

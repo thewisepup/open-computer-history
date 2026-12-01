@@ -1,6 +1,6 @@
 ---
 name: verify-computer-history
-description: Drive the real computer-history CLI (ingest, status, backfill, rebuild-signals) against an isolated run with a seeded fake ActivityWatch and its own database and spool, and capture transcripts as proof. Use when asked to prove, demo or verify a CLI change end to end in the real app, beyond pytest, and when reproducing a bug in ingest, status, backfill or rebuild-signals, checking what a migration does to a fresh database, or seeing what a command really prints.
+description: Drive the real computer-history CLI (ingest, status, backfill, rebuild-signals, backup, restore, logs) against an isolated run with a seeded fake ActivityWatch and its own database and spool, and capture transcripts as proof. Use when asked to prove, demo or verify a CLI change end to end in the real app, beyond pytest, and when reproducing a bug in one of those commands, checking what a migration does to a fresh database, or seeing what a command really prints.
 ---
 
 # Verify computer-history
@@ -11,8 +11,10 @@ folder, and writes one SQLite database. The user's live setup runs on this
 machine at all times: ActivityWatch on `127.0.0.1:5600`, the capture agent,
 and a LaunchAgent running `ingest --watch` into
 `~/Library/Application Support/ComputerHistory/`. A verification run touches
-none of it. Every run gets its own database, spool and fake ActivityWatch
-port, so runs sit side by side with the live setup and with each other.
+none of it, except that `status` reads (never writes) the stable install's
+versions, LaunchAgents and watchdog state for its last sections. Every run
+gets its own database, spool and fake ActivityWatch port, so runs sit side by
+side with the live setup and with each other.
 
 All driving goes through one helper, `scripts/chv`, run from the repo root.
 Its commands are the only stable handles; it strips `COMPUTER_HISTORY_*`
@@ -28,6 +30,8 @@ C=.claude/skills/verify-computer-history/scripts/chv
 ## Launch
 
 Needs the venv from `AGENTS.md` (`.venv/bin/computer-history` must exist).
+A new worktree has none: run `"$(scripts/venv-python)" -c ''` once from the
+repo root to create it (about a minute).
 
 ```bash
 eval "$($C up)"        # sets CHV_RUN in this shell; prints "chv: run <id> ready; evidence in <dir>"
@@ -40,7 +44,9 @@ new user. `CHV_RUN` must be set in every later shell (`export CHV_RUN=<id>`),
 since each Bash call starts fresh.
 
 The fake ActivityWatch (`scripts/fake_aw.py`) serves the endpoints the CLI
-reads, with the real API's range semantics, seeded relative to launch time:
+reads, with the real API's range semantics, seeded relative to launch time.
+Its buckets are named `<watcher>_<this machine's hostname>`, as ActivityWatch
+names them, so `status` judges them as this host's:
 
 - `aw-window`: 3 events on each of the last 3 days, 8 five-minute events
   over the last 40 minutes, then one growing event (`Cursor`, `live — chv`).
@@ -76,7 +82,7 @@ wrong. On any `FAIL`, run `$C down` and `$C up` again rather than driving.
 | `$C spool-ls` | Lists the spool tree, `unreadable/` included. |
 | `$C sql "<SELECT ...>"` | Query on the run's database with `PRAGMA query_only=1` (writes are refused); refuses when the database does not exist yet. |
 | `$C aw-advance` | Closes the growing ActivityWatch events (see Launch). |
-| `$C watch-start` / `$C watch-stop` | Runs `ingest --watch` in the background (60s cycles, first cycle immediately) / stops it with SIGINT. |
+| `$C watch-start` / `$C watch-stop` | Runs `ingest --watch` in the background (60s cycles, first cycle immediately) and returns once that first cycle is logged / stops it with SIGINT. |
 | `$C runs` | Lists run folders on this machine as `live` or `stale`. |
 
 The per-command recipes and what proves each one are in
@@ -122,3 +128,8 @@ its folder under `$TMPDIR/chv/`; for a `live` one, `CHV_RUN=<id> $C down`.
   agent session into a temp spool and ingests it (needs `swift`).
 - The frozen POC (`history.py` REST + `history_mcp.py`): see `README.md`;
   out of scope until M5 deletes it.
+- Not in this map: `install`, `uninstall`, `update`, `rollback`,
+  `check-agent-install` and `dev snapshot` act on or read the live install,
+  so a run never drives them; `watchdog` probes the real ActivityWatch app
+  (`pgrep`, and `open` when it isn't running) whatever `--aw-url` says;
+  `dev build-db` and `dev perf` are covered by `tests/data/`.

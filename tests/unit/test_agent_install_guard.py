@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -17,12 +18,7 @@ HEAD = "c" * 40
 NEWER = "d" * 40
 GUARD = "check-agent-install"
 HEAD_NAME, NEWER_NAME, OLDER_NAME = (version_name(c) for c in (HEAD, NEWER, OLDER))
-
-
-def at_head(**changes: object) -> GitState:
-    """A clean checkout on main at HEAD, which is origin/main, with the changes given."""
-    state = {"branch": "main", "clean": True, "head": HEAD, "origin_main": HEAD} | changes
-    return GitState(**state)  # type: ignore[arg-type]
+AT_HEAD = GitState(branch="main", clean=True, head=HEAD, origin_main=HEAD)
 
 
 def installed_at(run: RunCli, checkout: Path, commit: str) -> Layout:
@@ -38,7 +34,7 @@ def stable_at_head(run: RunCli, live: Path, checkout: Path) -> Layout:
 def test_the_guard_passes_when_every_condition_is_met(
     run: RunCli, stable_at_head: Layout, checkout: Path
 ) -> None:
-    host = FakeHost(checks={HEAD: gate_runs(), OLDER: gate_runs()}, git=at_head())
+    host = FakeHost(checks={HEAD: gate_runs(), OLDER: gate_runs()}, git=AT_HEAD)
 
     code, out, err = run(checkout, GUARD, host=host)
 
@@ -65,57 +61,57 @@ def refusal(err: str) -> tuple[str, list[str]]:
     ("git", "checks", "condition", "expected"),
     [
         (
-            at_head(branch="feature"),
+            replace(AT_HEAD, branch="feature"),
             {},
             "on main",
             "the checkout is on feature; switch: git switch main",
         ),
         (
-            at_head(branch=None),
+            replace(AT_HEAD, branch=None),
             {},
             "on main",
             "HEAD is detached; switch: git switch main",
         ),
         (
-            at_head(clean=False),
+            replace(AT_HEAD, clean=False),
             {},
             "clean working tree",
             "the working tree has uncommitted changes; commit or stash them",
         ),
         (
-            at_head(origin_main=NEWER),
+            replace(AT_HEAD, origin_main=NEWER),
             {},
             "HEAD is origin/main",
             f"HEAD {HEAD_NAME} is not origin/main {NEWER_NAME}; pull, or push what main"
             " holds locally, until they match: git pull",
         ),
         (
-            at_head(origin_main=None),
+            replace(AT_HEAD, origin_main=None),
             {},
             "HEAD is origin/main",
             "the checkout has no origin/main; fetch it: git fetch origin main",
         ),
         (
-            at_head(),
+            AT_HEAD,
             {"HEAD": gate_runs(**{"macos-capture-agent-e2e": CheckOutcome.RUNNING})},
             "capture-agent checks passed on HEAD",
             "macos-capture-agent-e2e running; wait for CI to finish on it",
         ),
         (
-            at_head(),
+            AT_HEAD,
             {"HEAD": gate_runs(**{"macos-capture-agent-tests": None})},
             "capture-agent checks passed on HEAD",
             "macos-capture-agent-tests missing; a job that never ran won't appear by waiting:"
             " re-run CI on HEAD or check the job name",
         ),
         (
-            at_head(),
+            AT_HEAD,
             {"HEAD": gate_runs(**{"macos-capture-agent-tests": CheckOutcome.FAILURE})},
             "capture-agent checks passed on HEAD",
             "macos-capture-agent-tests failure; fix or re-run the failing jobs in CI",
         ),
         (
-            at_head(),
+            AT_HEAD,
             {"HEAD": gate_runs(**{"macos-capture-agent-e2e": CheckOutcome.CANCELLED})},
             "capture-agent checks passed on HEAD",
             "macos-capture-agent-e2e cancelled; fix or re-run the failing jobs in CI",
@@ -157,7 +153,7 @@ def test_each_unmet_condition_alone_refuses_and_names_itself_with_its_fix(
 def test_checks_outside_the_capture_agent_jobs_do_not_refuse(
     run: RunCli, stable_at_head: Layout, checkout: Path
 ) -> None:
-    host = guard_host(at_head(), HEAD=gate_runs(unit=CheckOutcome.FAILURE, lint=None))
+    host = guard_host(AT_HEAD, HEAD=gate_runs(unit=CheckOutcome.FAILURE, lint=None))
 
     code, _, err = run(checkout, GUARD, host=host)
 
@@ -169,7 +165,7 @@ def test_a_backend_older_than_head_refuses_and_says_to_update(
 ) -> None:
     installed_at(run, checkout, OLDER)
 
-    code, _, err = run(checkout, GUARD, host=guard_host(at_head()))
+    code, _, err = run(checkout, GUARD, host=guard_host(AT_HEAD))
 
     assert code == 1
     assert refusal(err)[1] == [
@@ -181,7 +177,7 @@ def test_a_backend_older_than_head_refuses_and_says_to_update(
 def test_a_backend_newer_than_head_passes(run: RunCli, live: Path, checkout: Path) -> None:
     installed_at(run, checkout, NEWER)
 
-    code, out, err = run(checkout, GUARD, host=guard_host(at_head()))
+    code, out, err = run(checkout, GUARD, host=guard_host(AT_HEAD))
 
     assert code == 0, err
     assert out[1:] == [f"Agent install allowed: every condition holds for HEAD {HEAD_NAME}"]
@@ -194,7 +190,7 @@ def test_newer_is_judged_by_mains_order_not_by_how_the_commits_sort(
     installed_at(run, checkout, sorts_first)
     host = FakeHost(
         checks={sorts_first: gate_runs(), sorts_last: gate_runs()},
-        git=at_head(head=sorts_last, origin_main=sorts_last),
+        git=replace(AT_HEAD, head=sorts_last, origin_main=sorts_last),
     )
 
     code, _, err = run(checkout, GUARD, host=host)
@@ -206,7 +202,7 @@ def test_a_head_missing_from_mains_newest_commits_refuses(
     run: RunCli, stable_at_head: Layout, checkout: Path
 ) -> None:
     stray = "e" * 40
-    host = guard_host(at_head(head=stray, origin_main=stray))
+    host = guard_host(replace(AT_HEAD, head=stray, origin_main=stray))
     host.off_main[stray] = gate_runs()
 
     code, _, err = run(checkout, GUARD, host=host)
@@ -223,7 +219,7 @@ def test_a_head_missing_from_mains_newest_commits_refuses(
 def test_a_backend_at_head_passes_even_when_main_has_moved_far_past_it(
     run: RunCli, stable_at_head: Layout, checkout: Path
 ) -> None:
-    host = FakeHost(checks={NEWER: gate_runs()}, git=at_head())
+    host = FakeHost(checks={NEWER: gate_runs()}, git=AT_HEAD)
     host.off_main[HEAD] = gate_runs()
 
     code, _, err = run(checkout, GUARD, host=host)
@@ -235,7 +231,7 @@ def test_a_backend_at_head_passes_even_when_main_has_moved_far_past_it(
 def test_no_stable_install_refuses_and_says_to_install(
     run: RunCli, live: Path, checkout: Path
 ) -> None:
-    host = guard_host(at_head())
+    host = guard_host(AT_HEAD)
 
     code, _, err = run(checkout, GUARD, host=host)
 
@@ -248,7 +244,7 @@ def test_no_stable_install_refuses_and_says_to_install(
 
 
 def test_every_unmet_condition_is_listed_at_once(run: RunCli, live: Path, checkout: Path) -> None:
-    git = at_head(branch="feature", clean=False, origin_main=NEWER)
+    git = replace(AT_HEAD, branch="feature", clean=False, origin_main=NEWER)
     host = guard_host(git, HEAD=gate_runs(**{"macos-capture-agent-e2e": CheckOutcome.FAILURE}))
 
     code, _, err = run(checkout, GUARD, host=host)
@@ -269,7 +265,7 @@ def test_github_out_of_reach_refuses_with_the_hosts_error(
     run: RunCli, live: Path, checkout: Path
 ) -> None:
     installed_at(run, checkout, OLDER)
-    host = guard_host(at_head())
+    host = guard_host(AT_HEAD)
     host.offline = True
 
     code, _, err = run(checkout, GUARD, host=host)
@@ -285,7 +281,7 @@ def test_github_out_of_reach_refuses_with_the_hosts_error(
 def test_force_passes_and_lists_every_condition_it_skipped(
     run: RunCli, stable_at_head: Layout, checkout: Path
 ) -> None:
-    host = guard_host(at_head(branch="feature", clean=False))
+    host = guard_host(replace(AT_HEAD, branch="feature", clean=False))
     host.offline = True
 
     code, out, err = run(checkout, GUARD, "--force", host=host)
@@ -305,7 +301,7 @@ def test_force_passes_and_lists_every_condition_it_skipped(
 def test_force_with_every_condition_met_just_passes(
     run: RunCli, stable_at_head: Layout, checkout: Path
 ) -> None:
-    code, out, _ = run(checkout, GUARD, "--force", host=guard_host(at_head()))
+    code, out, _ = run(checkout, GUARD, "--force", host=guard_host(AT_HEAD))
 
     assert code == 0
     assert out[1:] == [f"Agent install allowed: every condition holds for HEAD {HEAD_NAME}"]
@@ -330,7 +326,7 @@ def test_a_checkout_git_cannot_read_refuses_unless_forced(
 def test_the_guard_only_reads_and_opens_no_database_or_spool_from_a_dev_checkout(
     run: RunCli, stable_at_head: Layout, checkout: Path, dev: Path
 ) -> None:
-    host = guard_host(at_head(branch="feature"))
+    host = guard_host(replace(AT_HEAD, branch="feature"))
     before = tree(stable_at_head.live.parent.parent.parent)
 
     code, out, _ = run(checkout, GUARD, host=host)

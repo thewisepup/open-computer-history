@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -212,10 +213,10 @@ def no_target_app(layout: Layout) -> None:
     ],
 )
 def test_rollback_that_cannot_tell_or_has_no_app_warns_and_leaves_the_agent(
-    run: RunCli, live: Path, checkout: Path, break_it: object, problem: str
+    run: RunCli, live: Path, checkout: Path, break_it: Callable[[Layout], None], problem: str
 ) -> None:
     layout = updated_with_newer_agent(run, live, checkout)
-    break_it(layout)  # type: ignore[operator]
+    break_it(layout)
     host = offline()
 
     code, out, err = run(stable_code(layout), "rollback", host=host)

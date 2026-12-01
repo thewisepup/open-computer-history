@@ -5,9 +5,11 @@ from __future__ import annotations
 import os
 import signal
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Unpack
 
 import pytest
 from cli_output import STATUS, RunCli, section
@@ -15,6 +17,7 @@ from fake_aw import FakeAW
 from fake_host import (
     AgentStart,
     FakeHost,
+    FakeHostOptions,
     agent_built_from,
     completes_a_cycle,
     crashes,
@@ -74,6 +77,7 @@ class Clock:
         self.elapsed = 0.0
         self.sleeps = 0
         self.interrupt_on_sleep = interrupt_on_sleep
+        self.on_sleep: Callable[[], None] | None = None
 
     def now(self) -> datetime:
         return self.at
@@ -87,6 +91,8 @@ class Clock:
             os.kill(os.getpid(), signal.SIGTERM)
         self.at += timedelta(seconds=seconds)
         self.elapsed += seconds
+        if self.on_sleep is not None:
+            self.on_sleep()
 
 
 @pytest.fixture(autouse=True)
@@ -128,15 +134,12 @@ def spool(layout: Layout) -> Path:
     return default_spool_path(layout.database)
 
 
-def agent_update(layout: Layout, *starts: AgentStart, **options: object) -> FakeHost:
+def agent_update(
+    layout: Layout, *starts: AgentStart, **options: Unpack[FakeHostOptions]
+) -> FakeHost:
     """main with NEWER passing, its backend completing a cycle and its agent's source changed."""
-    return updating(
-        layout,
-        completes_a_cycle(health(layout)),
-        agent_trees={NEWER: "f" * 40, NEWEST: "f" * 40},
-        agent_starts=starts,
-        **options,
-    )
+    scripted = FakeHostOptions(agent_trees={NEWER: "f" * 40, NEWEST: "f" * 40}, agent_starts=starts)
+    return updating(layout, completes_a_cycle(health(layout)), **(scripted | options))
 
 
 def agent_line(out: list[str]) -> str:
@@ -275,14 +278,12 @@ def test_the_wait_ends_the_moment_a_record_arrives(
     active(aw)
     host = agent_update(layout, stays_silent)
     later = records(spool(layout), clock.now)
-    sleep = clock.sleep
 
-    def sleep_then_record(seconds: float) -> None:
-        sleep(seconds)
+    def record_on_third_sleep() -> None:
         if clock.sleeps == 3:
             later(host)
 
-    clock.sleep = sleep_then_record  # type: ignore[method-assign]
+    clock.on_sleep = record_on_third_sleep
 
     code, out, err = run(stable_code(layout), "update", host=host)
 

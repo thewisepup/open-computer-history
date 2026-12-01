@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Unpack
 
 from cli_output import RunCli
 from db_states import writer
-from fake_host import BackendStart, FakeHost, gate_runs, installed_package
+from fake_host import BackendStart, FakeHost, FakeHostOptions, gate_runs, installed_package
 
 from computer_history.sources import health_path
 from computer_history.stable import BACKEND, Layout, stable_layout
@@ -35,14 +36,14 @@ def health(layout: Layout) -> Path:
     return health_path(layout.database)
 
 
-def updating(layout: Layout, *starts: BackendStart, **options: object) -> FakeHost:
+def updating(layout: Layout, *starts: BackendStart, **options: Unpack[FakeHostOptions]) -> FakeHost:
     """main with NEWER passing over the installed OLDER, the backend's starts scripted."""
-    return FakeHost(
+    scripted = FakeHostOptions(
         checks={NEWER: gate_runs(), OLDER: gate_runs()},
         loaded=[BACKEND.label],
         backend_starts=starts,
-        **options,  # type: ignore[arg-type]
     )
+    return FakeHost(**(scripted | options))
 
 
 def install_state(layout: Layout) -> dict[Path, bytes | str]:

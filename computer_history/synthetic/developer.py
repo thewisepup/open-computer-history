@@ -1,5 +1,3 @@
-"""The developer persona: an editor, a terminal and a browser on code and docs sites, most days."""
-
 from __future__ import annotations
 
 from computer_history.synthetic.persona import App, Page, Persona, Project, Rhythm, Site

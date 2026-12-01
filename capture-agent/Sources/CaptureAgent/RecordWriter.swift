@@ -1,6 +1,5 @@
 import Foundation
 
-/// Appends window text records to the spool one at a time, counting each failed write.
 final class RecordWriter: Sendable {
     private let spool: any SpoolAppender
     private let counts: CaptureCounts
@@ -11,7 +10,7 @@ final class RecordWriter: Sendable {
         self.counts = counts
     }
 
-    /// Appends the record if the check, made while no other record is being written, allows it, and returns whether it was written.
+    /// Appends the record if the check, run under the writer's lock, allows it.
     @discardableResult
     func write(_ record: SpoolRecord, if allowed: () -> Bool = { true }) -> Bool {
         lock.withLock {

@@ -26,7 +26,6 @@ WINDOWS_START = datetime(2026, 11, 17, 10, 0, tzinfo=UTC)
 
 
 def stored_progress(conn: sqlite3.Connection, source: str) -> Progress:
-    """The source's stored ingest progress, failing the test if it has none."""
     progress = get_progress(conn, source)
     assert progress is not None, f"no stored progress for {source}"
     return progress
@@ -78,7 +77,6 @@ def write_locked(path: Path) -> Iterator[None]:
 
 
 def store_windows(conn: sqlite3.Connection, *source_ids: str) -> None:
-    """Store one minute-long aw-window observation per source id, a minute apart."""
     batch = [
         Observation(
             WINDOW_SOURCE,

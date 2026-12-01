@@ -23,13 +23,11 @@ from computer_history.store import DatabaseCopy, SpoolHold, sidecars
 
 
 class UpdateFailed(Exception):
-    """Update stopped before switching versions; the message says why and what it left."""
+    """Update stopped before switching versions."""
 
 
 @dataclass(frozen=True)
 class Prepared:
-    """What update readied before switching versions, the stopped backend among it."""
-
     old: InstalledVersion
     old_previous: InstalledVersion | None
     new: str
@@ -49,9 +47,8 @@ def prepare(
     now: Callable[[], datetime],
     sleep: Callable[[float], None] = time.sleep,
 ) -> Prepared:
-    """Build the new version and its agent app, stop the backend, back up and place the spool hold.
-
-    Anything that stops it, Ctrl-C included, undoes what it did first and restarts the backend.
+    """Build the new version and its agent app, stop the backend, back up and place the spool hold,
+    undoing it all on failure.
     """
     name = version_name(commit)
     folder = layout.versions / name

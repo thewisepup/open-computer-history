@@ -45,9 +45,8 @@ class Chunk(NamedTuple):
 
 @dataclass(frozen=True)
 class BackfillPlan:
-    """What a backfill will pull for one stream, built without writing anything.
-
-    earlier lists parts with history before the start that the plan does not cover.
+    """What a backfill will pull for one stream. earlier lists the parts with history before the
+    start that the plan does not cover.
     """
 
     stream: str
@@ -61,7 +60,6 @@ class BackfillPlan:
 
     @property
     def covers_history(self) -> bool:
-        """The range starts at or before every event of the stream."""
         return self.start is not None and not self.earlier
 
 
@@ -75,10 +73,7 @@ def plan_backfill(
     end: datetime | None = None,
     chunk: timedelta = BACKFILL_CHUNK,
 ) -> BackfillPlan:
-    """The chunked range to backfill for one stream, up to where its progress is settled.
-
-    Reads the source but writes nothing.
-    """
+    """The chunked range to backfill for one stream, up to where its progress is settled."""
     if chunk <= timedelta(0):
         raise ValueError(f"chunk width must be positive: {chunk}")
     now = to_utc(now)
@@ -110,8 +105,6 @@ def plan_backfill(
 
 @dataclass(frozen=True)
 class Planning:
-    """Every stream's plan, or the failure that stopped planning."""
-
     plans: tuple[BackfillPlan, ...] = ()
     failure: StreamFailure | None = None
 
@@ -124,10 +117,7 @@ def plan_all_backfills(
     start: datetime | None = None,
     end: datetime | None = None,
 ) -> Planning:
-    """Plan every stream of the source from its stored progress, or from none without a database.
-
-    Writes nothing.
-    """
+    """Plan every stream of the source from its stored progress, or from none without a database."""
     plans: list[BackfillPlan] = []
     stream = None
     try:
@@ -197,8 +187,6 @@ class BackfillResult:
 
 @dataclass(frozen=True)
 class BackfillRun:
-    """The streams a backfill committed chunks for, and why it stopped early, if it did."""
-
     results: tuple[BackfillResult, ...]
     failure: StreamFailure | None = None
     interrupted: bool = False

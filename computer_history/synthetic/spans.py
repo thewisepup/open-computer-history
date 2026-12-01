@@ -1,5 +1,3 @@
-"""Spans of time as (start, end) pairs: merged, intersected and their complement in a range."""
-
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
@@ -9,7 +7,6 @@ Span = tuple[datetime, datetime]
 
 
 def merge(spans: Iterable[Span]) -> list[Span]:
-    """The spans in order, with overlapping and touching ones joined."""
     merged: list[Span] = []
     for start, end in sorted(spans):
         if merged and start <= merged[-1][1]:
@@ -20,7 +17,6 @@ def merge(spans: Iterable[Span]) -> list[Span]:
 
 
 def intersect(spans: Iterable[Span], within: Sequence[Span]) -> list[Span]:
-    """The parts of the spans that lie within the others, merged."""
     return merge(
         (max(start, lo), min(end, hi))
         for start, end in spans
@@ -30,7 +26,6 @@ def intersect(spans: Iterable[Span], within: Sequence[Span]) -> list[Span]:
 
 
 def outside(covered: Iterable[Span], start: datetime, end: datetime) -> list[Span]:
-    """The parts of the range from start to end that no span covers."""
     found: list[Span] = []
     edge = start
     for lo, hi in merge(covered):

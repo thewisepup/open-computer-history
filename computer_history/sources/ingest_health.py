@@ -32,10 +32,8 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class IngestHealth:
-    """The watch loop's last cycle, how many cycles in a row failed, since when, and why.
-
-    alerted_at is when the current failure streak last notified; sources_unavailable marks a
-    failed last cycle whose every failure was a source it could not read.
+    """The watch loop's last cycle and its current failure streak. sources_unavailable marks a
+    failed cycle whose every failure was an unreadable source.
     """
 
     cycle_at: datetime
@@ -109,16 +107,12 @@ def _time(value: str | None) -> datetime | None:
 
 @dataclass(frozen=True)
 class Recovery:
-    """A run of failed cycles that a successful one just ended."""
-
     failed_cycles: int
     failing_since: datetime
 
 
 @dataclass(frozen=True)
 class StreakAlert:
-    """A failure streak to tell someone about: how many cycles it has lasted, and if it ended."""
-
     failures: int
     ended: bool = False
 
@@ -150,7 +144,6 @@ class FailureStreak:
         return 0 if self.health is None else self.health.consecutive_failures
 
     def record(self, summary: CycleSummary) -> Recovery | None:
-        """Count the cycle, save the health, alert if due, and return the streak it ended."""
         before, failures = self.health, self.failures
         alerted = None if before is None else before.alerted_at
         recovery = None

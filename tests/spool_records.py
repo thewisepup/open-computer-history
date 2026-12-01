@@ -1,5 +1,3 @@
-"""Spool records shaped as the capture agent writes them, for tests to write or store."""
-
 from __future__ import annotations
 
 import json
@@ -20,10 +18,7 @@ SILENT_EDGES = (PAUSED_KIND, RESUMED_KIND, SLEPT_KIND, WOKE_KIND)
 
 
 def spool_line(n: int | None, when: datetime, kind: str = CAPTURE_KIND, **fields: Any) -> str:
-    """One record of the kind as a spool line, with id n (or a random id) and fields overridden.
-
-    A capture carries a title and text, and only the silent edges leave app and trigger out.
-    """
+    """One record of the kind as a spool line, with id n (or a random id) and fields overridden."""
     content = kind == CAPTURE_KIND
     record = {
         "version": SPOOL_VERSION,

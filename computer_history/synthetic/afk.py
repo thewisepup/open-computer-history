@@ -1,5 +1,3 @@
-"""The AFK spans aw-watcher-afk reports for a timeline, dated from the last input."""
-
 from __future__ import annotations
 
 from datetime import datetime, timedelta
@@ -20,10 +18,7 @@ class ReportedAfk(NamedTuple):
 
 
 def reported_afk(timeline: Timeline) -> list[ReportedAfk]:
-    """The not-afk and afk spans the watcher reports, oldest first, none while asleep or down.
-
-    A restart after an outage is dated like a wake.
-    """
+    """The not-afk and afk spans aw-watcher-afk reports, oldest first, none while asleep or down."""
     reported: list[ReportedAfk] = []
     for period in observed_periods(timeline, AFK_SOURCE):
         for afk, start, end in _states(period):

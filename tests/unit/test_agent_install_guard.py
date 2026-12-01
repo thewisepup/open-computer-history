@@ -20,7 +20,6 @@ HEAD_NAME, NEWER_NAME, OLDER_NAME = (version_name(c) for c in (HEAD, NEWER, OLDE
 
 
 def at_head(**changes: object) -> GitState:
-    """A clean checkout on main at HEAD, which is origin/main, with the changes given."""
     state = {"branch": "main", "clean": True, "head": HEAD, "origin_main": HEAD} | changes
     return GitState(**state)  # type: ignore[arg-type]
 
@@ -48,7 +47,6 @@ def test_the_guard_passes_when_every_condition_is_met(
 
 
 def guard_host(git: GitState | None = None, **checks: list[CheckRun]) -> FakeHost:
-    """main holding NEWER, HEAD and OLDER, newest first, each passing the gate unless given."""
     runs = {NEWER: gate_runs(), HEAD: gate_runs(), OLDER: gate_runs()}
     return FakeHost(checks=runs | {COMMITS[name]: run for name, run in checks.items()}, git=git)
 

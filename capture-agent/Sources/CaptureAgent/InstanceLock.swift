@@ -5,7 +5,6 @@ import Foundation
 public final class InstanceLock: @unchecked Sendable {
     public static let fileName = "agent-instance.lock"
 
-    /// Another agent holds the lock.
     public struct Held: Error, CustomStringConvertible {
         public let file: URL
         public var description: String { "another agent holds \(file.path)" }
@@ -23,7 +22,7 @@ public final class InstanceLock: @unchecked Sendable {
         if descriptor >= 0 { close(descriptor) }
     }
 
-    /// Takes the lock for the life of this process, throwing Held at once if another agent has it.
+    /// Holds the lock for the life of this process.
     public func take() throws {
         try lock.withLock {
             guard descriptor < 0 else { return }

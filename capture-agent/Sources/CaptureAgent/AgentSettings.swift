@@ -1,6 +1,5 @@
 import Foundation
 
-/// The agent's folder, its spool, and the settings read from its config file, with any problems found in that file.
 public struct AgentSettings: Equatable, Sendable {
     public static let databaseEnvironmentVariable = "COMPUTER_HISTORY_DB"
     public static let spoolEnvironmentVariable = "COMPUTER_HISTORY_SPOOL"
@@ -26,7 +25,7 @@ public struct AgentSettings: Equatable, Sendable {
     public var pause: PauseSwitch { PauseSwitch(file: folder.appendingPathComponent(Self.pauseFileName)) }
     public var permissionReminderFile: URL { folder.appendingPathComponent(Self.permissionReminderFileName) }
 
-    /// Finds the folder the way the backend does, then reads the config file in it, falling back to defaults for anything missing or invalid.
+    /// Finds the folder the way the backend does and reads the config file in it.
     public static func load(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         home: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -38,7 +37,7 @@ public struct AgentSettings: Equatable, Sendable {
         return reading(folder: folder, spoolDirectory: spool)
     }
 
-    /// Reads the config file in the account's real folder, ignoring HOME and the folder and spool overrides, with the instance lock there.
+    /// Reads the config in the account's real folder, ignoring HOME and every override.
     public static func fixed(accountHome: URL) -> AgentSettings {
         let folder = defaultFolder(home: accountHome)
         var settings = reading(folder: folder, spoolDirectory: nil)
@@ -46,7 +45,6 @@ public struct AgentSettings: Equatable, Sendable {
         return settings
     }
 
-    /// Loads the settings a command runs with.
     public static func load(
         for command: AgentCommand,
         environment: [String: String] = ProcessInfo.processInfo.environment,
@@ -68,7 +66,6 @@ public struct AgentSettings: Equatable, Sendable {
         home.appendingPathComponent("Library/Application Support/ComputerHistory", isDirectory: true)
     }
 
-    /// The lines the agent logs at start about where its settings came from.
     public var report: [String] {
         let source = switch configFile {
         case .missing: "config not found at \(configPath.path), using defaults"
@@ -206,7 +203,6 @@ private enum ConfigKey: String, CaseIterable {
     case watchdog
 }
 
-/// Prints where the settings came from, every problem in the config file, the settings in effect, and the capturing agent's folder.
 public func checkConfig(_ settings: AgentSettings, accountHome: URL) -> CommandOutcome {
     var lines = settings.report
     lines += [

@@ -45,11 +45,8 @@ def capture_coverage(
     before: StoredRecord | None,
     min_gap_seconds: float = 0,
 ) -> Coverage:
-    """The active stretches no record, pause or sleep explains, and those without aw-afk data.
-
-    A record explains the tolerance on either side of it, a pause lasts until the next record
-    after it, the newest one before the range included, and a sleep until the next record or the
-    first active stretch starting after it, whichever comes first.
+    """The active stretches no record, pause or sleep explains, and those without aw-afk data. A
+    pause lasts until the next record, a sleep until the next record or active stretch.
     """
     active = _merge(active)
     earlier = [] if before is None else [before]
@@ -73,11 +70,7 @@ def liveness(
     active: Iterable[Span],
     alive_within: timedelta = AGENT_ALIVE_WITHIN,
 ) -> Liveness:
-    """Whether the agent appears alive, silent, paused, or cannot be told.
-
-    It is silent only when aw-afk shows the user active for longer than the tolerance since the
-    last record.
-    """
+    """Whether the agent appears alive, silent, paused, or cannot be told."""
     if paused:
         return Liveness.PAUSED
     if now - last_seen <= alive_within:
@@ -87,7 +80,6 @@ def liveness(
 
 
 def attended_time(active: Iterable[Span], start: datetime, end: datetime) -> timedelta:
-    """How long the active stretches cover between two times, overlaps counted once."""
     return sum((b - a for a, b in _clip(_merge(active), start, end)), timedelta())
 
 

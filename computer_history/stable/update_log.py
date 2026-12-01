@@ -33,8 +33,9 @@ _CLEARS_A_FALLBACK = (AgentOutcome.UNCHANGED, AgentOutcome.VERIFIED, AgentOutcom
 
 @dataclass(frozen=True)
 class UpdateLogEntry:
-    """One update log line: what moved current or the capture agent, from which version to which,
-    why, and what an update did to the agent."""
+    """One update log line: what moved current or the capture agent, between which versions, and
+    why.
+    """
 
     at: datetime
     action: UpdateAction
@@ -45,7 +46,6 @@ class UpdateLogEntry:
 
 
 def append_update_log(path: Path, entry: UpdateLogEntry) -> None:
-    """Add one JSON line to the update log, creating it if needed."""
     line = {
         "at": entry.at.isoformat(),
         "action": entry.action.value,
@@ -60,8 +60,9 @@ def append_update_log(path: Path, entry: UpdateLogEntry) -> None:
 
 
 def last_update_log_entry(path: Path) -> UpdateLogEntry | None:
-    """The update log's last line that moved current, skipping agent lines and lines a newer
-    version wrote, or None without one; ValueError when a line it reaches is unreadable."""
+    """The update log's newest entry that moved current, or None. Lines a newer version wrote are
+    skipped and an unreadable line raises ValueError.
+    """
     return next((entry for entry in _newest_first(path) if entry.action.moves_current), None)
 
 
@@ -110,7 +111,6 @@ def _entry(path: Path, number: int, line: str) -> UpdateLogEntry | None:
 
 
 def append_or_note(path: Path, entry: UpdateLogEntry, problems: list[str]) -> None:
-    """Add the entry to the update log, noting a failed write among the problems."""
     try:
         append_update_log(path, entry)
     except OSError as exc:

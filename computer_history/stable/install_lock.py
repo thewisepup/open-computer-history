@@ -15,10 +15,7 @@ class InstallBusy(Exception):
 
 @contextmanager
 def holding_install_lock(layout: Layout) -> Generator[None]:
-    """Hold an exclusive lock on the live folder for the duration, or raise InstallBusy at once.
-
-    A live folder created for the lock is removed again afterwards if it was left empty.
-    """
+    """Hold an exclusive lock on the live folder for the duration, or raise InstallBusy at once."""
     missing = [folder for folder in (layout.live, *layout.live.parents) if not folder.exists()]
     layout.live.mkdir(parents=True, exist_ok=True)
     held = os.open(layout.live, os.O_RDONLY)

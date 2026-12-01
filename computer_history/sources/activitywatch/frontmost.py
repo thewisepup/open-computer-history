@@ -1,5 +1,3 @@
-"""The app in front on a host, from aw-window: its stored spans and each bucket's newest event."""
-
 from __future__ import annotations
 
 import sqlite3
@@ -25,10 +23,7 @@ class AppSpan(NamedTuple):
 def stored_app_spans(
     conn: sqlite3.Connection, start: datetime, end: datetime, *, hostname: str
 ) -> list[AppSpan]:
-    """The stored spans of the host's window buckets touching the range, oldest first.
-
-    Spans with no app are skipped.
-    """
+    """The stored spans of the host's window buckets touching the range, oldest first."""
     return [
         AppSpan(row.started_at, row.ended_at, app)
         for row in payload_values(conn, WINDOW_SOURCE, start, end, (WINDOW_APP_PATH,))

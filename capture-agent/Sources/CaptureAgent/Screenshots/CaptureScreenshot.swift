@@ -1,6 +1,6 @@
 import Foundation
 
-/// Whether captures take screenshots, the long edge in pixels and JPEG quality of the images kept, how many thumbnail pixels must change for a new image, the seconds after which an unchanged window gets one anyway, and how long text recognition may take.
+/// changePixels is how many thumbnail pixels must change for a new image, keepAfter the seconds after which an unchanged window gets one anyway.
 public struct ScreenshotSettings: Equatable, Sendable {
     public var enabled: Bool
     public var longEdge: Int
@@ -22,7 +22,6 @@ public struct ScreenshotSettings: Equatable, Sendable {
     }
 }
 
-/// A screenshot record waiting for the spool: ready as it is, or built once its own image's text is read or its kept screenshot's text is known.
 enum QueuedScreenshot: Sendable {
     typealias Record = @Sendable ((text: String, fullTextBytes: Int)) -> ScreenshotRecord
 
@@ -31,7 +30,7 @@ enum QueuedScreenshot: Sendable {
     case copy(from: KeptText, record: Record)
 }
 
-/// Takes the screenshot that goes with a capture just written and turns it into the capture's screenshot record, reminding once a day while the Screen Recording grant is missing.
+/// Takes the screenshot that goes with a capture and turns it into the capture's screenshot record.
 struct CaptureScreenshot<M: Mac> {
     let mac: M
     let images: any ImageStore

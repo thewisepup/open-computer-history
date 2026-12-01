@@ -12,7 +12,7 @@ UNREADABLE_FOLDER = "unreadable"
 
 
 class SpoolError(SourceUnavailable):
-    """The spool folder could not be listed or changed."""
+    pass
 
 
 def finished_files(folder: Path) -> list[Path]:
@@ -37,7 +37,6 @@ FileIdentity = tuple[int, int, int, int]
 
 
 def read_lines(path: Path) -> list[bytes]:
-    """The file's lines without their line endings."""
     return read_file(path)[0]
 
 

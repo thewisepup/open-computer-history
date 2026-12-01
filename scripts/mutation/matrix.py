@@ -1,9 +1,4 @@
-"""Build the kill matrix: for each mutant the suite catches, every test that kills it.
-
-Reruns each caught mutant against every test that calls the mutated function, without
-stopping at the first failure, and writes mutants/matrix.json. An entry of null means
-the rerun could not attribute the mutant.
-"""
+"""Build mutants/matrix.json: every test that kills each caught mutant, or null when the rerun cannot attribute it."""
 
 import argparse
 import json

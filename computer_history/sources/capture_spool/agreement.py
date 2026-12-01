@@ -17,10 +17,7 @@ WindowSpan = tuple[datetime, datetime, str]
 
 @dataclass(frozen=True)
 class AppAgreement:
-    """Captures whose app matches aw-window, differs from it, or has no aw-window span near it.
-
-    It counts the aw-window spans in the range too, and lists differing app pairs most common first.
-    """
+    """Captures whose app matches aw-window, differs from it, or has no aw-window span near it."""
 
     matched: int
     differ: int

@@ -1,5 +1,3 @@
-"""What SQLite reports about a database's work and size: query plans, pages and its build."""
-
 from __future__ import annotations
 
 import re
@@ -15,7 +13,7 @@ _NOT_ALIASES = frozenset(
 
 
 class DbstatUnavailable(RuntimeError):
-    """This SQLite was built without the dbstat table, so pages per table cannot be counted."""
+    """This SQLite was built without the dbstat virtual table."""
 
 
 class SqliteBuild(NamedTuple):
@@ -43,7 +41,6 @@ def scanned_tables(conn: sqlite3.Connection, sql: str) -> list[str]:
 
 
 def page_counts(conn: sqlite3.Connection) -> tuple[int, dict[str, int]]:
-    """The database's pages in all, and the pages of each table and index by name."""
     total = conn.execute("PRAGMA page_count").fetchone()[0]
     try:
         rows = conn.execute("SELECT name, COUNT(*) FROM dbstat GROUP BY name ORDER BY name")
@@ -53,7 +50,6 @@ def page_counts(conn: sqlite3.Connection) -> tuple[int, dict[str, int]]:
 
 
 def sqlite_build(conn: sqlite3.Connection) -> SqliteBuild:
-    """The SQLite library's version and compile options."""
     version = conn.execute("SELECT sqlite_version()").fetchone()[0]
     options = tuple(row[0] for row in conn.execute("PRAGMA compile_options"))
     return SqliteBuild(version, options)

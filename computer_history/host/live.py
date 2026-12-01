@@ -74,10 +74,6 @@ NOTIFY_SCRIPT = (
 
 
 class LiveHost:
-    """The host adapter for this Mac: launchctl in the login session, GitHub's API, uv, Swift and
-    codesign through the agent's build script, pgrep, open and osascript (off when
-    $COMPUTER_HISTORY_NOTIFY is 0)."""
-
     def __init__(
         self,
         *,
@@ -285,14 +281,12 @@ class LiveHost:
 
 
 def _hash(answer: object, doing: str) -> str:
-    """A full commit or tree hash GitHub answered, refused when it is anything else."""
     if isinstance(answer, str) and COMMIT_HASH.fullmatch(answer):
         return answer
     raise HostError(f"could not {doing} from GitHub: it answered {answer!r:.60} for a hash")
 
 
 def _export(commit: str, scratch: Path) -> Path:
-    """Download and unpack a commit's files from GitHub, returning the folder that holds them."""
     tarball = scratch / "source.tar.gz"
     _github_download(f"/tarball/{commit}", tarball, f"download commit {commit}")
     unpacked = scratch / "source"

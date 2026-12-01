@@ -1,13 +1,7 @@
 name: Fix merge conflicts
 
-# Merges the base into open pull requests that conflict, using Claude Code.
-# Claude's code never shares a runner with a secret, and only `land` pushes:
+# Merges the base into conflicting PRs with Claude Code.
 #   find -> sonnet -> check-sonnet -> [opus -> check-opus] -> land
-# `sonnet`/`opus` hold the OAuth token, run Claude with file tools only, and
-# upload the files it changed. `check-*` hold no secret: they apply those
-# files, run ruff and tests/unit, and bundle the merge commit. `land` runs no
-# AI or repository code: it checks the bundle, turns off auto-merge, pushes
-# and comments. docs/agents/checks.md has the flow.
 
 on:
   push:
@@ -79,9 +73,7 @@ jobs:
             echo "base=$(jq -r '.[0].base // empty' <<<"$prs")"
           } >> "$GITHUB_OUTPUT"
 
-  # Claude with Read, Edit, Write, Glob and Grep only: no shell, so nothing it
-  # writes runs on this runner. Its job token is read-only, and the action
-  # embeds it in the origin URL, where Claude can read it.
+  # File tools only.
   sonnet:
     needs: find
     if: github.event_name == 'workflow_dispatch' && needs.find.outputs.pr != ''
@@ -98,8 +90,6 @@ jobs:
       MODEL: claude-sonnet-5-5
       EFFORT: medium
       TURNS: "60"
-      # Read by the Claude action: strips secrets from the environment of
-      # anything Claude starts, in a PID namespace through bubblewrap.
       CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
     steps: &attempt-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -251,8 +241,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # No secret and a read-only token: Claude's files and the repository's
-  # tests run here.
+  # No secret, read-only token.
   check-sonnet:
     needs: [find, sonnet]
     if: ${{ !cancelled() && needs.sonnet.result != 'skipped' }}
@@ -479,8 +468,6 @@ jobs:
           [ "$(git rev-list --parents -n 1 "$result" | wc -w)" -eq 3 ] || finish needs-you shape
           [ "$(git rev-parse "$result^1")" = "$(git rev-parse "origin/$HEAD_BRANCH")" ] || finish needs-you moved
           git merge-base --is-ancestor "$result^2" "origin/$BASE_BRANCH" || finish needs-you shape
-          # The combined diff holds only what the resolution wrote itself: lines
-          # and files that match neither side.
           cc="$RUNNER_TEMP/resolution.patch"
           git diff-tree --cc --no-commit-id -p "$result" > "$cc"
           if grep -qE '^\+\+(<<<<<<<|>>>>>>>)( |$)' "$cc"; then finish needs-you unresolved; fi
@@ -532,7 +519,6 @@ jobs:
         run: |
           files=${FILES// /\`, \`}
           files=${files:-the conflicted files}
-          # Claude's text goes out only redacted, in a code block, and cut short.
           quote() {
             python3 -I - "$1" <<'PY'
           import re, sys
@@ -588,8 +574,7 @@ jobs:
           gh pr edit "$PR" --repo "$REPO" --add-label no-autofix || true
           exit 1
 
-      # Last, and only once the outcome is posted, so re-running a `land` that
-      # broke earlier still finds them.
+      # Runs after the outcome is posted.
       - name: Delete the artifacts
         if: ${{ always() && (steps.land.outputs.outcome == 'clean' || steps.comment.outcome == 'success' || steps.comment.outcome == 'failure') }}
         continue-on-error: true

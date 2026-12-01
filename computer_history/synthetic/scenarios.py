@@ -1,5 +1,3 @@
-"""What happens to the user: each scenario places its happenings on the ordinary timeline."""
-
 from __future__ import annotations
 
 import random
@@ -42,15 +40,11 @@ AWAKE_BEFORE_START = timedelta(hours=3)
 
 
 def typical(timeline: Timeline, rhythm: Rhythm, rng: random.Random) -> Timeline:
-    """An ordinary stretch of time with nothing going wrong."""
     return timeline
 
 
 def messy(timeline: Timeline, rhythm: Rhythm, rng: random.Random) -> Timeline:
-    """Every fault kind, a midday sleep and an overnight AFK span, each on a fixed workday.
-
-    The n-th happening goes on the range's n-th workday, wrapping round, at a time the rhythm sets.
-    """
+    """Every fault kind, a midday sleep and an overnight AFK span, each on a fixed workday."""
     zone = ZoneInfo(timeline.timezone)
     stretches = list(timeline.stretches)
     start, end, lunch = rhythm.workday_start, rhythm.workday_end, rhythm.lunch_start

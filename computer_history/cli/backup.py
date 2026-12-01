@@ -41,7 +41,6 @@ def cmd_backup(args: argparse.Namespace) -> int:
 
 
 def backup_arg(value: str) -> date | Path:
-    """A daily backup's day written YYYY-MM-DD, or else the path of a backup file."""
     if not DAY_ARGUMENT.match(value):
         return Path(value).expanduser()
     try:

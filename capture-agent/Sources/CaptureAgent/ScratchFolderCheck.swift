@@ -16,7 +16,6 @@ func scriptedSessionRefusal(_ settings: AgentSettings, homes: [URL]) -> String? 
     return nil
 }
 
-/// The current user's home folders as HOME, Foundation and the user database each report them.
 public func userHomes() -> [URL] {
     var homes = [FileManager.default.homeDirectoryForCurrentUser]
     if let home = ProcessInfo.processInfo.environment["HOME"], !home.isEmpty { homes.append(URL(fileURLWithPath: home)) }

@@ -30,8 +30,6 @@ from computer_history.watchdog.checks import (
 
 @dataclass(frozen=True)
 class Assessment:
-    """The capture agent's, ActivityWatch's and the backend's findings, and what they rest on."""
-
     capture_agent: Finding
     activitywatch: Finding
     backend: Finding

@@ -1,37 +1,18 @@
 """The capture spool adapter: the capture agent's window text and screenshot records.
 
-    spool folder (paths.py: --spool-path, $COMPUTER_HISTORY_SPOOL, or beside the database,
-          |       where the agent's config file sits too)
+    spool folder (paths.py: --spool-path, $COMPUTER_HISTORY_SPOOL, or beside the database)
           |
-      spool.py       finished *.jsonl files oldest first (never open.part, agent.lock or
+      spool.py      finished *.jsonl files oldest first (never open.part, agent.lock or
           |          last-finished), read with what tells the file apart, removed or set
           |          aside into unreadable/ once stored, unless a later file took the name
       record.py      one line -> a checked record of format v1 (InvalidRecord otherwise);
           |          the kinds each stream takes, and the Mac's sleep and wake moments
           |
-      adapter.py     CaptureSpool, two streams over the same files: ax-text (captures,
-                     exclusions, pauses, resumes, sleeps, wakes) and screenshot. Each pull
-                     reads one file for one stream, its position that stream's latest
-                     capture time; the after-commit step removes the file, or sets it
-                     aside if any line was unusable, only once both streams stored that
-                     same file; more while the stream's listed files remain
-                     normalize.py: its projectors, stored record -> signal: app, title
-                     and capped text (window text, or recognized text for screenshot),
-                     the rest in extras; a sleep or wake's kind alone, in extras
+      adapter.py     CaptureSpool: ax-text and screenshot streams over the same files,
+                     each file removed only once both streams stored it
+                     normalize.py: its projectors, stored record -> signal
 
-    For status: backlog.py   what waits in the spool and its newest record, changing nothing
-                window_text.py
-                             the stored window text records' kinds, apps and flags, the newest,
-                             the day's counts
-                coverage.py  records judged against attended time: stretches no record
-                             explains within the heartbeat tolerance and no pause or
-                             sleep explains, liveness, and the attended time between two times
-                agreement.py each capture's app judged against the app aw-window shows
-                             in front, within its polling tolerance
-                screenshots.py
-                             the stored screenshot records: the last kept, counts by
-                             status, kept image bytes, and since when the newest say
-                             no-permission, current while the newest is recent
+    For status: backlog.py, window_text.py, coverage.py, agreement.py, screenshots.py
 
 Re-reading a file after a crash between commit and removal stores nothing twice.
 """

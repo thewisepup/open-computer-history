@@ -14,7 +14,6 @@ extension LoopFixture {
     }
 }
 
-/// A 9x8 grey image whose difference hash is exactly the given bits.
 func imageHashing(to bits: UInt64) -> CGImage {
     var pixels: [UInt8] = []
     for row in 0..<8 {

@@ -39,15 +39,14 @@ STOPPED_FOR_RESTORE = (DAILY_BACKUP, WATCHDOG, BACKEND)
 
 
 class BackupFailed(Exception):
-    """A backup was not taken; the message says why."""
+    pass
 
 
 class RestoreFailed(Exception):
-    """Restore stopped; the message says why and what state it left behind."""
+    pass
 
 
 def backups_folder(database: Path) -> Path:
-    """Where a database's backups are kept: a folder beside it."""
     return database.parent / BACKUPS_FOLDER_NAME
 
 
@@ -67,8 +66,6 @@ class DailyOutcome(Enum):
 
 @dataclass(frozen=True)
 class DailyBackup:
-    """What a daily backup run did, the day's file, the copy it took and the days it removed."""
-
     outcome: DailyOutcome
     path: Path
     copy: DatabaseCopy | None
@@ -98,7 +95,6 @@ def take_daily_backup(database: Path, today: date) -> DailyBackup:
 
 
 def take_pre_update_backup(database: Path, *, version: str, now: datetime) -> DatabaseCopy:
-    """Copy the database before an update replaces the version, kept apart from the dailies."""
     stamp = now.astimezone().strftime(TAKEN_AT_STAMP)
     target = backups_folder(database) / PRE_UPDATE_FOLDER_NAME / f"history-{stamp}-{version}.db"
     try:
@@ -126,7 +122,7 @@ def _drop_oldest(database: Path) -> tuple[Path, ...]:
 
 @dataclass(frozen=True)
 class KeptBackup:
-    """A backup file beside the database: its day (a daily's only), when it was taken, its size."""
+    """A backup file beside the database, with a day only for dailies."""
 
     path: Path
     day: date | None
@@ -136,21 +132,19 @@ class KeptBackup:
 
 @dataclass(frozen=True)
 class BackupInventory:
-    """The backups kept beside a database, oldest first: the dailies and the pre-update ones."""
+    """The daily and pre-update backups beside a database, each oldest first."""
 
     folder: Path
     daily: list[KeptBackup]
     pre_update: list[KeptBackup]
 
     def overdue(self, now: datetime) -> bool:
-        """Whether there is no daily backup, or the newest is older than yesterday, local time."""
         newest = self.daily[-1].day if self.daily else None
         today = now.astimezone().date()
         return newest is None or (today - newest).days > DAILY_BACKUP_MAX_AGE_DAYS
 
 
 def backup_inventory(database: Path) -> BackupInventory:
-    """The daily and pre-update backups beside a database, read from the files alone."""
     pre_update = [
         _kept(path, found, None)
         for path, found in _files(backups_folder(database) / PRE_UPDATE_FOLDER_NAME)
@@ -164,7 +158,6 @@ def backup_inventory(database: Path) -> BackupInventory:
 
 
 def daily_backups(database: Path) -> list[KeptBackup]:
-    """The daily backups kept beside a database, oldest first."""
     found: list[KeptBackup] = []
     for path, stat_result in _files(_daily_folder(database)):
         matched = DAILY_NAME.match(path.name)
@@ -209,7 +202,6 @@ def pre_update_backup_of(database: Path, version: str) -> Path | None:
 
 
 def find_daily_backup(database: Path, day: date) -> Path:
-    """The daily backup of a day, or RestoreFailed naming the days that are kept."""
     days = daily_backups(database)
     for kept in days:
         if kept.day == day:
@@ -222,10 +214,7 @@ def find_daily_backup(database: Path, day: date) -> Path:
 
 @dataclass(frozen=True)
 class Restored:
-    """The backup put in place, where the replaced database went, and the agents stopped around it.
-
-    Managed is false when the target is not the live database, so launchd was left alone.
-    """
+    """The backup put in place, where the old database went, and the agents restarted."""
 
     source: Path
     aside: Path | None
@@ -243,10 +232,8 @@ def restore_backup(
     now: datetime,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Restored:
-    """Put a day's daily backup, or a backup file, in the database's place, setting it aside.
-
-    For the live database the backend, the watchdog and the daily backup are stopped first and
-    started after.
+    """Put a daily backup or a backup file in the database's place, setting the old one aside and
+    stopping the live database's agents around it.
     """
     source = find_daily_backup(database, backup) if isinstance(backup, date) else backup
     if not source.is_file():

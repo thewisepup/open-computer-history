@@ -781,6 +781,7 @@ in the live folder and starts the backend at login from it:
   restored. It first compares the database's schema version with the newest
   migration in the previous version's own package and, when that version
   cannot open it, refuses and names the pre-update backup to `restore` first.
+  When that package's migrations can't be read, it refuses too.
   With no previous version it changes nothing.
 - **Rollback leaves the capture agent** at the build `installed-agent.json`
   names and says so. A record kind or spool version the older backend doesn't

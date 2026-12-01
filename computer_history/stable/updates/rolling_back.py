@@ -12,7 +12,12 @@ from computer_history.stable.capture_agent import InstalledAgent, installed_agen
 from computer_history.stable.launch_agents import BACKEND, load_agent
 from computer_history.stable.layout import NOTHING_CHANGED, Layout
 from computer_history.stable.update_log import UpdateAction, UpdateLogEntry, append_or_note
-from computer_history.stable.versions import point, pointed, supported_schema
+from computer_history.stable.versions import (
+    SchemaSupportUnknown,
+    point,
+    pointed,
+    supported_schema,
+)
 from computer_history.store import stored_schema_version
 
 
@@ -79,10 +84,13 @@ def rollback(
 
 
 def _check_schema(layout: Layout, target: str, problems: list[str]) -> None:
-    supported = supported_schema(layout, target)
-    if supported is None:
-        problems.append(f"could not tell which schema version {target} opens; check status")
-        return
+    try:
+        supported = supported_schema(layout, target)
+    except SchemaSupportUnknown as exc:
+        raise RollbackFailed(
+            f"could not tell which schema version {target} opens ({exc}), so it might not open"
+            f" the database ({NOTHING_CHANGED})"
+        ) from exc
     try:
         stored = stored_schema_version(layout.database) if layout.database.is_file() else 0
     except (OSError, sqlite3.Error) as exc:

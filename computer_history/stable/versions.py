@@ -57,16 +57,20 @@ def pointed(pointer: Path) -> InstalledVersion | None:
     return InstalledVersion(marker.parent.name, datetime.fromtimestamp(marker.stat().st_mtime, UTC))
 
 
-def supported_schema(layout: Layout, name: str) -> int | None:
-    """The newest schema version a version folder's code migrates to, or None if it can't tell."""
+class SchemaSupportUnknown(Exception):
+    """A version folder's code does not say which schema version it opens; the message says why."""
+
+
+def supported_schema(layout: Layout, name: str) -> int:
+    """The newest schema version a version folder's code migrates to."""
     found = sorted((layout.versions / name / VENV_FOLDER_NAME).glob(PACKAGE_MIGRATIONS))
-    if not found:
-        return None
     try:
-        migrations = load_migrations(found[-1])
-    except (OSError, RuntimeError):
-        return None
-    return migrations[-1].version if migrations else None
+        migrations = load_migrations(found[-1]) if found else []
+    except (OSError, RuntimeError) as exc:
+        raise SchemaSupportUnknown(str(exc)) from exc
+    if not migrations:
+        raise SchemaSupportUnknown("it holds no migrations")
+    return migrations[-1].version
 
 
 def replace_symlink(link: Path, target: Path) -> None:

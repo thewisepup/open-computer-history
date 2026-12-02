@@ -15,8 +15,11 @@
       frontmost.py   the app in front: stored aw-window spans plus each bucket's newest event
       watchers.py    where this host's AFK and window sources last advanced, for the watchdog
 
-A still-growing event is held back for a later poll, never lost.
-A late aw-afk event that reaches back past the resume point is refetched whole.
+An event that may still be growing is held back for a later poll: delayed,
+never lost. AFK events wait longer than the others, since aw-watcher-afk can extend
+one for longer. Every event starting before a stream's settled-until time is stored.
+An event written late that reaches back past where a poll resumes (aw-watcher-afk
+dates a new AFK event from the last input, even across a sleep) is refetched whole.
 """
 
 from computer_history.sources.activitywatch.adapter import RESUME_OVERLAP_SECONDS, ActivityWatch
@@ -44,11 +47,15 @@ from computer_history.sources.activitywatch.frontmost import (
     stored_app_spans,
 )
 from computer_history.sources.activitywatch.normalize import project_signal
-from computer_history.sources.activitywatch.pull import STABILITY_MARGIN_SECONDS
+from computer_history.sources.activitywatch.pull import (
+    AFK_STABILITY_MARGIN_SECONDS,
+    STABILITY_MARGIN_SECONDS,
+)
 from computer_history.sources.activitywatch.watchers import watcher_ends
 
 __all__ = [
     "AFK_SOURCE",
+    "AFK_STABILITY_MARGIN_SECONDS",
     "DEFAULT_AW_URL",
     "RESUME_OVERLAP_SECONDS",
     "STABILITY_MARGIN_SECONDS",

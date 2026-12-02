@@ -5,13 +5,13 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
 from computer_history.store.db import transaction
 from computer_history.store.progress import ProgressUpdate, write_with_batch
 from computer_history.store.signals import Projector, SignalRow, write_signals
-from computer_history.store.timefmt import utc_iso
+from computer_history.store.timefmt import to_utc, utc_iso
 
 
 @dataclass(frozen=True)
@@ -37,6 +37,12 @@ VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT (source, source_id) DO NOTHING
 """
 
+_RECORD_LONGEST = """
+INSERT INTO observation_lengths (source, longest_seconds) VALUES (?, ?)
+ON CONFLICT (source) DO UPDATE SET longest_seconds = excluded.longest_seconds
+WHERE longest_seconds < excluded.longest_seconds
+"""
+
 
 def insert_observations(
     conn: sqlite3.Connection,
@@ -58,6 +64,7 @@ def insert_observations(
     ingested_at = utc_iso(datetime.now(UTC) if now is None else now)
     inserted = 0
     signals: list[SignalRow] = []
+    longest: dict[str, int] = {}
     with transaction(conn):
         for source, source_id, started, ended, payload in rows:
             result = conn.execute(
@@ -66,14 +73,22 @@ def insert_observations(
             if result.rowcount == 0:
                 continue
             inserted += 1
+            longest[source] = max(longest.get(source, 0), _whole_seconds(started, ended))
             observation_id = result.lastrowid
             assert observation_id is not None, "an inserted row has a rowid"
             signal = project(source, payload)
             if signal is not None:
                 signals.append((observation_id, source, started, ended, signal))
         write_signals(conn, signals)
+        conn.executemany(_RECORD_LONGEST, longest.items())
         moved = progress is not None and write_with_batch(conn, progress, advanced_at=ingested_at)
     return InsertResult(inserted=inserted, skipped=len(rows) - inserted, progress_moved=moved)
+
+
+def _whole_seconds(started: str, ended: str) -> int:
+    """Whole seconds at least as long as the observation, counted as the migration counts them."""
+    whole = to_utc(ended).replace(microsecond=0) - to_utc(started).replace(microsecond=0)
+    return whole // timedelta(seconds=1) + 1
 
 
 def _prepare(observation: Observation) -> tuple[str, str, str, str, str]:

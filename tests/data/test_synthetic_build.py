@@ -19,7 +19,7 @@ from computer_history.sources import (
     StreamProjector,
     reproject_signals,
 )
-from computer_history.store import connect, content_digest, source_summary
+from computer_history.store import connect, content_digest, source_summary, to_utc
 from computer_history.synthetic import (
     DATABASE_NAME,
     HEAVY,
@@ -78,12 +78,19 @@ def test_stored_time_equals_the_manifest(tmp_path: Path, inputs: DatasetInputs) 
         stored = stored_totals(conn, manifest.start, manifest.end)
         days = stored_days(conn, manifest)
         counts = {row.source: row.observation_count for row in source_summary(conn)}
+        longest = dict(conn.execute("SELECT source, longest_seconds FROM observation_lengths"))
+        lengths = conn.execute("SELECT source, started_at, ended_at FROM observations")
+        measured: dict[str, int] = {}
+        for source, started, ended in lengths:
+            seconds = int(to_utc(ended).timestamp()) - int(to_utc(started).timestamp()) + 1
+            measured[source] = max(measured.get(source, seconds), seconds)
     finally:
         conn.close()
 
     assert stored == manifest.total
     assert days == manifest.days
     assert counts == manifest.observations
+    assert longest == measured
     assert manifest.total.foreground_app_seconds and manifest.total.afk_seconds > 0
 
 

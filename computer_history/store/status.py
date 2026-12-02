@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Collection, Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
 from computer_history.store.timefmt import to_utc, utc_iso
@@ -110,9 +110,9 @@ def find_gaps(
         raise ValueError(f"find_gaps range is empty: [{start_text}, {end_text})")
     rows = conn.execute(
         "SELECT started_at, ended_at FROM observations "
-        "WHERE source = ? AND started_at < ? AND ended_at > ? AND ended_at > started_at "
-        "ORDER BY started_at",
-        (source, end_text, start_text),
+        "WHERE source = ? AND started_at >= ? AND started_at < ? AND ended_at > ? "
+        "AND ended_at > started_at ORDER BY started_at",
+        (source, _earliest_start(conn, source, start), end_text, start_text),
     )
     gaps: list[tuple[str, str]] = []
     covered_until = start_text
@@ -124,6 +124,22 @@ def find_gaps(
         gaps.append((covered_until, end_text))
     result = [Gap(to_utc(a), to_utc(b)) for a, b in gaps]
     return [gap for gap in result if gap.seconds >= min_gap_seconds]
+
+
+def _earliest_start(conn: sqlite3.Connection, source: str, start: datetime) -> str:
+    """The earliest a source's observation reaching the time can start, as stored text.
+
+    It is empty, bounding nothing, while the source's longest observation is unknown.
+    """
+    row = conn.execute(
+        "SELECT longest_seconds FROM observation_lengths WHERE source = ?", (source,)
+    ).fetchone()
+    if row is None or row[0] is None:
+        return ""
+    longest = timedelta(seconds=row[0])
+    if start - datetime.min.replace(tzinfo=UTC) <= longest:
+        return ""
+    return utc_iso(start - longest)
 
 
 _VALUE = "CASE WHEN json_valid(payload) THEN json_extract(payload, ?) END"
@@ -149,8 +165,9 @@ def payload_values(
     columns = ", ".join(_VALUE for _ in paths)
     rows = conn.execute(
         f"SELECT started_at, ended_at, source_id, {columns} FROM observations "
-        "WHERE source = ? AND started_at <= ? AND ended_at >= ? ORDER BY started_at, id",
-        (*paths, source, utc_iso(end), utc_iso(start)),
+        "WHERE source = ? AND started_at >= ? AND started_at <= ? AND ended_at >= ? "
+        "ORDER BY started_at, id",
+        (*paths, source, _earliest_start(conn, source, start), utc_iso(end), utc_iso(start)),
     )
     return [
         PayloadValues(to_utc(a), to_utc(b), tuple(values), source_id)

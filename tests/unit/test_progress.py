@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -222,6 +223,17 @@ def previous_version(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def insert_as_before(conn: sqlite3.Connection, observations: Sequence[Observation]) -> None:
+    conn.executemany(
+        "INSERT INTO observations (source, source_id, started_at, ended_at, payload, ingested_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            (o.source, o.source_id, utc_iso(o.started_at), utc_iso(o.ended_at), o.payload, "x")
+            for o in observations
+        ],
+    )
+
+
 def observation_rows(conn: sqlite3.Connection) -> list[tuple[Any, ...]]:
     return [tuple(row) for row in conn.execute("SELECT * FROM observations ORDER BY id")]
 
@@ -230,7 +242,7 @@ def observation_rows(conn: sqlite3.Connection) -> list[tuple[Any, ...]]:
 def test_migration_moves_cursors_into_progress_and_leaves_observations(tmp_path: Path) -> None:
     path = tmp_path / "old.db"
     old = previous_version(path)
-    insert_observations(old, [text_capture("c1", 0, 1)], project=no_signal)
+    insert_as_before(old, [text_capture("c1", 0, 1)])
     last_seen = utc_iso(at(55))
     old.execute(
         "INSERT INTO ingest_cursors (source, last_seen) VALUES (?, ?)", ("aw-afk", last_seen)
@@ -251,7 +263,7 @@ def test_migration_moves_cursors_into_progress_and_leaves_observations(tmp_path:
 def resume_after_migration(path: Path, first_pull: Pull) -> sqlite3.Connection:
     assert first_pull.settled_until is not None
     old = previous_version(path)
-    insert_observations(old, first_pull.observations, project=no_signal)
+    insert_as_before(old, first_pull.observations)
     old.execute(
         "INSERT INTO ingest_cursors (source, last_seen) VALUES (?, ?)",
         (WINDOW_SOURCE, utc_iso(first_pull.settled_until)),

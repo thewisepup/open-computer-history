@@ -724,6 +724,66 @@ dev's entry is `ComputerHistory-dev OpenRouter API key`, stable's
 and spending limit. Running it again replaces the key. With no key,
 classification is off and `status` says so.
 
+## classify — label settled time
+
+```bash
+computer-history classify --once   # one run over every settled window not yet decided
+```
+
+```
+$ computer-history classify --once
+Profile dev (branch 282-classify-tracer at 1a2b3c4)
+Classified 5 windows from 2026-11-17 10:00 to 2026-11-17 10:25 (run 1): 3 labelled, 2 afk
+  1 model call, 20000 input and 300 output tokens, $0.0004
+  1 block rebuilt
+$ computer-history classify --once
+Profile dev (branch 282-classify-tracer at 1a2b3c4)
+Nothing to classify: every settled window from 2026-11-17 10:00 to 2026-11-17 10:25 is decided.
+```
+
+A run takes the five-minute classification windows ActivityWatch has
+settled, from where its history begins but no further back than 14 days,
+and skips every window that already has a row in the ledger, so running it
+again costs nothing and changes nothing. Fully-AFK windows are `afk`, windows
+with no AFK verdict `unobserved` and windows with nothing in front `empty`,
+none of them with a model call; the rest go to the model up to six at a time.
+A reply that names a window wrongly or a project not in the list writes no
+label: its windows are `failed`. A model call that brings nothing back ends
+the run (exit 1) and leaves its windows for the next one. It refuses while
+`status` says signals need `rebuild-signals`, and without an API key:
+
+```
+$ computer-history classify --once
+Profile dev (branch 282-classify-tracer at 1a2b3c4)
+classify failed: no API key, run `classifier set-key`
+```
+
+## timeline — where a day went
+
+```bash
+computer-history timeline                     # today, local time
+computer-history timeline --date 2026-11-17   # another day
+computer-history timeline --json              # the same day as one JSON object
+```
+
+```
+$ computer-history timeline --date 2026-11-17
+Profile dev (branch 282-classify-tracer at 1a2b3c4)
+Timeline for 2026-11-17 (local time):
+  23:30-23:40      10m  Computer History: second
+  23:40-23:45       5m  Wedding: Planned the wedding
+  23:45-23:50       5m  AFK
+  23:50-00:00      10m  Wedding: Planned the wedding (until 2026-11-18 00:10)
+Total: labelled 25m, AFK 5m
+```
+
+Each block shows its project (or `Unassigned`), work type when it has one,
+and summary; stretches of windows that were not labelled show as what they
+are (`AFK`, `unobserved`, ...), never as work. A block crossing midnight
+counts only its part inside the day, and says where it really starts or
+ends. `--json` gives each entry its full UTC range and its `seconds_in_day`,
+plus the day's `seconds` per outcome.
+
 ## logs — what the commands did
 
 ```bash

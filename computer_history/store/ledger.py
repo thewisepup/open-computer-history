@@ -1,0 +1,203 @@
+"""The classified frontier: one ledger row per decided classification window, and one
+classification_runs row per run."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import Enum
+
+from computer_history.store.timefmt import to_utc, utc_iso
+
+CLASSIFICATION_WINDOW = timedelta(minutes=5)
+
+
+class WindowOutcome(Enum):
+    LABELLED = "labelled"
+    AFK = "afk"
+    EMPTY = "empty"
+    UNOBSERVED = "unobserved"
+    FAILED = "failed"
+    CAPPED = "capped"
+
+
+class RunStatus(Enum):
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class WindowLabel:
+    """The validated answer for one classification window, with project and work type as ids."""
+
+    project_id: int | None
+    work_type_id: int | None
+    confidence: float
+    summary: str
+    tags: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class DecidedWindow:
+    """A classification window's outcome, with its label when it was labelled."""
+
+    start: datetime
+    outcome: WindowOutcome
+    label: WindowLabel | None = None
+
+    def __post_init__(self) -> None:
+        if (self.label is None) == (self.outcome is WindowOutcome.LABELLED):
+            raise ValueError(f"only a labelled window carries a label: {self.outcome.value}")
+
+
+@dataclass(frozen=True)
+class RunTotals:
+    windows: Mapping[WindowOutcome, int]
+    input_tokens: int
+    output_tokens: int
+    cost: float
+
+
+_COUNT_COLUMNS = {outcome: f"{outcome.value}_windows" for outcome in WindowOutcome}
+
+_INSERT_WINDOW = """
+INSERT INTO classification_windows
+  (window_start, run_id, outcome, attempts, project_id, work_type_id, confidence, summary, tags)
+VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)
+"""
+
+
+def start_run(
+    conn: sqlite3.Connection,
+    *,
+    started_at: datetime,
+    range_start: datetime,
+    range_end: datetime,
+    model: str,
+    digest_version: int,
+) -> int:
+    """Record a run as running and return its id."""
+    cursor = conn.execute(
+        "INSERT INTO classification_runs"
+        " (started_at, range_start, range_end, model, digest_version, status)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            utc_iso(started_at),
+            utc_iso(range_start),
+            utc_iso(range_end),
+            model,
+            digest_version,
+            RunStatus.RUNNING.value,
+        ),
+    )
+    run_id = cursor.lastrowid
+    if run_id is None:
+        raise RuntimeError("classification_runs insert returned no id")
+    return run_id
+
+
+def finish_run(
+    conn: sqlite3.Connection,
+    run_id: int,
+    *,
+    finished_at: datetime,
+    status: RunStatus,
+    totals: RunTotals,
+    error: str | None = None,
+) -> None:
+    counts = ", ".join(f"{column} = ?" for column in _COUNT_COLUMNS.values())
+    conn.execute(
+        f"UPDATE classification_runs SET finished_at = ?, status = ?, error = ?, {counts},"
+        " input_tokens = ?, output_tokens = ?, cost = ? WHERE id = ?",
+        (
+            utc_iso(finished_at),
+            status.value,
+            error,
+            *(totals.windows.get(outcome, 0) for outcome in _COUNT_COLUMNS),
+            totals.input_tokens,
+            totals.output_tokens,
+            totals.cost,
+            run_id,
+        ),
+    )
+
+
+def decided_window_starts(
+    conn: sqlite3.Connection, start: datetime, end: datetime
+) -> set[datetime]:
+    """The starts of the classification windows in the span that already have a ledger row."""
+    rows = conn.execute(
+        "SELECT window_start FROM classification_windows"
+        " WHERE window_start >= ? AND window_start < ?",
+        (utc_iso(start), utc_iso(end)),
+    )
+    return {to_utc(row[0]) for row in rows}
+
+
+def insert_windows(conn: sqlite3.Connection, run_id: int, windows: Iterable[DecidedWindow]) -> None:
+    conn.executemany(
+        _INSERT_WINDOW,
+        (
+            (
+                utc_iso(window.start),
+                run_id,
+                window.outcome.value,
+                *(
+                    (None,) * 5
+                    if window.label is None
+                    else (
+                        window.label.project_id,
+                        window.label.work_type_id,
+                        window.label.confidence,
+                        window.label.summary,
+                        json.dumps(list(window.label.tags)),
+                    )
+                ),
+            )
+            for window in windows
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class LedgerRow:
+    start: datetime
+    outcome: WindowOutcome
+    label: WindowLabel | None
+
+
+def ledger_rows(conn: sqlite3.Connection, start: datetime, end: datetime) -> list[LedgerRow]:
+    """The ledger rows of the classification windows starting in the span, oldest first."""
+    rows = conn.execute(
+        "SELECT window_start, outcome, project_id, work_type_id, confidence, summary, tags"
+        " FROM classification_windows WHERE window_start >= ? AND window_start < ?"
+        " ORDER BY window_start",
+        (utc_iso(start), utc_iso(end)),
+    )
+    return [_ledger_row(*row) for row in rows]
+
+
+def _ledger_row(
+    start: str,
+    outcome: str,
+    project_id: int | None,
+    work_type_id: int | None,
+    confidence: float | None,
+    summary: str | None,
+    tags: str | None,
+) -> LedgerRow:
+    decided = WindowOutcome(outcome)
+    label = None
+    if decided is WindowOutcome.LABELLED:
+        label = WindowLabel(
+            project_id,
+            work_type_id,
+            confidence or 0.0,
+            summary or "",
+            tuple(json.loads(tags)) if tags else (),
+        )
+    return LedgerRow(to_utc(start), decided, label)

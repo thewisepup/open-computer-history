@@ -14,6 +14,20 @@ class Fields(TypedDict, total=False):
     held_back: int
     rejected: int
     failed: int
+    windows: int
+    labelled: int
+    afk: int
+    empty: int
+    unobserved: int
+    blocks: int
+    calls: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+    confidence: float
+    classification_run: int | None
+    window_start: str
+    model: str
     chunk: int
     chunks: int
     chunks_done: int

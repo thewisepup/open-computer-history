@@ -1,7 +1,11 @@
-"""A model client for tests: serves scripted replies and failures in order and records each
-request."""
+"""Model clients for tests: one serves scripted replies and failures in order, one labels every
+window it is asked about; both record each request."""
 
 from __future__ import annotations
+
+import json
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from computer_history.classify import (
     CALL_TIMEOUT_SECONDS,
@@ -69,3 +73,56 @@ class FakeModel(ModelClient):
         if isinstance(answer, ModelCallFailed):
             raise answer
         return answer
+
+
+class NoLiveModel(ModelClient):
+    """Stands in for the live OpenRouter client in every test, refusing every call."""
+
+    def __init__(self, api_key: str) -> None:
+        self.api_key = api_key
+
+    def complete(self, request: ModelRequest) -> ModelReply:
+        raise AssertionError("a test reached for the live model: pass a fake model client")
+
+
+Label = dict[str, object]
+
+
+def batch_windows(request: ModelRequest) -> list[str]:
+    """The window starts a request asks the model to label, from its reply schema."""
+    found: Any = request.schema
+    return list(found["properties"]["labels"]["items"]["properties"]["window"]["enum"])
+
+
+def label(
+    window: str,
+    project: str = "none",
+    *,
+    confidence: float = 0.9,
+    summary: str = "Worked on it",
+    tags: Sequence[str] = (),
+) -> Label:
+    return {
+        "window": window,
+        "project": project,
+        "confidence": confidence,
+        "summary": summary,
+        "tags": list(tags),
+    }
+
+
+def labels_reply(*labels: Label, cost: float = DEFAULT_COST) -> ModelReply:
+    return reply(json.dumps({"labels": list(labels)}), cost=cost)
+
+
+class LabellingModel(ModelClient):
+    """Answers every call by labelling each window it asks about with the answer function's
+    label."""
+
+    def __init__(self, answer: Callable[[str], Label] = label) -> None:
+        self.answer = answer
+        self.requests: list[ModelRequest] = []
+
+    def complete(self, request: ModelRequest) -> ModelReply:
+        self.requests.append(request)
+        return labels_reply(*(self.answer(window) for window in batch_windows(request)))

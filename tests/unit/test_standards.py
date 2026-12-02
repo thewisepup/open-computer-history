@@ -282,7 +282,6 @@ FORBIDDEN_IMPORTS = {
         "computer_history.cli",
     ),
     "classify": (
-        "computer_history.sources",
         "computer_history.synthetic",
         "computer_history.stable",
         "computer_history.watchdog",
@@ -938,6 +937,8 @@ def test_every_command_has_one_readme_section() -> None:
 CLI_HANDLERS = [path for path in sorted(CLI.glob("*.py")) if path.name != "app.py"]
 CATCHES_A_LIBRARY_ERROR = {
     "computer_history/cli/backup.py::backup_arg::ValueError": "argparse's type hook: it turns"
+    " date.fromisoformat's error into the ArgumentTypeError argparse prints",
+    "computer_history/cli/timeline.py::date_arg::ValueError": "argparse's type hook: it turns"
     " date.fromisoformat's error into the ArgumentTypeError argparse prints",
     "computer_history/cli/classifier.py::cmd_set_key::EOFError": "Ctrl-D at the hidden key prompt"
     " is an empty answer, refused as no key given",

@@ -13,11 +13,25 @@ API_KEY_SERVICES = {
     Profile.DEV: f"{DEV_FOLDER_NAME} OpenRouter API key",
 }
 
+NO_API_KEY = "no API key, run `classifier set-key`"
+
 log = logging.getLogger(__name__)
 
 
 class ApiKeyNotStored(CommandFailed):
     """The OpenRouter API key was refused or could not be written to the Keychain."""
+
+
+class ClassifierOff(CommandFailed):
+    """The profile has no OpenRouter API key, so classification is off."""
+
+
+def require_api_key(host: Host, profile: Profile) -> str:
+    """The profile's OpenRouter API key, raising ClassifierOff when none is stored."""
+    key = read_api_key(host, profile)
+    if key is None:
+        raise ClassifierOff(NO_API_KEY)
+    return key
 
 
 def read_api_key(host: Host, profile: Profile) -> str | None:

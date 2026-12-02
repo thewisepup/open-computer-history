@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
-import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -212,22 +210,6 @@ def test_every_screenshot_query_reads_only_the_screenshot_status_index(conn) -> 
 ZONE = "America/Los_Angeles"
 CLI_NOW = datetime(2026, 11, 18, 20, 0, tzinfo=UTC)
 CLI_MIDNIGHT = datetime(2026, 11, 18, 8, 0, tzinfo=UTC)
-
-
-@pytest.fixture
-def local_zone() -> Iterator[Callable[[str], None]]:
-    saved = os.environ.get("TZ")
-
-    def use(name: str) -> None:
-        os.environ["TZ"] = name
-        time.tzset()
-
-    yield use
-    if saved is None:
-        os.environ.pop("TZ", None)
-    else:
-        os.environ["TZ"] = saved
-    time.tzset()
 
 
 @pytest.fixture

@@ -1,0 +1,248 @@
+from __future__ import annotations
+
+import logging
+import sqlite3
+import time
+from collections import Counter
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from computer_history.classify.client import MODEL, ModelCallFailed, ModelClient, Usage
+from computer_history.classify.digest import DIGEST_VERSION, window_key
+from computer_history.classify.labels import InvalidReply, parse_labels
+from computer_history.classify.prompt import build_request
+from computer_history.classify.windows import (
+    WindowActivity,
+    observe_windows,
+    pending_windows,
+    settled_range,
+)
+from computer_history.failures import CommandFailed
+from computer_history.logs import Fields, Outcome, fields
+from computer_history.sources import projection_state
+from computer_history.store import (
+    CLASSIFICATION_WINDOW,
+    DecidedWindow,
+    RunStatus,
+    RunTotals,
+    WindowLabel,
+    WindowOutcome,
+    active_work_types,
+    finish_run,
+    listed_projects,
+    record_windows,
+    start_run,
+)
+
+MAX_BATCH_WINDOWS = 6
+MAX_BATCH_GAP = timedelta(minutes=30)
+
+log = logging.getLogger(__name__)
+
+
+class SignalsOutdated(CommandFailed):
+    """Stored signals were projected before this code's projection version, so they may still
+    hold secrets."""
+
+
+class ClassifyFailed(CommandFailed):
+    """A model call brought back no reply, which ended the run."""
+
+
+@dataclass
+class RunReport:
+    """What one run took and decided, and what it cost."""
+
+    start: datetime
+    end: datetime
+    run_id: int | None = None
+    windows: Counter[WindowOutcome] = field(default_factory=Counter[WindowOutcome])
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost: float = 0.0
+    blocks: int = 0
+
+    def add_usage(self, usage: Usage | None) -> None:
+        if usage is not None:
+            self.input_tokens += usage.prompt_tokens
+            self.output_tokens += usage.completion_tokens
+            self.cost += usage.cost
+
+    @property
+    def totals(self) -> RunTotals:
+        return RunTotals(self.windows, self.input_tokens, self.output_tokens, self.cost)
+
+
+def classify_once(
+    conn: sqlite3.Connection, client: ModelClient, *, now: datetime
+) -> RunReport | None:
+    """Label every settled classification window without a ledger row, and return the run's
+    report, or None when nothing has settled."""
+    projection = projection_state(conn)
+    if not projection.current:
+        raise SignalsOutdated(
+            f"signals were projected with projection v{projection.stored}, before this code's"
+            f" v{projection.code}, and may still hold secrets; run `computer-history"
+            " rebuild-signals` first"
+        )
+    span = settled_range(conn, now)
+    if span is None:
+        return None
+    report = RunReport(*span)
+    pending = pending_windows(conn, *span)
+    if not pending:
+        return report
+    report.run_id = start_run(
+        conn,
+        started_at=now,
+        range_start=span[0],
+        range_end=span[1],
+        model=MODEL,
+        digest_version=DIGEST_VERSION,
+    )
+    began = time.monotonic()
+    status, error = RunStatus.FAILED, None
+    try:
+        for day in _local_days(pending):
+            _classify_day(conn, client, report, day, now)
+        status = RunStatus.COMPLETED
+    except ModelCallFailed as exc:
+        report.add_usage(exc.usage)
+        error = type(exc).__name__
+    finally:
+        finish_run(
+            conn,
+            report.run_id,
+            finished_at=now + timedelta(seconds=time.monotonic() - began),
+            status=status,
+            totals=report.totals,
+            error=error,
+        )
+        _log_run(report, status, error, began)
+    if error is not None:
+        raise ClassifyFailed(
+            f"a model call failed ({error}); {report.windows.total()} of {len(pending)} windows"
+            " decided, the rest left for the next run"
+        )
+    return report
+
+
+def _classify_day(
+    conn: sqlite3.Connection,
+    client: ModelClient,
+    report: RunReport,
+    day: Sequence[datetime],
+    now: datetime,
+) -> None:
+    activities = observe_windows(conn, day)
+    without_call = [DecidedWindow(a.start, a.outcome) for a in activities if a.outcome]
+    _record(conn, report, without_call, now)
+    for batch in _batches([a for a in activities if a.outcome is None]):
+        _record(conn, report, _label_batch(conn, client, report, batch), now)
+
+
+def _label_batch(
+    conn: sqlite3.Connection,
+    client: ModelClient,
+    report: RunReport,
+    batch: Sequence[WindowActivity],
+) -> list[DecidedWindow]:
+    listed, types = listed_projects(conn), active_work_types(conn)
+    projects = {p.name: p.id for p in listed}
+    work_types = {w.name: w.id for w in types}
+    request = build_request(batch, listed, types)
+    report.calls += 1
+    reply = client.complete(request)
+    report.add_usage(reply.usage)
+    keys = [window_key(activity.start) for activity in batch]
+    try:
+        parsed = parse_labels(
+            reply.text,
+            cut_off=reply.cut_off,
+            windows=keys,
+            projects=list(projects),
+            work_types=list(work_types),
+        )
+    except InvalidReply as exc:
+        log.warning("reply rejected", extra=fields(error=exc.rejection.value, windows=len(batch)))
+        return [DecidedWindow(activity.start, WindowOutcome.FAILED) for activity in batch]
+    decided: list[DecidedWindow] = []
+    for activity, key in zip(batch, keys, strict=True):
+        label = parsed[key]
+        log.debug(
+            "window labelled",
+            extra=fields(window_start=key, model=MODEL, confidence=label.confidence),
+        )
+        decided.append(
+            DecidedWindow(
+                activity.start,
+                WindowOutcome.LABELLED,
+                WindowLabel(
+                    None if label.project is None else projects[label.project],
+                    None if label.work_type is None else work_types[label.work_type],
+                    label.confidence,
+                    label.summary,
+                    label.tags,
+                ),
+            )
+        )
+    return decided
+
+
+def _record(
+    conn: sqlite3.Connection, report: RunReport, windows: Sequence[DecidedWindow], now: datetime
+) -> None:
+    if report.run_id is None:
+        raise RuntimeError("windows recorded outside a run")
+    report.blocks += record_windows(conn, report.run_id, windows, now=now)
+    report.windows.update(window.outcome for window in windows)
+
+
+def _local_days(starts: Sequence[datetime]) -> Iterator[list[datetime]]:
+    day: list[datetime] = []
+    for start in starts:
+        if day and start.astimezone().date() != day[-1].astimezone().date():
+            yield day
+            day = []
+        day.append(start)
+    if day:
+        yield day
+
+
+def _batches(activities: Sequence[WindowActivity]) -> Iterator[list[WindowActivity]]:
+    """Up to six classifiable windows per batch, a new one after a gap over 30 minutes."""
+    batch: list[WindowActivity] = []
+    for activity in activities:
+        gap = activity.start - batch[-1].start - CLASSIFICATION_WINDOW if batch else None
+        if batch and (len(batch) == MAX_BATCH_WINDOWS or (gap is not None and gap > MAX_BATCH_GAP)):
+            yield batch
+            batch = []
+        batch.append(activity)
+    if batch:
+        yield batch
+
+
+def _log_run(report: RunReport, status: RunStatus, error: str | None, began: float) -> None:
+    summary: Fields = {
+        "outcome": Outcome.OK if status is RunStatus.COMPLETED else Outcome.FAILED,
+        "duration_ms": round((time.monotonic() - began) * 1000),
+        "classification_run": report.run_id,
+        "windows": report.windows.total(),
+        "labelled": report.windows[WindowOutcome.LABELLED],
+        "afk": report.windows[WindowOutcome.AFK],
+        "empty": report.windows[WindowOutcome.EMPTY],
+        "unobserved": report.windows[WindowOutcome.UNOBSERVED],
+        "failed": report.windows[WindowOutcome.FAILED],
+        "blocks": report.blocks,
+        "calls": report.calls,
+        "input_tokens": report.input_tokens,
+        "output_tokens": report.output_tokens,
+        "cost_usd": report.cost,
+    }
+    if error is None:
+        log.info("classification run finished", extra=fields(**summary))
+    else:
+        summary["error"] = error
+        log.error("classification run failed", extra=fields(**summary))

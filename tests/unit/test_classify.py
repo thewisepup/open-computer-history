@@ -1,0 +1,426 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Protocol
+
+import pytest
+from classify_history import History
+from cli_output import PinNow, RunCli
+from fake_host import FakeHost
+from fake_model import (
+    FakeModel,
+    Label,
+    LabellingModel,
+    batch_windows,
+    label,
+    labels_reply,
+    timed_out,
+)
+
+from computer_history.classify import API_KEY_ACCOUNT, API_KEY_SERVICES, ModelClient
+from computer_history.cli import app as cli_app
+from computer_history.cli import classify as cli_classify
+from computer_history.store import (
+    Profile,
+    WindowLabel,
+    WindowOutcome,
+    blocks_between,
+    ledger_rows,
+)
+
+ZONE = "America/Los_Angeles"
+MORNING = datetime(2026, 11, 17, 18, 0, tzinfo=UTC)
+LATE_EVENING = datetime(2026, 11, 18, 7, 30, tzinfo=UTC)
+NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
+KEY = "sk-or-v1-" + "0123456789abcdef" * 4
+KEYED_HOST = {(API_KEY_SERVICES[Profile.DEV], API_KEY_ACCOUNT): KEY}
+PROJECT = "Computer History"
+OTHER = "Wedding"
+
+
+class Classify(Protocol):
+    def __call__(
+        self, model: ModelClient, host: FakeHost | None = None
+    ) -> tuple[int, list[str], str]: ...
+
+
+RunTimeline = Callable[..., tuple[int, list[str], str]]
+
+
+@pytest.fixture
+def at_now(pin_now: PinNow, local_zone: Callable[[str], None]) -> None:
+    local_zone(ZONE)
+    pin_now(NOW)
+
+
+@pytest.fixture
+def classify(run: RunCli, db_path: Path, monkeypatch: pytest.MonkeyPatch, at_now: None) -> Classify:
+    def go(model: ModelClient, host: FakeHost | None = None) -> tuple[int, list[str], str]:
+        monkeypatch.setattr(cli_classify, "OpenRouterClient", lambda key: model)
+        return run(
+            cli_app.CODE_LOCATION,
+            "classify",
+            "--once",
+            "--db-path",
+            str(db_path),
+            host=FakeHost(keychain=dict(KEYED_HOST)) if host is None else host,
+        )
+
+    return go
+
+
+@pytest.fixture
+def timeline(run: RunCli, db_path: Path, at_now: None) -> RunTimeline:
+    def go(*argv: str) -> tuple[int, list[str], str]:
+        return run(cli_app.CODE_LOCATION, "timeline", "--db-path", str(db_path), *argv)
+
+    return go
+
+
+@pytest.fixture
+def morning(conn: sqlite3.Connection) -> History:
+    return History(conn, MORNING)
+
+
+def add_project(conn: sqlite3.Connection, name: str) -> int:
+    cursor = conn.execute(
+        "INSERT INTO projects (name, match_key, status, created_at)"
+        " VALUES (?, ?, 'confirmed', '2026-11-01T00:00:00.000000Z')",
+        (name, name.lower()),
+    )
+    assert cursor.lastrowid is not None
+    return cursor.lastrowid
+
+
+def outcomes(conn: sqlite3.Connection, history: History) -> dict[float, WindowOutcome]:
+    rows = ledger_rows(conn, history.at(-60), history.at(24 * 60))
+    return {(row.start - history.start).total_seconds() / 60: row.outcome for row in rows}
+
+
+def labels(conn: sqlite3.Connection, history: History) -> list[WindowLabel | None]:
+    return [row.label for row in ledger_rows(conn, history.at(-60), history.at(24 * 60))]
+
+
+def stored_blocks(
+    conn: sqlite3.Connection, history: History
+) -> list[tuple[float, float, str | None]]:
+    return [
+        (
+            (block.started_at - history.start).total_seconds() / 60,
+            (block.ended_at - history.start).total_seconds() / 60,
+            block.project,
+        )
+        for block in blocks_between(conn, history.at(-60), history.at(24 * 60))
+    ]
+
+
+def test_classify_once_labels_settled_windows_and_decides_afk_ones_without_a_call(
+    classify: Classify, conn: sqlite3.Connection, morning: History
+) -> None:
+    project_id = add_project(conn, PROJECT)
+    morning.active(0, 15)
+    morning.afk(15, 25, afk=True)
+    morning.settle(25)
+    model = LabellingModel(lambda window: label(window, PROJECT, tags=["sqlite"]))
+
+    code, out, err = classify(model)
+
+    assert code == 0, err
+    assert [batch_windows(request) for request in model.requests] == [
+        [morning.key(0), morning.key(5), morning.key(10)]
+    ]
+    assert outcomes(conn, morning) == {
+        0: WindowOutcome.LABELLED,
+        5: WindowOutcome.LABELLED,
+        10: WindowOutcome.LABELLED,
+        15: WindowOutcome.AFK,
+        20: WindowOutcome.AFK,
+    }
+    assert labels(conn, morning)[0] == WindowLabel(
+        project_id, None, 0.9, "Worked on it", ("sqlite",)
+    )
+    assert stored_blocks(conn, morning) == [(0, 15, PROJECT)]
+    assert out[1:] == [
+        "Classified 5 windows from 2026-11-17 10:00 to 2026-11-17 10:25 (run 1): 3 labelled, 2 afk",
+        "  1 model call, 20000 input and 300 output tokens, $0.0004",
+        "  1 block rebuilt",
+    ]
+
+
+def test_windows_with_no_afk_verdict_or_nothing_in_front_get_no_call(
+    classify: Classify, conn: sqlite3.Connection, morning: History
+) -> None:
+    morning.focus(0, 5)
+    morning.afk(5, 10)
+    morning.active(10, 12)
+    morning.afk(12, 15, afk=True)
+    morning.settle(15)
+    model = LabellingModel()
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    assert [batch_windows(request) for request in model.requests] == [[morning.key(10)]]
+    assert outcomes(conn, morning) == {
+        0: WindowOutcome.UNOBSERVED,
+        5: WindowOutcome.EMPTY,
+        10: WindowOutcome.LABELLED,
+    }
+    assert stored_blocks(conn, morning) == [(10, 15, None)]
+
+
+def test_running_again_over_the_same_range_makes_no_call_and_changes_no_row(
+    classify: Classify, conn: sqlite3.Connection, morning: History
+) -> None:
+    morning.active(0, 20)
+    morning.settle(20)
+    code, _, err = classify(LabellingModel())
+    assert code == 0, err
+    before = list(conn.iterdump())
+
+    code, out, err = classify(FakeModel())
+
+    assert code == 0, err
+    assert list(conn.iterdump()) == before
+    assert out[1:] == [
+        "Nothing to classify: every settled window from 2026-11-17 10:00 to 2026-11-17 10:20"
+        " is decided."
+    ]
+
+
+def test_windows_settled_after_a_run_are_labelled_by_the_next_and_join_its_block(
+    classify: Classify, conn: sqlite3.Connection, morning: History
+) -> None:
+    morning.active(0, 10)
+    morning.settle(10)
+    assert classify(LabellingModel())[0] == 0
+    morning.active(10, 20)
+    morning.settle(20)
+    model = LabellingModel()
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    assert [batch_windows(request) for request in model.requests] == [
+        [morning.key(10), morning.key(15)]
+    ]
+    assert stored_blocks(conn, morning) == [(0, 20, None)]
+
+
+def test_nothing_is_classified_before_activitywatch_has_settled_anything(
+    classify: Classify, morning: History
+) -> None:
+    morning.active(0, 20)
+
+    code, out, err = classify(FakeModel())
+
+    assert code == 0, err
+    assert out[1:] == ["Nothing to classify: ActivityWatch has settled no time yet."]
+
+
+Reply = Callable[[History], list[Label]]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        lambda h: [label(h.key(0), OTHER), label(h.key(5), OTHER)],
+        lambda h: [label(h.key(0))],
+        lambda h: [label(h.key(0)), label(h.key(0)), label(h.key(5))],
+        lambda h: [label(h.key(0)), label(h.key(5)), label(h.key(10))],
+    ],
+    ids=["unlisted-project", "missing-window", "duplicated-window", "extra-window"],
+)
+def test_a_reply_that_fails_validation_writes_no_label(
+    classify: Classify, conn: sqlite3.Connection, morning: History, reply: Reply
+) -> None:
+    add_project(conn, PROJECT)
+    morning.active(0, 10)
+    morning.settle(10)
+
+    code, out, err = classify(FakeModel(labels_reply(*reply(morning))))
+
+    assert code == 0, err
+    assert outcomes(conn, morning) == {0: WindowOutcome.FAILED, 5: WindowOutcome.FAILED}
+    assert labels(conn, morning) == [None, None]
+    assert stored_blocks(conn, morning) == []
+    assert out[1].endswith(": 2 failed")
+
+
+def test_a_model_call_that_fails_ends_the_run_and_leaves_its_windows_for_the_next(
+    classify: Classify, conn: sqlite3.Connection, morning: History
+) -> None:
+    morning.active(0, 10)
+    morning.afk(10, 15, afk=True)
+    morning.settle(15)
+
+    code, _, err = classify(FakeModel(timed_out()))
+
+    assert code == 1
+    assert err.splitlines()[-1] == (
+        "classify failed: a model call failed (ModelTimeout); 1 of 3 windows decided, the rest"
+        " left for the next run"
+    )
+    assert outcomes(conn, morning) == {10: WindowOutcome.AFK}
+    assert classify(LabellingModel())[0] == 0
+    assert stored_blocks(conn, morning) == [(0, 10, None)]
+
+
+def test_batches_hold_up_to_six_windows_and_break_at_a_gap_over_half_an_hour(
+    classify: Classify, morning: History
+) -> None:
+    morning.active(0, 35)
+    morning.active(70, 75)
+    morning.settle(75)
+    model = LabellingModel()
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    assert [batch_windows(request) for request in model.requests] == [
+        [morning.key(minute) for minute in range(0, 30, 5)],
+        [morning.key(30)],
+        [morning.key(70)],
+    ]
+
+
+def late_evening_labels(window: str, history: History) -> Label:
+    minute = {history.key(m): m for m in range(0, 40, 5)}[window]
+    if minute == 0:
+        return label(window, PROJECT, confidence=0.6, summary="first", tags=list("abcdefgh"))
+    if minute == 5:
+        return label(window, PROJECT, confidence=0.8, summary="second", tags=["h", "i"])
+    return label(window, OTHER, summary="Planned the wedding")
+
+
+def test_blocks_split_at_a_project_change_and_an_afk_window_and_cross_midnight(
+    classify: Classify, timeline: RunTimeline, conn: sqlite3.Connection
+) -> None:
+    add_project(conn, PROJECT)
+    add_project(conn, OTHER)
+    evening = History(conn, LATE_EVENING)
+    evening.active(0, 15)
+    evening.afk(15, 20, afk=True)
+    evening.active(20, 40)
+    evening.settle(40)
+    model = LabellingModel(lambda window: late_evening_labels(window, evening))
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    assert [batch_windows(request) for request in model.requests] == [
+        [evening.key(m) for m in (0, 5, 10, 20, 25)],
+        [evening.key(30), evening.key(35)],
+    ]
+    assert stored_blocks(conn, evening) == [(0, 10, PROJECT), (10, 15, OTHER), (20, 40, OTHER)]
+    code, out, err = timeline("--date", "2026-11-17")
+    assert code == 0, err
+    assert out[1:] == [
+        "Timeline for 2026-11-17 (local time):",
+        "  23:30-23:40      10m  Computer History: second",
+        "  23:40-23:45       5m  Wedding: Planned the wedding",
+        "  23:45-23:50       5m  AFK",
+        "  23:50-00:00      10m  Wedding: Planned the wedding (until 2026-11-18 00:10)",
+        "Total: labelled 25m, AFK 5m",
+    ]
+    code, out, err = timeline("--date", "2026-11-18")
+    assert code == 0, err
+    assert out[1:] == [
+        "Timeline for 2026-11-18 (local time):",
+        "  00:00-00:10      10m  Wedding: Planned the wedding (from 2026-11-17 23:50)",
+        "Total: labelled 10m",
+    ]
+    code, out, err = timeline("--date", "2026-11-17", "--json")
+    assert code == 0, err
+    document = json.loads("\n".join(out))
+    first, *_, last = document["entries"]
+    assert first["tags"] == list("abcdefgh")
+    assert first["summary"] == "second"
+    assert last == {
+        "outcome": "labelled",
+        "started_at": "2026-11-18T07:50:00.000000Z",
+        "ended_at": "2026-11-18T08:10:00.000000Z",
+        "seconds_in_day": 600,
+        "project": OTHER,
+        "work_type": None,
+        "summary": "Planned the wedding",
+        "tags": [],
+    }
+    assert document["seconds"] == {"labelled": 1500, "afk": 300}
+
+
+def test_timeline_shows_unassigned_blocks_and_unobserved_stretches(
+    classify: Classify, timeline: RunTimeline, conn: sqlite3.Connection, morning: History
+) -> None:
+    morning.active(0, 5)
+    morning.focus(5, 15)
+    morning.settle(15)
+    assert classify(LabellingModel())[0] == 0
+
+    code, out, err = timeline("--date", "2026-11-17")
+
+    assert code == 0, err
+    assert out[1:] == [
+        "Timeline for 2026-11-17 (local time):",
+        "  10:00-10:05       5m  Unassigned: Worked on it",
+        "  10:05-10:15      10m  unobserved",
+        "Total: labelled 5m, unobserved 10m",
+    ]
+
+
+def test_timeline_of_a_day_with_nothing_classified_says_so(
+    timeline: RunTimeline, conn: sqlite3.Connection
+) -> None:
+    code, out, err = timeline()
+
+    assert code == 0, err
+    assert out[1:] == [
+        "Timeline for 2026-11-18 (local time):",
+        "  nothing classified on this day yet",
+    ]
+
+
+def test_classify_refuses_while_signals_are_behind_the_projection_version(
+    classify: Classify, conn: sqlite3.Connection, morning: History
+) -> None:
+    morning.active(0, 10)
+    morning.settle(10)
+    conn.execute("UPDATE signals_projection SET version = 0")
+
+    code, _, err = classify(FakeModel())
+
+    assert code == 1
+    assert err == (
+        "classify failed: signals were projected with projection v0, before this code's v1,"
+        " and may still hold secrets; run `computer-history rebuild-signals` first\n"
+    )
+    assert outcomes(conn, morning) == {}
+
+
+def test_classify_refuses_without_an_api_key(classify: Classify, morning: History) -> None:
+    morning.active(0, 10)
+    morning.settle(10)
+
+    code, _, err = classify(FakeModel(), host=FakeHost())
+
+    assert code == 1
+    assert err == "classify failed: no API key, run `classifier set-key`\n"
+
+
+def test_nothing_older_than_the_horizon_is_taken(
+    classify: Classify, conn: sqlite3.Connection
+) -> None:
+    old = History(conn, NOW - timedelta(days=15))
+    old.active(0, 10)
+    old.active(24 * 60, 24 * 60 + 5)
+    old.settle(24 * 60 + 5)
+    model = LabellingModel()
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    assert [batch_windows(request) for request in model.requests] == [[old.key(24 * 60)]]

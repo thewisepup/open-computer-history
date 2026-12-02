@@ -28,6 +28,10 @@ app.py         the command table (one Command record per command: help, handler,
   |                backup stopped around it)
   +-- classifier.py  classifier set-key: the OpenRouter API key, typed without
   |                echo, stored in the profile's Keychain entry through the host adapter
+  +-- classify.py  classify --once: one classification run with the profile's API key
+  |                through the OpenRouter client, and its counts, tokens and cost as lines
+  +-- timeline.py  a local day's blocks and unlabelled stretches as lines, or with
+  |                --json as one object (UTC ISO times, seconds inside the day)
   +-- logs.py      the JSON log's records, filtered, as text or raw lines
   +-- watchdog.py  one watchdog run: check, notify, reopen ActivityWatch, and its
   |                findings as lines

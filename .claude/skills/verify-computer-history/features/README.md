@@ -19,6 +19,34 @@ index, then the feature file for what you are verifying.
 - Treat command lines as literal; the quoted output strings are the CLI's own.
 - A feature that needs a fresh database starts its own run (`$C down`, then
   `eval "$($C up)"`).
+- Put a global flag after the subcommand's name only where the subcommand
+  takes it (`--spool-path`, `--aw-url`). `chv cli` adds the fake's `--aw-url`
+  only when its first word is `ingest`, `status`, `backfill` or `watchdog`,
+  so a global flag written first (`$C cli --log-level debug ingest`) reads
+  the real ActivityWatch on `127.0.0.1:5600` (seen 2026-12-02). Pass
+  `--aw-url` yourself then, as in Global flags below.
+
+## Global flags
+
+The CLI README's global flags, as a run drives them. Each step was run
+2026-12-02.
+
+- `--db-path`: `chv cli` always passes the run's own; never pass another.
+- `--aw-url`: added by `chv cli` for the four commands above; a second
+  `--aw-url` later on the line wins, which the ActivityWatch down steps in
+  [ingest](./ingest.md) and [status](./status.md) use.
+- `--spool-path`: `$C cli status --spool-path "${TMPDIR%/}/chv/$CHV_RUN/other-spool"`
+  shows that folder on the `spool` line (`0 finished files waiting, 0 in
+  unreadable/  (<that folder>)`), and `$C cli ingest --spool-path <same>`
+  reads `Ingested from <fake> and <that folder> into <run db>`.
+- `--log-level`: `AW="http://127.0.0.1:$(cat "${TMPDIR%/}/chv/$CHV_RUN/aw.port")/api/0"`,
+  then `$C cli --log-level debug ingest --aw-url "$AW"`. Stderr adds
+  `DEBUG   sources.activitywatch.pull  event held back: still growing  bucket=aw-watcher-window_<host> ... title="live — chv"`;
+  the transcript is `NN---log-level.txt`.
+- `--spool-reads`: `$C cli --spool-reads` prints one JSON line,
+  `{"spool_version": 1, "kinds": ["capture", "excluded", "paused", "resumed", "slept", "woke", "screenshot"]}`,
+  exit `0`, before any command runs; it touches neither ActivityWatch nor the
+  database.
 
 ## Proof and skip reporting
 
@@ -50,3 +78,25 @@ then `Sub-features`, `How to get to it (user POV)`, `Driving it with chv`
 - [Logs](./logs.md): reading the run's JSON log back, filtered.
 - [Watchdog](./watchdog.md): the capture agent, ActivityWatch and backend
   checks the stable install runs every minute.
+- [Dev build-db](./dev-build-db.md): a synthetic dataset built into a folder,
+  the cache, the refusals, `--force` and same-inputs determinism.
+
+## Not driven by agents
+
+These parts of the CLI README are never driven by a run; report them as not
+driven, with the reason given here.
+
+- `install` / `uninstall`, `update` / `rollback`: they change the stable
+  install and its LaunchAgents. Covered by the fake-host unit tests
+  (`tests/fake_host.py`) and the Mac pass (#110).
+- `install-agent`: it replaces the real capture agent in `~/Applications`
+  and registers it with launchd. Covered by the fake-host tests in
+  `tests/unit/test_agent_install_guard.py`.
+- `dev snapshot`: its source is always the live database.
+- `check-agent-install`: reads the real checkout, GitHub CI and the stable
+  install. #193 plans to delete it.
+- `dev perf` / `dev bench`: CI gates, not user-facing behaviour.
+- A dev run refused the live folder (Profiles): the command has to name the
+  live folder, which `.claude/hooks/guard-live-data.py` blocks. Covered by
+  `tests/unit/test_profile.py` (`test_dev_is_refused_the_live_database`);
+  `dev build-db`'s own refusal is driven on the run's folder instead.

@@ -47,3 +47,6 @@ Preconditions:
   code change and is out of this map's reach.
 - `skipped` is padded like the other counts (`skipped   0  (malformed payloads)`);
   match the words and numbers, not the spacing.
+- A file that is not a database is refused with exit `1`,
+  `cannot open <run db>: file is not a database`; the Unusable database step
+  in [status](./status.md) drives it.

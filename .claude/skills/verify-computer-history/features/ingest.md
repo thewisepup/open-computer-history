@@ -76,3 +76,6 @@ Preconditions:
   inside one command, as `watch-start` does, never across calls.
   Stop it with `$C watch-stop`, never by process name: the live LaunchAgent
   runs the same command.
+- A database newer than the CLI or not a database at all is refused with
+  exit `1` and nothing stored; the Unusable database step in
+  [status](./status.md) drives both and quotes the errors.

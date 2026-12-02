@@ -519,8 +519,10 @@ def test_a_failed_backfill_logs_its_end_as_an_error_with_the_traceback(
 
     [finished] = logged(caplog, "backfill finished")
     assert (finished["outcome"], finished["chunks_done"]) == ("failed", 2)
-    assert finished["levelno"] == logging.ERROR and finished["stream"] == WINDOW_SOURCE
-    assert finished["exc_info"] is not None
+    assert finished["levelno"] == logging.ERROR and finished["exc_info"] is not None
+    assert finished["streams"] == {
+        WINDOW_SOURCE: {"chunks_done": 2, "inserted": finished["inserted"], "progress": None}
+    }
     assert [r.levelno for r in caplog.records if r.levelno >= logging.ERROR] == [logging.ERROR]
 
 
@@ -546,12 +548,14 @@ def test_an_interrupted_backfill_logs_its_end_as_an_error_without_a_traceback(co
     assert stopped.interrupted
     [finished] = logged(caplog, "backfill finished")
     assert finished["levelno"] == logging.ERROR and finished["exc_info"] is None
-    assert (finished["outcome"], finished["chunks_done"], finished["stream"]) == (
+    assert (finished["outcome"], finished["chunks_done"], finished["duration_ms"]) == (
         "interrupted",
         1,
-        WINDOW_SOURCE,
+        0,
     )
-    assert isinstance(finished["inserted"], int) and isinstance(finished["duration_ms"], int)
+    assert finished["streams"] == {
+        WINDOW_SOURCE: {"chunks_done": 1, "inserted": finished["inserted"], "progress": None}
+    }
 
 
 def test_a_crashed_backfill_logs_its_end_and_leaves_the_traceback_to_the_command(

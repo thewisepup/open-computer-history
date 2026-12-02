@@ -12,8 +12,6 @@ from computer_history.logs.fields import Fields, fields
 
 PROGRESS_RECORDS = 5
 
-Errors = tuple[type[Exception], ...]
-
 
 class Outcome(Enum):
     OK = "ok"
@@ -31,10 +29,10 @@ class Run:
     """The fields a unit of work's summary record carries besides its outcome and duration."""
 
     def __init__(self) -> None:
-        self.fields: Fields = {}
+        self.record: Fields = {}
 
-    def add(self, **fields: Unpack[Fields]) -> None:
-        self.fields.update(fields)
+    def add(self, **values: Unpack[Fields]) -> None:
+        self.record.update(values)
 
 
 @contextmanager
@@ -42,15 +40,11 @@ def unit(
     log: logging.Logger,
     message: str,
     *,
-    failed: Errors = (),
-    expected: Errors = (),
+    failed: tuple[type[Exception], ...] = (),
+    expected: tuple[type[Exception], ...] = (),
     monotonic: Callable[[], float] = time.monotonic,
 ) -> Generator[Run]:
-    """Write one summary record as the block ends, at INFO if it finished and ERROR otherwise.
-
-    An `expected` error is ABORTED, a `failed` one FAILED with its traceback, Ctrl-C INTERRUPTED
-    and anything else CRASHED, and the exception is re-raised.
-    """
+    """Write one summary record when the block ends: INFO if it finished, ERROR if not."""
     run = Run()
     began = monotonic()
     outcome, error = Outcome.CRASHED, None
@@ -70,7 +64,7 @@ def unit(
         record: Fields = {
             "outcome": outcome,
             "duration_ms": round((monotonic() - began) * 1000),
-            **run.fields,
+            **run.record,
         }
         if outcome is Outcome.OK:
             log.info(message, extra=fields(**record))

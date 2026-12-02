@@ -256,7 +256,12 @@ def run_backfill(
             on_chunk(done)
 
     try:
-        with unit(log, "backfill finished", failed=_FAILURES) as run:
+        with unit(
+            log,
+            "backfill finished",
+            failed=_FAILURES,
+            monotonic=lambda: clock().timestamp(),
+        ) as run:
             try:
                 for plan in plans:
                     if not plan.chunks:
@@ -266,9 +271,6 @@ def run_backfill(
                     _backfill_stream(conn, source, project, results[-1], clock, chunk_done)
                     if on_stream is not None:
                         on_stream(results[-1])
-            except BaseException:
-                run.add(stream=stream)
-                raise
             finally:
                 run.add(**_totals(results, total))
     except _FAILURES as exc:

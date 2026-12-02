@@ -9,7 +9,13 @@ from pathlib import Path
 from typing import Any, TypeAlias
 
 from computer_history.host import Host, HostError
-from computer_history.sources import CaptureHealth, HealthFile, capture_health
+from computer_history.sources import (
+    CaptureHealth,
+    HealthFile,
+    ProjectionState,
+    capture_health,
+    projection_state,
+)
 from computer_history.sources.activitywatch import AWApi
 from computer_history.sources.capture_spool import (
     SCREENSHOT_SOURCE,
@@ -86,6 +92,7 @@ class StoreDetails:
     capture: CaptureHealth
     screenshots: ScreenshotHealth
     counts: dict[str, int]
+    projection: ProjectionState
 
 
 @dataclass(frozen=True)
@@ -201,6 +208,7 @@ def _store_details(
         capture,
         screenshot_health(conn, day_start=day_start, now=now),
         counts,
+        projection_state(conn),
     )
 
 

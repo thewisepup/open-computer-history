@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import re
 from urllib.parse import urlsplit
 
 MAX_TEXT_LENGTH = 2000
 MAX_URL_LENGTH = 4096
 
 _URL_CONTROL_CHARS = dict.fromkeys([*range(0x20), 0x7F])
+_INVISIBLE = re.compile(
+    "[\x07\x1b\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff\U000e0000-\U000e007f]"
+)
 
 
 def clean_text(value: object, limit: int = MAX_TEXT_LENGTH) -> str | None:
@@ -18,6 +22,11 @@ def clean_url(value: str | None) -> str | None:
     if value is None:
         return None
     return _sanitize_url(value)[:MAX_URL_LENGTH] or None
+
+
+def strip_invisible(value: str) -> str:
+    """The text without zero-width, bidi-control, Unicode tag, ESC and BEL characters."""
+    return _INVISIBLE.sub("", value)
 
 
 def extract_domain(url: str | None) -> str | None:

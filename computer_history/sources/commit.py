@@ -6,6 +6,7 @@ from datetime import datetime
 from enum import Enum
 
 from computer_history.sources.contract import Pull, SourceUnavailable
+from computer_history.sources.projection import PROJECTION_VERSION
 from computer_history.store import ProgressUpdate, Projector, UnclaimedSource, insert_observations
 
 __all__ = [
@@ -57,7 +58,12 @@ def commit_pull(
             only_if_none=only_if_none,
         )
     written = insert_observations(
-        conn, pulled.observations, project=project, progress=update, now=now
+        conn,
+        pulled.observations,
+        project=project,
+        progress=update,
+        now=now,
+        projection=PROJECTION_VERSION,
     )
     if pulled.after_commit is not None:
         pulled.after_commit()

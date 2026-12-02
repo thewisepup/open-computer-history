@@ -20,7 +20,9 @@ capture_spool/   the same for the capture spool's ax-text and screenshot streams
   backfill.py    plan a stream's history in chunks, then ingest them oldest first
       |
   projection.py  routes each observation to the projector of the source that
-      |          claims its stream: ingest and rebuild-signals both use it
+      |          claims its stream, then strips invisible characters and scrubs
+      |          secrets from the signal: ingest and rebuild-signals both use it;
+      |          the projection version says whether stored signals are current
   commit.py      shared by poll and backfill: one pull, its signals and its
       |          progress in one commit, then the pull's after-commit step,
       |          and which failures stop a run
@@ -72,7 +74,14 @@ from computer_history.sources.ingest_health import (
     Recovery,
     StreakAlert,
 )
-from computer_history.sources.projection import KNOWN_SOURCES, projector_for, reproject_signals
+from computer_history.sources.projection import (
+    KNOWN_SOURCES,
+    PROJECTION_VERSION,
+    ProjectionState,
+    projection_state,
+    projector_for,
+    reproject_signals,
+)
 from computer_history.sources.runner import (
     POLL_INTERVAL_SECONDS,
     CycleSummary,
@@ -86,6 +95,7 @@ __all__ = [
     "BACKFILL_CHUNK",
     "KNOWN_SOURCES",
     "POLL_INTERVAL_SECONDS",
+    "PROJECTION_VERSION",
     "AWClient",
     "ActivityWatch",
     "BackfillPlan",
@@ -105,6 +115,7 @@ __all__ = [
     "HistorySource",
     "IngestHealth",
     "IngestOutcome",
+    "ProjectionState",
     "Pull",
     "Recovery",
     "Source",
@@ -122,6 +133,7 @@ __all__ = [
     "plan_all_backfills",
     "plan_backfill",
     "poll",
+    "projection_state",
     "projector_for",
     "reproject_signals",
     "resolve_spool_path",

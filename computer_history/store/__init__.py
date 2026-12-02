@@ -2,7 +2,7 @@
 
 open_store           -> connect / connect_readonly, migrate
 insert_observations  -> observations + longest lengths + signals + ingest progress, one transaction
-rebuild_signals      -> signals re-projected from stored observations
+rebuild_signals      -> signals re-projected from stored observations, and their projection version
 status, screenshots  -> read queries
 backup, contents -> copies and digests
 paths, spool_hold    -> database location, live-folder refusal, the spool hold file
@@ -68,6 +68,7 @@ from computer_history.store.signals import (
     RebuildResult,
     Signal,
     UnclaimedSource,
+    projection_version,
     rebuild_signals,
 )
 from computer_history.store.spool_hold import SpoolHold, spool_hold_path
@@ -140,6 +141,7 @@ __all__ = [
     "newest_screenshot",
     "open_store",
     "payload_values",
+    "projection_version",
     "rebuild_signals",
     "refuse_live",
     "refuse_live_in_dev",

@@ -53,6 +53,30 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 SignalRow = tuple[int, str, str, str, Signal]
 
 
+_SET_PROJECTION = """
+INSERT INTO signals_projection (id, version) VALUES (1, ?)
+ON CONFLICT (id) DO UPDATE SET version = excluded.version
+"""
+
+_STAMP_PROJECTION_IF_NO_SIGNALS = """
+INSERT INTO signals_projection (id, version)
+SELECT 1, ? WHERE NOT EXISTS (SELECT 1 FROM signals)
+ON CONFLICT (id) DO UPDATE SET version = excluded.version
+"""
+
+
+def projection_version(conn: sqlite3.Connection) -> int | None:
+    """The oldest projection version among stored signals, or None when the database held no
+    signals when it began recording versions and none was stamped since.
+    """
+    row = conn.execute("SELECT version FROM signals_projection WHERE id = 1").fetchone()
+    return None if row is None else row[0]
+
+
+def stamp_projection_if_no_signals(conn: sqlite3.Connection, version: int) -> None:
+    conn.execute(_STAMP_PROJECTION_IF_NO_SIGNALS, (version,))
+
+
 def write_signals(conn: sqlite3.Connection, rows: Iterable[SignalRow]) -> None:
     conn.executemany(
         _INSERT_SIGNAL,
@@ -106,8 +130,11 @@ def rebuild_signals(
     claimed: Collection[str] | None = None,
     batch_size: int = DEFAULT_BATCH_SIZE,
     allow_shrink: bool = False,
+    projection: int | None = None,
 ) -> RebuildResult:
-    """Wipe the signals table and re-project every observation in one transaction."""
+    """Wipe the signals table and re-project every observation in one transaction, recording
+    the projection version when given.
+    """
     if conn.in_transaction:
         raise RuntimeError(
             "rebuild_signals opens its own transaction; it must not be called inside transaction()"
@@ -195,6 +222,8 @@ def rebuild_signals(
                 failed_ids=tuple(failed_ids),
                 shrink=True,
             )
+        if projection is not None:
+            conn.execute(_SET_PROJECTION, (projection,))
     return RebuildResult(
         signals_before=before,
         signals_after=projected,

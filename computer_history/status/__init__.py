@@ -5,7 +5,8 @@ store, spool, ActivityWatch, ingest health, watchdog state and thresholds
     v
 watchdog's assess: the capture agent, ActivityWatch, the backend
     |
-    |    store (sources, gaps, capture health, screenshots, counts), backups,
+    |    store (sources, gaps, capture health, screenshots, counts, signals
+    |    projection version), backups,
     |    stable install, LaunchAgents, stable watchdog state
     v        v
 report.py    builds StatusReport from both, writing nothing

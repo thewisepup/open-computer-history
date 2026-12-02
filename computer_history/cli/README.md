@@ -485,6 +485,17 @@ Watchdog checks (run now, nothing notified):
   backend        FAILING: running, but its cycles fail (ingest alerts on that), last seen 2026-12-01 15:46 (8s ago) (aw-afk: database is locked)
 ```
 
+When the stored signals were projected before this code's scrubber (older
+signals may still hold API keys, tokens and passwords), the database section
+says so and names the fix:
+
+```
+Database:      .../history.db (5.2 MB, schema v7)
+ActivityWatch: http://127.0.0.1:5600/api/0 (sources: aw-afk, aw-web, aw-window)
+Ingest:        ok, last cycle 2026-12-02 10:10 (20s ago)
+  note: signals were projected with projection v0, before this code's v1, and may still hold secrets; run `computer-history rebuild-signals`
+```
+
 Before the agent has stored anything, or with no screenshot records, its
 section is one line:
 
@@ -498,8 +509,11 @@ Screenshots: none stored yet (no screenshot records)
 profile line moves to stderr), with the same exit code. Times are UTC ISO
 8601, sizes and durations raw numbers, enum values lowercase names
 (`ok`/`problem`/`failing`/`unknown`), and every coverage gap carries `"state":
-"unobserved"`. Sections the database cannot answer yet (`sources`,
-`coverage_gaps`, `capture_agent`, `screenshots`, `rows`) are `null`, and a
+"unobserved"`. `signals_projection` is the projection version the stored
+signals were made with (`stored`, `null` when no signal predates the version
+being recorded), this code's (`code`), and whether they are `current`.
+Sections the database cannot answer yet (`sources`, `coverage_gaps`,
+`capture_agent`, `screenshots`, `rows`, `signals_projection`) are `null`, and a
 database not created yet reads `"state": "missing", "created": false`. Real
 output on a `dev build-db` day dataset with ActivityWatch down, trimmed to
 one entry per list:
@@ -564,6 +578,7 @@ computer-history status --db-path /tmp/dev/history.db --aw-url http://127.0.0.1:
   "capture_agent": {"reported": true, "spool": {"waiting": 0, "...": "..."}, "...": "..."},
   "screenshots": {"reported": true, "...": "..."},
   "rows": {"observations": 6564, "signals": 6515, "...": "..."},
+  "signals_projection": {"stored": 1, "code": 1, "current": true},
   "backups": {"overdue": true, "daily": [], "pre_update": [], "...": "..."},
   "stable_install": {"this_run": "dev", "...": "..."},
   "launch_agents": {"error": null, "agents": ["..."]},
@@ -604,11 +619,17 @@ Rebuilt signals in .../history.db from stored observations
   signals before        5,960
   signals after         5,960
   skipped                   0  (malformed payloads)
+  projection               v1  (secrets scrubbed)
 ```
 
 Wipes `signals` and re-projects every stored observation through its source
-adapter's projector. Needed only after changing a projector
-(`activitywatch/normalize.py`, `capture_spool/normalize.py`) or `text.py`. It
+adapter's projector, which also strips invisible characters (zero-width, bidi
+controls, Unicode tags, ESC, BEL) and replaces secrets in titles, URLs and text
+with typed markers such as `[secret:github-pat]` (`computer_history/scrub/`).
+Observations keep the original. It records the projection version, so
+`status` stops saying to run it. Needed after changing a projector
+(`activitywatch/normalize.py`, `capture_spool/normalize.py`), `text.py` or the
+scrubber, and once after updating to a version whose projection is newer. It
 aborts and rolls back when too many rows fail to project, when the result
 would shrink suspiciously, or when observations come from a source this
 version has no adapter for:

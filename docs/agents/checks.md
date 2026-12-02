@@ -47,23 +47,24 @@ certificate, so it stays a step you run by hand.
 
 `.github/workflows/door.yml` runs one job, `door`, on every pull request
 event that can change its answer: opened, pushed to, reopened, edited, and a
-label added or removed. It holds a one-way pull request for Brandon
-(`docs/agents/merge-risk.md`):
+label added or removed. What it holds and why is in
+`docs/agents/merge-risk.md`; this is how it runs:
 
-- It checks out the base branch and fetches the pull request's head as data
-  only, then runs the base branch's `scripts/merge-risk judge`, so both the
-  rules and the script that applies them come from `main`. Until the script
-  first reaches `main`, it runs the pull request's copy.
-- When a rule matches, it adds the `door:one-way` label, creating it and
-  `one-way-ok` when they don't exist yet. It never removes a label.
-- `merge-risk gate` then fails the job while the pull request carries
-  `door:one-way` without `one-way-ok`, or its Risk section is missing or
-  says None. Adding `one-way-ok` reruns it.
-
-Its token reads the repository and writes pull requests, nothing more. It runs in its own
-workflow, so a label or a description edit doesn't rerun or cancel CI. A
-label the job adds itself starts no new run, since GitHub doesn't run
-workflows for its own token's events.
+- It triggers on `pull_request_target`, so GitHub runs `main`'s copy of the
+  workflow, never the pull request's. It checks out `main` and fetches the
+  pull request's head as data only: no code from the pull request runs.
+- It runs `main`'s `scripts/merge-risk`: `judge`, then `record` or
+  `approved` for the `one-way-ok` fingerprint, then `gate`, whose exit code
+  is the check's result.
+- It adds labels, removes only `one-way-ok`, and comments, through a token
+  that reads the repository and writes pull requests, nothing more.
+- Runs for one pull request queue rather than cancel each other, in two
+  groups: the run that records `one-way-ok` and every other run, so a later
+  event can't drop a waiting record run. It runs in its own workflow, so a label or a description edit doesn't rerun or cancel
+  CI, and a label the job adds itself starts no new run, since GitHub doesn't
+  run workflows for its own token's events.
+- A change to `door.yml` or the script takes effect only once it is on
+  `main`.
 
 ## The pull request description
 
@@ -106,21 +107,56 @@ secret, and only `land` pushes:
   ruff and `tests/unit`, commits the merge and bundles it.
 - If that fails, `opus` and `check-opus` do the same at high effort, with
   the first attempt's report or failing check as notes.
-- `land` runs no AI and none of the repository's code. On a fresh runner
+- `land` runs no AI and none of the pull request's code. On a fresh runner
   it checks the bundle again: a merge of the branch's current tip and the
-  base, no conflict markers, no secrets, and no new content under
-  `.github/`, `.githooks/` or `.claude/`. Then it
-  turns off auto-merge, pushes with the Claude GitHub App's token (a plain
-  push, never forced, so CI starts) and comments that the merge needs your
-  review before you merge.
+  base, no conflict markers and no secrets. Then it judges the result with
+  the default branch's `scripts/merge-resolution` and `scripts/merge-risk`
+  (the rules come from the base branch), in a step that holds no secret.
+  Either one failing stops it before the push.
+- If the door is one-way, `land` adds `door:one-way` and removes
+  `one-way-ok` before the push, so nothing can merge in the gap and an
+  approval never covers a merge Claude wrote. Labels only go up. It leaves
+  auto-merge as it was and pushes with the Claude GitHub App's token (a plain
+  push, never forced, so CI starts, and the door check runs again).
 
-A real disagreement, or any failed check, gets a "needs you" comment, no
-push, and the `no-autofix` label, so later pushes skip it. Claude's notes in
-that comment are redacted, cut to 40 lines and put in a code block.
+`scripts/merge-resolution` compares the merge with git's own automatic merge
+of the same two parents, so the files it looks at are only the ones the
+resolution wrote; a file git merged cleanly never counts. The door is one-way
+after the merge when any of these hold:
+
+- the pull request already has `door:one-way`;
+- `merge-risk` matches a one-way path on the merged diff, or can't judge it;
+- the resolution invented a line: one that no version of its file on either
+  side has, spaces aside, so reordering lines or keeping both sides of a list
+  doesn't count;
+- the resolution dropped one side of a conflict: it keeps none of the lines
+  only that side wrote, or brings back every line a side only deleted.
+
+The comment says, per file, how it was resolved (kept both sides, took one
+side whole, which lines are new), then the door: two-way, and auto-merge
+carries it on green CI with no review asked; or one-way and why ("became
+one-way during conflict resolution: ..."), that the door check waits for
+`one-way-ok`, and that the description's Risk section should quote the
+comment. A file the resolution wrote under `.github/`, `.githooks/` or
+`.claude/` still stops the fixer. #202 stopped on that check by mistake: it
+used to list every file that differed from both parents, so `ci.yml`, which
+both sides had changed and git merged cleanly, looked like Claude's work.
+
+A real disagreement, or any failed check, gets a comment saying why the
+fixer stopped, no push, and the `no-autofix` label. On a pull request based
+on `main`, that label hands it to the hourly conflict routine. Claude's
+notes in that comment are redacted, cut to 40 lines and put in a code block.
+
+`.github/workflows/digest.yml` runs its one job, `digest`, once a day,
+without AI or a checkout. It comments on the open issue titled "Auto-merge
+digest" (creating it when there is none) one line per pull request merged
+since its last comment that never carried `one-way-ok`:
+`#n title — <Door · Blast line from the description>`. A day with none
+posts nothing. Its token writes issues and reads pull requests.
 
 - It runs on Brandon's subscription (the `CLAUDE_CODE_OAUTH_TOKEN` secret)
   through the Claude GitHub App.
-- Every action in the three workflows is pinned to a commit SHA, with its
+- Every action in these workflows is pinned to a commit SHA, with its
   tag in a trailing comment.
 - The Claude action only runs the copy of the workflow on `main`, so a change
   to this file can only be tested after it merges.

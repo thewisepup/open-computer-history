@@ -1,12 +1,15 @@
 name: Door
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
 
 concurrency:
-  group: door-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: >-
+    door-${{ github.event.pull_request.number }}-${{
+    github.event.action == 'labeled' && github.event.label.name == 'one-way-ok'
+    && 'record' || 'gate' }}
+  cancel-in-progress: false
 
 permissions: {}
 
@@ -17,44 +20,64 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.pull_request.base.ref }}
           fetch-depth: 0
-      - name: Judge the diff by the base branch's rules
-        id: judge
-        env:
-          PR: ${{ github.event.pull_request.number }}
+          persist-credentials: false
+      - name: Fetch the pull request's head as data, never to run
         run: |
           git fetch --no-tags origin "+refs/pull/$PR/head:refs/remotes/pr/head"
-          script=scripts/merge-risk
-          if [ ! -f "$script" ]; then
-            script="$RUNNER_TEMP/merge-risk"
-            git show pr/head:scripts/merge-risk > "$script"
-          fi
-          echo "script=$script" >> "$GITHUB_OUTPUT"
-          python3 "$script" judge --base HEAD --head pr/head | tee "$RUNNER_TEMP/judged"
+          git cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null || git fetch --no-tags origin "$HEAD_SHA"
+      - name: Judge the change by the base branch's rules
+        id: judge
+        run: |
+          python3 scripts/merge-risk judge --base HEAD --head "$HEAD_SHA" | tee "$RUNNER_TEMP/judged"
           grep '^door=' "$RUNNER_TEMP/judged" >> "$GITHUB_OUTPUT"
       - name: Label a one-way pull request
         if: steps.judge.outputs.door == 'one-way'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
         run: |
           gh label create door:one-way --repo "$GITHUB_REPOSITORY" --color B60205 \
             --description "Hard to reverse: waits for Brandon's one-way-ok" 2>/dev/null || true
           gh label create one-way-ok --repo "$GITHUB_REPOSITORY" --color 0E8A16 \
             --description "Brandon read this one-way pull request; only he adds it" 2>/dev/null || true
           gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/labels" -f 'labels[]=door:one-way' > /dev/null
+      - name: Record one-way-ok for this change, or remove it from a changed one
+        env:
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          SENDER: ${{ github.event.sender.login }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          comments="repos/$GITHUB_REPOSITORY/issues/$PR/comments"
+          if [ "$ACTION" = labeled ] && [ "$LABEL" = one-way-ok ] && [ "$SENDER" = "$OWNER" ]; then
+            python3 scripts/merge-risk record --base HEAD --head "$HEAD_SHA" > "$RUNNER_TEMP/record"
+            gh api -X POST "$comments" -F "body=@$RUNNER_TEMP/record" > /dev/null
+          elif [ "$ACTION" = labeled ] && [ "$LABEL" = one-way-ok ]; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/one-way-ok" > /dev/null
+            gh api -X POST "$comments" > /dev/null \
+              -f "body=door: removed one-way-ok, since only $OWNER adds it and $SENDER did."
+          elif gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name' | grep -qx one-way-ok; then
+            gh api --paginate "$comments" \
+              --jq '.[] | select(.user.login == "github-actions[bot]") | .body | @json' \
+              > "$RUNNER_TEMP/comments"
+            if ! python3 scripts/merge-risk approved --base HEAD --head "$HEAD_SHA" \
+              --comments-file "$RUNNER_TEMP/comments"; then
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/one-way-ok" > /dev/null
+              gh api -X POST "$comments" > /dev/null \
+                -f "body=door: removed one-way-ok, since this change differs from the one it was recorded for."
+            fi
+          fi
       - name: Hold a one-way door for one-way-ok and a Risk section
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
           DOOR: ${{ steps.judge.outputs.door }}
-          SCRIPT: ${{ steps.judge.outputs.script }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' > "$RUNNER_TEMP/body"
           gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name' > "$RUNNER_TEMP/labels"
-          python3 "$SCRIPT" gate --door "$DOOR" \
+          python3 scripts/merge-risk gate --door "$DOOR" \
             --labels-file "$RUNNER_TEMP/labels" --body-file "$RUNNER_TEMP/body"

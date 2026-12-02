@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Check a merge commit the conflict fixer wrote, and say in plain words what it did.
+
+The files the resolution wrote are those where the merge differs from git's own
+automatic merge of its two parents, so a file git merged cleanly is never among them.
+A line is invented when no version of its file on either side has it, spaces aside.
+A conflict's side is dropped when the merge keeps none of the lines only that side wrote,
+or, for a side that only deleted lines, brings every one of them back.
+The door turns one-way when the PR already was, the base's scripts/merge-risk matches the
+merged diff or could not judge it, or the resolution invented a line or dropped a side.
+Prints `protected=<paths>` and `one_way=true|false` lines and writes the account to --account.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ONE_WAY_LABEL = "door:one-way"
+PROTECTED = re.compile(r"\.(github|githooks|claude)/")
+SECRET = re.compile(r"(sk-ant-|gh[opsu]_|github_pat_)[\w-]+")
+UNPRINTABLE = re.compile(r"[^\x20-\x7e]")
+MARKER = re.compile(r"(<{7}|\|{7}|={7}|>{7})(?: |$)")
+WORDY = re.compile(r"\w")
+QUOTED_PER_FILE = 3
+QUOTE_WIDTH = 80
+
+
+@dataclass(frozen=True)
+class FileResolution:
+    path: str
+    conflicted: bool
+    how: str
+    invented: list[str]
+    dropped: list[str]
+
+
+@dataclass
+class Hunk:
+    ours: list[str] = field(default_factory=list[str])
+    base: list[str] = field(default_factory=list[str])
+    theirs: list[str] = field(default_factory=list[str])
+
+
+@dataclass(frozen=True)
+class Door:
+    one_way: bool
+    already: bool
+    reasons: list[str]
+
+
+def git(*args: str, ok: tuple[int, ...] = (0,)) -> str:
+    done = subprocess.run(["git", *args], capture_output=True, text=True, errors="replace")
+    if done.returncode not in ok:
+        raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
+    return done.stdout
+
+
+def blob_lines(rev: str, path: str) -> list[str] | None:
+    try:
+        return git("cat-file", "blob", f"{rev}:{path}").splitlines()
+    except subprocess.CalledProcessError:
+        return None
+
+
+def normalize(line: str) -> str:
+    return " ".join(line.split())
+
+
+def automatic_merge(ours: str, theirs: str) -> tuple[str, list[str]]:
+    """Git's own diff3-style merge of the two parents as a tree, markers and all, and conflicts."""
+    out = git(
+        *("-c", "merge.conflictStyle=diff3", "merge-tree", "--write-tree", "-z", "--name-only"),
+        *("--no-messages", ours, theirs),
+        ok=(0, 1),
+    )
+    tree, *paths = [part for part in out.split("\0") if part]
+    return tree, paths
+
+
+def written_files(automatic: str, merge: str) -> list[str]:
+    out = git("diff", "--name-only", "-z", "--no-renames", automatic, merge)
+    return [path for path in out.split("\0") if path]
+
+
+def invented_lines(
+    result: list[str], ours: list[str] | None, theirs: list[str] | None
+) -> list[str]:
+    sides = {normalize(line) for line in (ours or []) + (theirs or [])}
+    return [line for line in result if normalize(line) and normalize(line) not in sides]
+
+
+def conflict_hunks(lines: list[str]) -> list[Hunk]:
+    """Each conflict in a file git's diff3-style merge left markers in."""
+    hunks: list[Hunk] = []
+    hunk, part = Hunk(), ""
+    for line in lines:
+        marker = MARKER.match(line)
+        tag = marker.group(1)[0] if marker else ""
+        if not part:
+            if tag == "<":
+                hunk, part = Hunk(), "ours"
+        elif tag == "|" and part == "ours":
+            part = "base"
+        elif tag == "=" and part in ("ours", "base"):
+            part = "theirs"
+        elif tag == ">" and part == "theirs":
+            hunks.append(hunk)
+            part = ""
+        else:
+            getattr(hunk, part).append(line)
+    return hunks
+
+
+def side_dropped(side: list[str], other: list[str], base: list[str], kept: set[str]) -> bool:
+    mine = {normalize(line) for line in side} - {""}
+    theirs = {normalize(line) for line in other}
+    own = mine - theirs - {normalize(line) for line in base}
+    if own:
+        return not own & kept
+    removed = {n for line in base if (n := normalize(line)) in theirs - mine and WORDY.search(n)}
+    return bool(removed) and removed <= kept
+
+
+def dropped_sides(markers: list[str], result: list[str], base_name: str) -> list[str]:
+    kept = {normalize(line) for line in result}
+    dropped: list[str] = []
+    for hunk in conflict_hunks(markers):
+        if side_dropped(hunk.ours, hunk.theirs, hunk.base, kept):
+            dropped.append("this branch")
+        if side_dropped(hunk.theirs, hunk.ours, hunk.base, kept):
+            dropped.append(f"`{base_name}`")
+    return dropped
+
+
+def how_resolved(
+    result: list[str] | None, ours: list[str] | None, theirs: list[str] | None, base_name: str
+) -> str:
+    if result is None:
+        return "deleted it"
+    if result == ours:
+        return "kept this branch's version whole"
+    if result == theirs:
+        return f"took `{base_name}`'s version whole"
+    mine = {normalize(line) for line in ours or []}
+    other = {normalize(line) for line in theirs or []}
+    kept = {normalize(line) for line in result}
+    from_mine, from_other = bool(kept & (mine - other)), bool(kept & (other - mine))
+    if from_mine and from_other:
+        return "kept changes from both sides"
+    if from_mine:
+        return f"kept this branch's lines; no line only `{base_name}` had survives"
+    if from_other:
+        return f"kept `{base_name}`'s lines; no line only this branch had survives"
+    return "kept only the lines both sides share"
+
+
+def resolve(merge: str, base_name: str) -> list[FileResolution]:
+    ours, theirs = f"{merge}^1", f"{merge}^2"
+    automatic, conflicted = automatic_merge(ours, theirs)
+    files: list[FileResolution] = []
+    for path in written_files(automatic, merge):
+        result = blob_lines(merge, path)
+        mine, other = blob_lines(ours, path), blob_lines(theirs, path)
+        how = how_resolved(result, mine, other, base_name)
+        new = invented_lines(result or [], mine, other)
+        markers = blob_lines(automatic, path) if path in conflicted else None
+        lost = dropped_sides(markers or [], result, base_name) if result is not None else []
+        files.append(FileResolution(path, path in conflicted, how, new, lost))
+    return files
+
+
+def door(judged: str | None, labels: set[str], files: list[FileResolution]) -> Door:
+    """Whether the PR is one-way after the merge, and each reason in plain words."""
+    reasons: list[str] = []
+    if judged is None:
+        reasons.append("the base's `scripts/merge-risk` couldn't judge the merged diff")
+    elif "door=one-way" in judged.splitlines():
+        matches = [
+            tidy(line) for line in judged.splitlines() if line and not line.startswith("door=")
+        ]
+        reasons.append("the merged diff touches one-way paths: " + "; ".join(matches))
+    invented = [f.path for f in files if f.invented]
+    if invented:
+        reasons.append("the merge wrote lines neither side had, in " + quote_paths(invented))
+    dropped = [f.path for f in files if f.dropped]
+    if dropped:
+        reasons.append(
+            "the merge dropped one side of a conflict entirely, in " + quote_paths(dropped)
+        )
+    already = ONE_WAY_LABEL in labels
+    return Door(already or bool(reasons), already, reasons)
+
+
+def quote_paths(paths: list[str]) -> str:
+    return ", ".join(f"`{tidy(path)}`" for path in paths)
+
+
+def tidy(text: str) -> str:
+    text = SECRET.sub("[redacted]", UNPRINTABLE.sub("?", text)).replace("`", "'").strip()
+    return text if len(text) <= QUOTE_WIDTH else text[: QUOTE_WIDTH - 3] + "..."
+
+
+def file_line(f: FileResolution) -> str:
+    where = "conflict" if f.conflicted else "outside the conflicts"
+    line = f"- `{tidy(f.path)}` ({where}): {f.how}"
+    if f.invented:
+        shown = ", ".join(f"`{tidy(text)}`" for text in f.invented[:QUOTED_PER_FILE])
+        more = len(f.invented) - QUOTED_PER_FILE
+        noun = "line" if len(f.invented) == 1 else "lines"
+        line += f", and wrote {len(f.invented)} {noun} neither side had: {shown}"
+        line += f" and {more} more" if more > 0 else ""
+    for side in sorted(set(f.dropped)):
+        count = f.dropped.count(side)
+        noun = "a conflict" if count == 1 else f"{count} conflicts"
+        line += f", and dropped {side}'s side of {noun} entirely"
+    return line + "."
+
+
+def account(files: list[FileResolution], verdict: Door) -> str:
+    lines = [file_line(f) for f in files] + [""]
+    if not verdict.one_way:
+        lines.append(
+            "Door: two-way. No one-way rule matches the merged diff, every line came from one "
+            "side and no conflict lost a side, so auto-merge, if it's on, merges this once CI "
+            "is green."
+        )
+        return "\n".join(lines) + "\n"
+    why = "; ".join(verdict.reasons)
+    if verdict.already:
+        lines.append(
+            "Door: one-way. It was already (`door:one-way`)" + (f", and {why}." if why else ".")
+        )
+    else:
+        lines.append(f"Door: one-way. Became one-way during conflict resolution: {why}.")
+    lines.append(
+        "The door check waits for Brandon's `one-way-ok`. Quote this comment under "
+        '"Merge-conflict resolution" in the description\'s `## Risk` section.'
+    )
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
+    parser.add_argument(
+        "--merge", required=True, help="the merge commit: this branch, then the base"
+    )
+    parser.add_argument(
+        "--base-name", required=True, help="the base branch's name, for the account"
+    )
+    parser.add_argument(
+        "--judged", type=Path, help="scripts/merge-risk judge's output; leave out when it failed"
+    )
+    parser.add_argument("--labels-file", type=Path, required=True, help="one label per line")
+    parser.add_argument("--account", type=Path, required=True, help="where to write the account")
+    args = parser.parse_args()
+
+    try:
+        files = resolve(args.merge, args.base_name)
+    except subprocess.CalledProcessError as error:
+        print(
+            f"merge-resolution: {' '.join(error.cmd)} failed: {error.stderr.strip()}",
+            file=sys.stderr,
+        )
+        return 2
+    judged = args.judged.read_text() if args.judged else None
+    labels = {line.strip() for line in args.labels_file.read_text().splitlines() if line.strip()}
+    verdict = door(judged, labels, files)
+    args.account.write_text(account(files, verdict))
+    protected = [f.path for f in files if PROTECTED.match(f.path)]
+    print(f"protected={' '.join(protected)}")
+    print(f"one_way={'true' if verdict.one_way else 'false'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

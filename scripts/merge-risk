@@ -34,18 +34,31 @@ MARKUP = re.compile(r"[*_`]")
 MIGRATIONS = "computer_history/store/migrations/"
 SQL_COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
 LOSSY_SQL = re.compile(r"\b(DROP|DELETE|UPDATE|REPLACE|TRUNCATE)\b", re.IGNORECASE)
+RESHAPED_SQL = re.compile(r"\bALTER\s+TABLE\s+observations\b", re.IGNORECASE)
 LOSSY_CODE = re.compile(
     r"\b(?:DELETE\s+FROM|UPDATE|DROP\s+TABLE(?:\s+IF\s+EXISTS)?|REPLACE\s+INTO|ALTER\s+TABLE)"
     r"\s+observations\b|\bDROP\s+TRIGGER\b",
     re.IGNORECASE,
 )
+WRITES_OBSERVATIONS = re.compile(r"\bINSERT\s+(?:OR\s+\w+\s+)?INTO\s+observations\b", re.IGNORECASE)
 CODE_FOLDER = "computer_history/"
 PYPROJECT = "pyproject.toml"
 STRICTNESS = ("tool.pyright", "tool.ruff", "tool.pytest.ini_options")
 PERMISSIVE_KEY = re.compile(r"ignore|exclude|omit|filterwarnings|addopts", re.IGNORECASE)
 LEVELS = (("off", "basic", "standard", "strict"), ("none", "information", "warning", "error"))
+GUARDRAIL_FILE = re.compile(r"\.github/.+\.ya?ml|\.githooks/[^/]+|tests/(?:.+/)?conftest\.py")
+WORKFLOW = re.compile(r"\.github/.+\.ya?ml")
+SOFTENS = re.compile(
+    r"continue-on-error|paths-ignore|branches-ignore|--no-verify|--exit-zero|collect_ignore"
+    r"|--deselect|-p\s+no:|\|\|\s*(?:true\b|exit\s+0\b|:(?:\s|$))",
+    re.IGNORECASE,
+)
+GRANTS = re.compile(r"\bsecrets\.|:\s*write(?:-all)?\b|\bpull_request_target\b")
+TEST_FOLDERS = ("tests/", "capture-agent/Tests/")
+SKIPS_TEST = re.compile(r"@pytest\.mark\.(?:skip|xfail)\b|\bXCTSkip\b")
 TEST_FILE = re.compile(r"tests/(?:.+/)?test_(?P<subject>[^/]+)\.py")
 SWIFT_TEST = re.compile(r"capture-agent/Tests/(?:.+/)?(?P<subject>[^/]+)Tests\.swift")
+GATING_TESTS = ("tests/unit/", "tests/data/")
 IMPORT = re.compile(
     r"^[ \t]*(?:from[ \t]+(?P<module>computer_history[\w.]*)[ \t]+import[ \t]+"
     r"(?P<names>\([^)]*\)|[^\n#]+)|import[ \t]+(?P<plain>computer_history[\w.]*))",
@@ -77,6 +90,7 @@ class Rule:
 class Change:
     path: str
     deleted: bool
+    moved_to: str | None = None
 
 
 @dataclass(frozen=True)
@@ -132,7 +146,7 @@ def parse_name_status(output: str) -> list[Change]:
         status = fields[i]
         if status[0] in "RC":
             old, new = fields[i + 1], fields[i + 2]
-            changes += [Change(old, True)] if status[0] == "R" else []
+            changes += [Change(old, True, new)] if status[0] == "R" else []
             changes.append(Change(new, False))
             i += 3
         else:
@@ -178,28 +192,50 @@ def lossy_migrations(fork: str, head: str, changes: list[Change]) -> list[str]:
         else:
             sql = SQL_COMMENT.sub("", show(head, change.path) or "")
             words = sorted({word.upper() for word in LOSSY_SQL.findall(sql)})
-            if not words:
+            if words:
+                why = f"a migration that rewrites or drops existing rows: {', '.join(words)}"
+            elif RESHAPED_SQL.search(sql):
+                why = "a migration that changes the shape of observations rows"
+            else:
                 continue
-            why = f"a migration that rewrites or drops existing rows: {', '.join(words)}"
         reasons.append(f"1 observations: {change.path} ({why})")
     return reasons
 
 
-def lossy_code(fork: str, head: str) -> list[str]:
-    """Python lines the diff adds that delete or rewrite observations, or drop a trigger."""
-    diff = git("diff", "-U0", "--no-color", "--no-ext-diff", fork, head, "--", CODE_FOLDER)
-    added: dict[str, list[str]] = {}
-    path = None
+def diff_lines(fork: str, head: str, *paths: str) -> dict[str, tuple[list[str], list[str]]]:
+    """The lines the diff adds and removes, by file; a deleted file is named by its old path."""
+    diff = git("diff", "-U0", "-M", "--no-color", "--no-ext-diff", fork, head, "--", *paths)
+    lines: dict[str, tuple[list[str], list[str]]] = {}
+    old = path = None
+    header = False
     for line in diff.splitlines():
-        if line.startswith("+++ "):
-            path = line[6:] if line.startswith("+++ b/") and line.endswith(".py") else None
-        elif path and line.startswith("+"):
-            added.setdefault(path, []).append(line[1:])
-    return [
-        f"1 observations: {path} (adds SQL dropping or rewriting rows: {' '.join(sql[0].split())})"
-        for path, lines in added.items()
-        if (sql := LOSSY_CODE.search("\n".join(lines)))
-    ]
+        if line.startswith("diff --git "):
+            header, old, path = True, None, None
+        elif line.startswith("@@"):
+            header = False
+        elif header and line.startswith("--- "):
+            old = line[6:] if line.startswith("--- a/") else None
+        elif header and line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else old
+        elif not header and path and line.startswith(("+", "-")):
+            lines.setdefault(path, ([], []))[line[0] == "-"].append(line[1:])
+    return lines
+
+
+def lossy_code(fork: str, head: str) -> list[str]:
+    """Python lines that delete or rewrite observations, drop a trigger, or change its insert."""
+    reasons: list[str] = []
+    for path, (added, removed) in diff_lines(fork, head, CODE_FOLDER).items():
+        if not path.endswith(".py"):
+            continue
+        if sql := LOSSY_CODE.search("\n".join(added)):
+            reasons.append(
+                f"1 observations: {path} (adds SQL dropping or rewriting rows:"
+                f" {' '.join(sql[0].split())})"
+            )
+        elif any(WRITES_OBSERVATIONS.search(line) for line in added + removed):
+            reasons.append(f"1 observations: {path} (changes what is written to observations)")
+    return reasons
 
 
 def flatten(table: object, prefix: str) -> dict[str, object]:
@@ -244,37 +280,19 @@ def loosens(key: str, old: object, new: object) -> bool:
     return old != new
 
 
-def dependencies(doc: dict[str, object]) -> dict[str, set[str]]:
-    groups = {"dependencies": section(doc, "project.dependencies")}
-    optional = section(doc, "project.optional-dependencies")
-    if isinstance(optional, dict):
-        groups |= {f"optional-dependencies.{name}": reqs for name, reqs in optional.items()}
-    return {
-        name: {"".join(str(req).split()).lower() for req in reqs}
-        for name, reqs in groups.items()
-        if isinstance(reqs, list)
-    }
-
-
 def pyproject_reasons(fork: str, head: str, changes: list[Change]) -> list[str]:
     if not any(change.path == PYPROJECT for change in changes):
         return []
     try:
         import tomllib
     except ModuleNotFoundError:
-        return [f"6 dependencies: {PYPROJECT} (this Python has no tomllib to check it with)"]
+        return [f"5 guardrail: {PYPROJECT} (this Python has no tomllib to check it with)"]
     try:
         old = tomllib.loads(show(fork, PYPROJECT) or "")
         new = tomllib.loads(show(head, PYPROJECT) or "")
     except tomllib.TOMLDecodeError:
-        return [f"6 dependencies: {PYPROJECT} (it doesn't parse, so it can't be checked)"]
+        return [f"5 guardrail: {PYPROJECT} (it doesn't parse, so it can't be checked)"]
     reasons: list[str] = []
-    was = dependencies(old)
-    for group, reqs in dependencies(new).items():
-        if added := sorted(reqs - was.get(group, set())):
-            reasons.append(
-                f"6 dependencies: {PYPROJECT} ({group} adds or changes {', '.join(added)})"
-            )
     for dotted in STRICTNESS:
         before, after = flatten(section(old, dotted), dotted), flatten(section(new, dotted), dotted)
         keys = [k for k in dict.fromkeys([*before, *after]) if before.get(k) != after.get(k)]
@@ -303,30 +321,72 @@ def tested_files(test: str, text: str) -> tuple[set[str], set[str], set[str]]:
     return exact, folders, names
 
 
+def still_runs(old: str, new: str) -> bool:
+    """Whether a test moved from old to new still runs at a stage at least as early."""
+    if SWIFT_TEST.fullmatch(old):
+        return bool(SWIFT_TEST.fullmatch(new))
+    stage = old.split("/")[1] + "/"
+    return bool(TEST_FILE.fullmatch(new)) and new.startswith((*GATING_TESTS, f"tests/{stage}"))
+
+
 def deleted_test_reasons(fork: str, changes: list[Change]) -> list[str]:
+    """Tests deleted, or moved out of the suite, while the code they test stays."""
+    gone = [c.path for c in changes if c.deleted and not c.moved_to]
     reasons: list[str] = []
-    for test in (change.path for change in changes if change.deleted):
-        if not (TEST_FILE.fullmatch(test) or SWIFT_TEST.fullmatch(test)):
+    for change in changes:
+        test = change.path
+        if not change.deleted or not (TEST_FILE.fullmatch(test) or SWIFT_TEST.fullmatch(test)):
+            continue
+        if change.moved_to and still_runs(test, change.moved_to):
             continue
         exact, folders, names = tested_files(test, show(fork, test) or "")
-        changed = sorted(
-            {
-                c.path
-                for c in changes
-                if not c.path.startswith(("tests/", "capture-agent/Tests/"))
-                and (
-                    c.path in exact
-                    or c.path.startswith(tuple(folders))
-                    or c.path.rpartition("/")[2].replace("-", "_") in names
-                )
-            }
+        if any(
+            not path.startswith(TEST_FOLDERS)
+            and (
+                path in exact
+                or path.startswith(tuple(folders))
+                or path.rpartition("/")[2].replace("-", "_") in names
+            )
+            for path in gone
+        ):
+            continue
+        how = f"moved to {change.moved_to}" if change.moved_to else "deleted"
+        reasons.append(f"5 guardrail: {test} ({how} while the code it tests stays)")
+    return reasons
+
+
+def guardrail_reasons(fork: str, head: str, changes: list[Change]) -> list[str]:
+    """Workflows, git hooks and conftests the diff deletes or loosens, and new skipped tests."""
+    deleted = {c.path for c in changes if c.deleted and not c.moved_to}
+    reasons = [
+        f"5 guardrail: {p} (deleted)" for p in sorted(deleted) if GUARDRAIL_FILE.fullmatch(p)
+    ]
+    for path, (added, removed) in diff_lines(fork, head).items():
+        if path in deleted:
+            continue
+        if path.startswith(TEST_FOLDERS) and any(SKIPS_TEST.search(line) for line in added):
+            reasons.append(f"5 guardrail: {path} (skips a test or expects it to fail)")
+        if not GUARDRAIL_FILE.fullmatch(path):
+            continue
+        dropped = [line for line in removed if line.strip() and not line.lstrip().startswith("#")]
+        softened = [line for line in added if SOFTENS.search(line)]
+        granted = (
+            [line for line in added if GRANTS.search(line)] if WORKFLOW.fullmatch(path) else []
         )
-        if changed:
+        if dropped:
+            reasons.append(f"5 guardrail: {path} (removes or changes a line: {excerpt(dropped)})")
+        elif softened:
+            reasons.append(f"5 guardrail: {path} (adds a softener: {excerpt(softened)})")
+        if granted:
             reasons.append(
-                f"5 guardrail: {test} (deleted or moved while {', '.join(changed)},"
-                " which it tests, changed)"
+                f"6 secrets and exposure: {path} (a secret or write access: {excerpt(granted)})"
             )
     return reasons
+
+
+def excerpt(lines: list[str]) -> str:
+    more = f" and {len(lines) - 1} more" if len(lines) > 1 else ""
+    return f"{' '.join(lines[0].split())[:60]}{more}"
 
 
 def judge(base: str, head: str) -> tuple[list[str], Door]:
@@ -344,6 +404,7 @@ def judge(base: str, head: str) -> tuple[list[str], Door]:
     reasons += lossy_code(fork, head)
     reasons += pyproject_reasons(fork, head, changes)
     reasons += deleted_test_reasons(fork, changes)
+    reasons += guardrail_reasons(fork, head, changes)
     return reasons, Door.ONE_WAY if reasons else Door.TWO_WAY
 
 

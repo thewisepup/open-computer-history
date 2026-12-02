@@ -63,7 +63,8 @@ pull request and why is in `docs/agents/merge-risk.md`; this is how it runs:
   turning auto-merge off needs; the checkout keeps no credentials.
 - Runs for one pull request queue rather than cancel each other, in two
   groups: auto-merge turned on, and every other event, so turning auto-merge
-  off never waits behind another run. It runs in its own workflow, so a label
+  off never waits behind another run. Only the second group posts the
+  comment, so two runs never post it twice. It runs in its own workflow, so a label
   or a description edit doesn't rerun or cancel CI, and a label the job adds
   itself starts no new run, since GitHub doesn't run workflows for its own
   token's events.

@@ -433,8 +433,7 @@ def test_door_turns_auto_merge_off_in_a_step_that_fails_the_job_if_it_cant() -> 
     assert len(disable) == 1
     assert "if: steps.judge.outputs.one_way == 'yes'" in disable[0]
     assert "continue-on-error" not in disable[0]
-    assert not re.search(r"--disable-auto.*\|\|", disable[0])
-    assert '[ "$(armed)" = false ]' in disable[0]
+    assert disable[0].rstrip().endswith('[ "$(armed)" = false ]')
 
 
 def test_door_checks_out_the_base_so_no_pull_request_code_runs_with_its_token() -> None:

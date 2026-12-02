@@ -54,11 +54,11 @@ jobs:
         run: |
           armed() { gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json autoMergeRequest --jq '.autoMergeRequest != null'; }
           if [ "$(armed)" = true ]; then
-            gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --disable-auto
+            gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --disable-auto || true
           fi
           [ "$(armed)" = false ]
       - name: Post or update the one-way notice
-        if: steps.judge.outputs.one_way == 'yes'
+        if: steps.judge.outputs.one_way == 'yes' && github.event.action != 'auto_merge_enabled'
         run: |
           ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
             --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- door-notice -->"))) | .id')

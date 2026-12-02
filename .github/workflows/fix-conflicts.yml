@@ -524,7 +524,7 @@ jobs:
             grep -qx door:one-way <<<"$labels" || finish needs-you labels
             armed() { gh pr view "$PR" --repo "$REPO" --json autoMergeRequest --jq '.autoMergeRequest != null'; }
             if [ "$(armed)" = true ]; then
-              gh pr merge "$PR" --repo "$REPO" --disable-auto || finish needs-you auto-merge
+              gh pr merge "$PR" --repo "$REPO" --disable-auto || true
             fi
             [ "$(armed)" = false ] || finish needs-you auto-merge
           fi

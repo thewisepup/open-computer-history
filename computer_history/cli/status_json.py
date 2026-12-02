@@ -70,6 +70,7 @@ def status_document(
         "screenshots": None if details is None else _plain(details.screenshots),
         "rows": None if details is None else _plain(details.counts),
         "signals_projection": None if details is None else _projection(details.projection),
+        "classification": _plain(report.classification),
         "backups": _backups(report.backups, report.backups_overdue),
         "stable_install": _install(report.install, profile),
         "launch_agents": _launch_agents(report.agents, report.agents_error),

@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Judge a pull request's door and hold a one-way one, as docs/agents/merge-risk.md says."""
+"""Judge a pull request's door and write the one-way notice, as docs/agents/merge-risk.md says."""
 
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import subprocess
 import sys
@@ -14,7 +13,6 @@ from pathlib import Path
 
 RULES = "docs/agents/merge-risk-paths.txt"
 ONE_WAY_LABEL = "door:one-way"
-APPROVED_LABEL = "one-way-ok"
 DELETED = "deleted "
 TAG = re.compile(r"([1-7]) (\S.*)")
 RISK_HEADING = re.compile(r"## Risk[ \t]*")
@@ -37,8 +35,8 @@ RISK_ITEMS = (
 MAY_SAY_NONE = ("Not proven", "Merge-conflict resolution")
 PLACEHOLDERS = {"", "none", "tbd", "todo", "tk", "n/a", "na", "-", "--", "...", "?", "x"}
 MARKUP = re.compile(r"[*_`]")
-APPROVAL = re.compile(r"<!-- door-approved-patch-id: (\S+) -->")
-EMPTY_DIFF = "empty"
+NOTICE_MARKER = "<!-- door-notice -->"
+UNPRINTABLE = re.compile(r"[^\x20-\x7e]")
 
 
 class Door(Enum):
@@ -128,10 +126,8 @@ def one_way_matches(changes: list[Change], rules: list[Rule]) -> list[tuple[str,
     ]
 
 
-def git(*args: str, stdin: str | None = None) -> str:
-    return subprocess.run(
-        ["git", *args], input=stdin, capture_output=True, text=True, check=True
-    ).stdout
+def git(*args: str) -> str:
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 
 
 def verify(*refs: str) -> None:
@@ -150,33 +146,6 @@ def judge(base: str, head: str) -> tuple[list[str], Door]:
     found = one_way_matches(parse_name_status(diff), parse_rules(text))
     reasons = [f"{rule.trigger} {rule.name}: {path} ({rule.glob})" for path, rule in found]
     return reasons, Door.ONE_WAY if found else Door.TWO_WAY
-
-
-def patch_id(base: str, head: str) -> str:
-    """A fingerprint of the pull request's own change, the same after a merge of the base."""
-    verify(base, head)
-    diff = git("diff", "-U0", "--no-color", "--no-ext-diff", "--full-index", f"{base}...{head}")
-    if not diff.strip():
-        return EMPTY_DIFF
-    return git("patch-id", "--stable", stdin=diff).split()[0]
-
-
-def approval_comment(fingerprint: str) -> str:
-    return (
-        f"door: recorded {APPROVED_LABEL} for this change. A push that changes it removes"
-        f" the label.\n\n<!-- door-approved-patch-id: {fingerprint} -->"
-    )
-
-
-def approved_fingerprint(comments: list[str]) -> str | None:
-    """The newest fingerprint from a comment that is exactly an approval record, nothing more."""
-    found = [
-        m[1]
-        for comment in comments
-        if (m := APPROVAL.search(comment))
-        and comment.replace("\r\n", "\n").strip() == approval_comment(m[1])
-    ]
-    return found[-1] if found else None
 
 
 def risk_section(body: str) -> str | None:
@@ -228,46 +197,38 @@ def risk_problems(body: str) -> list[str]:
     return problems
 
 
-def gate(door: Door, labels: set[str], body: str) -> list[str]:
-    """What still holds the pull request: nothing for a two-way door."""
+def notice(door: Door, reasons: list[str], labels: set[str], body: str) -> str | None:
+    """The one comment door keeps on a one-way pull request; None for a two-way one."""
     if door is Door.TWO_WAY and ONE_WAY_LABEL not in labels:
-        return []
-    problems = risk_problems(body)
-    if APPROVED_LABEL not in labels:
-        problems.append(f"one-way door: waiting for Brandon's {APPROVED_LABEL} label")
-    return problems
+        return None
+    lines = [
+        NOTICE_MARKER,
+        "One-way door: auto-merge is off. Brandon merges this himself after reading the Risk"
+        " section.",
+        "",
+        "Why it's one-way:",
+    ]
+    if door is Door.ONE_WAY:
+        lines += ["- `" + UNPRINTABLE.sub("?", r).replace("`", "'") + "`" for r in reasons]
+    else:
+        lines.append(f"- labelled `{ONE_WAY_LABEL}`; no path rule matches")
+    if problems := risk_problems(body):
+        lines += ["", "The Risk section still needs:", *(f"- {p}" for p in problems)]
+    return "\n".join(lines) + "\n"
 
 
 def run(args: argparse.Namespace) -> int:
+    reasons, door = judge(args.base, args.head)
     if args.command == "judge":
-        reasons, door = judge(args.base, args.head)
         for reason in reasons:
             print(reason)
         if door is Door.TWO_WAY:
             print(f"no changed file matches a one-way rule in {args.base}:{RULES}")
         print(f"door={door.value}")
         return 0
-    if args.command == "record":
-        print(approval_comment(patch_id(args.base, args.head)))
-        return 0
-    if args.command == "approved":
-        lines = args.comments_file.read_text().splitlines()
-        recorded = approved_fingerprint([json.loads(line) for line in lines if line.strip()])
-        current = patch_id(args.base, args.head)
-        if recorded == current:
-            print(f"{APPROVED_LABEL} still covers this change")
-            return 0
-        print(
-            f"{APPROVED_LABEL} was recorded for {recorded or 'no change'}, this change is {current}"
-        )
-        return 1
     labels = {line.strip() for line in args.labels_file.read_text().splitlines() if line.strip()}
-    problems = gate(args.door, labels, args.body_file.read_text())
-    for problem in problems:
-        print(problem)
-    if not problems:
-        print("door: nothing holds this pull request")
-    return 1 if problems else 0
+    print(notice(door, reasons, labels, args.body_file.read_text()) or "", end="")
+    return 0
 
 
 def main() -> int:
@@ -275,20 +236,14 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     for name, help in (
         ("judge", "print the one-way matches and the door"),
-        ("record", "print the comment that records one-way-ok for this change"),
-        ("approved", "exit 1 unless the newest recorded one-way-ok covers this change"),
+        ("notice", "print the comment a one-way door gets, or nothing for a two-way one"),
     ):
         command = commands.add_parser(name, help=help)
         command.add_argument("--base", default="origin/main", help="the ref the rules come from")
         command.add_argument("--head", default="HEAD")
-        if name == "approved":
-            command.add_argument(
-                "--comments-file", type=Path, required=True, help="one JSON string per line"
-            )
-    gating = commands.add_parser("gate", help="exit 1 while a one-way door is held")
-    gating.add_argument("--door", type=Door, choices=list(Door), required=True)
-    gating.add_argument("--labels-file", type=Path, required=True, help="one label per line")
-    gating.add_argument("--body-file", type=Path, required=True)
+        if name == "notice":
+            command.add_argument("--labels-file", type=Path, required=True, help="one per line")
+            command.add_argument("--body-file", type=Path, required=True)
     try:
         return run(parser.parse_args())
     except subprocess.CalledProcessError as error:

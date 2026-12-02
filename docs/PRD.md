@@ -90,15 +90,18 @@ that remove bottlenecks so you can spend more time on higher leverage tasks.
 
 - Accessibility text capture
 - Screenshot capture
-- Deny-list / sensitive information redaction
+- Redacting secrets and sensitive information in raw observations on disk
+  (#149; v1 scrubs secrets from signals, and the capture agent's denylist
+  skips listed apps)
 - Manual corrections
 - Manual corrections becomes context for future suggestions
 - Suggestion status
 - Data retention
 - Re-labelling recent uncorrected blocks when work types change (v1 only
   re-labels on project changes)
-- AI-proposed work types and consolidation suggestions (v1: AI selects from
-  the user-curated list only)
+- Stored AI-proposed work types and automatic consolidation (v1: the AI
+  selects from the user-curated list only; `work-types suggest` offers
+  candidates and stores nothing)
 - Personal vs actual work
 - Prompt-injection detection (v1 fences captured text as data and
   constrains what the model writes, DESIGN §5)

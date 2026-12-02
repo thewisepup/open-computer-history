@@ -230,6 +230,10 @@ _Avoid_: Category, activity, client, workstream
 A project the AI named that the user has not yet confirmed. Proposed projects are the approval queue.
 _Avoid_: Draft, suggested project
 
+**Match key**:
+The form of a project or work-type name that uniqueness is checked on: lowercased, trimmed, with runs of spaces, `-` and `_` collapsed to one space, so "Computer-History" and "computer history" are one project. The name itself is shown as first written.
+_Avoid_: Slug, normalized name, canonical name
+
 **Merge**:
 Folding one project into another, or one work type into another, so its name forever resolves to the survivor and every block moves to it, corrected blocks included.
 _Avoid_: Combine, dedupe
@@ -275,7 +279,7 @@ A continuous stretch of time carrying exactly one project and one work type.
 _Avoid_: Session, segment, entry, span
 
 **Unassigned**:
-A block with no project, because the classifier was not confident enough, said no project fits, or proposed a name that broke the rules.
+A block with no project, because the classifier was not confident enough, said no project fits, proposed a name that broke the rules, or proposed one after the run's proposal cap was reached.
 _Avoid_: Unknown, uncategorized, other
 
 **Evidence**:
@@ -301,6 +305,10 @@ _Avoid_: Backfill
 **Spend cap**:
 The most the classifier may spend on the model: $20 a calendar month, with a $2 limit on any one day. At either limit classification stops until the next day or month; nothing already labelled is lost.
 _Avoid_: Budget (the planned spend), quota, rate limit
+
+**Needs-you item**:
+Something classification can't settle without the user: unlabelled time past the 14-day horizon (with the backfill command and its cost), or the spend cap hit in 2 of the last 3 months. Each notifies once and shows in `status` until it clears.
+_Avoid_: Alert, warning, todo
 
 **Labelled window**:
 A classification window carrying the project and work type a person checked by hand, used to score models against. Real labelled windows come from the user's own history; synthetic ones are written for other kinds of work and audited.

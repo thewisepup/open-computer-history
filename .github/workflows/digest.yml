@@ -43,7 +43,7 @@ jobs:
           mapfile -t lines < <(jq -r --arg since "$since" --arg until "$until" '
             .[]
             | select(.pull_request.merged_at > $since and .pull_request.merged_at <= $until)
-            | select([.labels[].name] | index("one-way-ok") | not)
+            | select([.labels[].name] | index("door:one-way") | not)
             | [
                 .number,
                 (.title | gsub("[\t\n\r`]"; " ") | gsub("@"; "@&#8203;")),
@@ -53,18 +53,18 @@ jobs:
               ]
             | "- #\(.[0]) \(.[1]) — `\(.[2])`"' "$RUNNER_TEMP/merged.json" | sort -t'#' -k2 -n)
           if [ "${#lines[@]}" -eq 0 ]; then
-            echo "nothing merged without one-way-ok between $since and $until"
+            echo "nothing merged without door:one-way between $since and $until"
             exit 0
           fi
           if [ -z "${issue:-}" ]; then
             url=$(gh issue create --repo "$REPO" --title "$TITLE" \
-              --body "Once a day, the \`digest\` job in \`.github/workflows/digest.yml\` lists here every pull request that merged without \`one-way-ok\`, with its Door and Blast line.")
+              --body "Once a day, the \`digest\` job in \`.github/workflows/digest.yml\` lists here every pull request that auto-merged (merged without \`door:one-way\`), with its Door and Blast line.")
             issue=${url##*/}
           elif [ "$state" != OPEN ]; then
             gh issue reopen "$issue" --repo "$REPO"
           fi
           {
-            echo "Merged between $since and $until without \`one-way-ok\`:"
+            echo "Auto-merged between $since and $until (no \`door:one-way\`):"
             echo
             printf '%s\n' "${lines[@]}"
             echo

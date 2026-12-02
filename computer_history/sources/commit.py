@@ -27,7 +27,6 @@ class StrayObservation(ValueError):
 class Committed:
     inserted: int
     skipped: int
-    progress_sent: bool
     progress_moved: bool
 
 
@@ -67,7 +66,7 @@ def commit_pull(
     )
     if pulled.after_commit is not None:
         pulled.after_commit()
-    return Committed(written.inserted, written.skipped, update is not None, written.progress_moved)
+    return Committed(written.inserted, written.skipped, written.progress_moved)
 
 
 class FailureKind(Enum):

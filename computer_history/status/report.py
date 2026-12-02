@@ -8,6 +8,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, TypeAlias
 
+from computer_history.classify import API_KEY_SERVICES, api_key_set
 from computer_history.host import Host, HostError
 from computer_history.sources import (
     CaptureHealth,
@@ -45,6 +46,7 @@ from computer_history.store import (
     STATUS_WINDOW,
     Gap,
     OpenedStore,
+    Profile,
     SourceCoverage,
     SourceSummary,
     StoreState,
@@ -117,10 +119,27 @@ class SavedWatchdog:
     stopped: bool = False
 
 
+class ApiKeyState(Enum):
+    SET = "set"
+    UNSET = "unset"
+    UNREADABLE = "unreadable"
+
+
+@dataclass(frozen=True)
+class ClassificationDetails:
+    """Whether this profile's Keychain entry holds the OpenRouter API key classification needs,
+    and why it could not be read when it could not."""
+
+    keychain_service: str
+    api_key: ApiKeyState
+    api_key_error: str | None = None
+
+
 @dataclass(frozen=True)
 class StatusReport:
     assessment: Assessment
     store: StoreDetails | None
+    classification: ClassificationDetails
     backups: BackupInventory
     backups_overdue: bool
     install: InstallDetails
@@ -137,6 +156,7 @@ def status_report(
     layout: Layout,
     stable_watchdog: WatchdogFile,
     spool: Path,
+    profile: Profile,
     now: datetime,
     hostname: str,
     day_start: datetime,
@@ -169,6 +189,7 @@ def status_report(
     return StatusReport(
         assessment=assessment,
         store=details,
+        classification=_classification(host, profile),
         backups=backups,
         backups_overdue=backups.overdue(now),
         install=_install(layout),
@@ -176,6 +197,15 @@ def status_report(
         agents_error=agents_error,
         watchdog=_saved_watchdog(stable_watchdog.path, saved, saved_error, now),
     )
+
+
+def _classification(host: Host, profile: Profile) -> ClassificationDetails:
+    service = API_KEY_SERVICES[profile]
+    try:
+        found = api_key_set(host, profile)
+    except HostError as exc:
+        return ClassificationDetails(service, ApiKeyState.UNREADABLE, str(exc))
+    return ClassificationDetails(service, ApiKeyState.SET if found else ApiKeyState.UNSET)
 
 
 def _store_details(

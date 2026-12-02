@@ -485,7 +485,7 @@ def test_the_door_turns_one_way_and_says_why(
 
     assert verdict.one_way
     assert reason in text
-    assert "waits for Brandon's `one-way-ok`" in text
+    assert "Auto-merge is off: Brandon merges this himself." in text
 
 
 def test_the_account_names_sides_and_quotes_lines_without_backticks_or_secrets() -> None:

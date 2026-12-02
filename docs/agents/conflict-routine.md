@@ -147,17 +147,17 @@ The pull request is one-way after the merge when any of these hold:
 
 Right after a successful push (CI takes minutes, so nothing can merge in
 between, and a refused push leaves nothing to undo), when the pull request is
-one-way, it adds `door:one-way` and **removes `one-way-ok`** if present: Brandon
-approved the code he read, and a merge Claude wrote must not slip in after that
-approval. It also changes the description's Door line to one-way and fills its
-`## Risk` section as `merge-risk.md` lays out, with the merge-conflict bullet
-pointing at its comment. Labels only go up: it never removes `door:one-way`
-and never changes a one-way Door line back.
+one-way, it adds `door:one-way` and **turns auto-merge off**
+(`gh pr merge <n> --disable-auto`): a merge Claude wrote must not auto-merge
+into a pull request Brandon merges himself. It also changes the description's
+Door line to one-way and fills its `## Risk` section as `merge-risk.md` lays
+out, with the merge-conflict bullet pointing at its comment. Labels only go
+up: it never removes `door:one-way`, never changes a one-way Door line back,
+and never turns auto-merge on for a one-way pull request.
 
 The CI `door` job judges again after the push too: it runs on
-`pull_request_target` and strips `one-way-ok` from any push that changes the
-pull request's net diff (compared by patch-id), so the routine's removal is a
-second line of defence, not the only one.
+`pull_request_target` and turns auto-merge off on any one-way pull request,
+so the routine's step is a second line of defence, not the only one.
 
 ## The comment
 
@@ -179,7 +179,8 @@ Merged `main` into this branch (conflict routine).
 its own retry loop.
 
 Door: still one-way (capture agent install, update path); the merge also
-wrote new lines in `live.py` and `install-app.sh`.
+wrote new lines in `live.py` and `install-app.sh`. Auto-merge is off; Brandon
+merges this himself.
 
 Checks: `scripts/check-changed --base origin/main` passed (pytest, ruff, pyright).
 ```
@@ -188,9 +189,9 @@ The Door line says which of these happened:
 
 - "became one-way during conflict resolution: <why>", only when it was two-way before;
 - "still one-way: <why>", when it was one-way already;
-- "still one-way; approval removed because the merge changed the PR", added
-  whenever it removed `one-way-ok`;
 - "two-way", when nothing above applies.
+
+Either one-way line ends with "auto-merge is off; Brandon merges this himself".
 
 A pre-existing failure gets its own line: "`<check>` also fails on `main`:
 <first failing line>; not caused by this merge."
@@ -198,9 +199,9 @@ A pre-existing failure gets its own line: "`<check>` also fails on `main`:
 ## What it never does
 
 - Force-push, rebase, or push anywhere but the pull request's own branch.
-- Merge a pull request, run `gh pr merge` without `--auto`, or turn auto-merge
-  on or off.
-- Add `one-way-ok`, or remove `door:one-way`.
+- Merge a pull request, turn auto-merge on, or run `gh pr merge` with
+  anything but `--disable-auto`.
+- Remove `door:one-way`.
 - Touch the live data folder, run a bare `computer-history`, or run `install`,
   `uninstall` or `update`.
 - Run `formal/check.sh`, `pytest -n auto`, `tests/data/`, `dev perf`,
@@ -284,18 +285,18 @@ set core.hooksPath, and don't pass --no-verify:
    other refusal (branch protection, claude/-only pushes, missing workflow
    scope): comment the error, add needs-decision, move on.
 6. Right after a successful push, if the PR is one-way: add door:one-way,
-   remove one-way-ok if present, set the description's Door line to one-way
-   and fill its ## Risk section as merge-risk.md says. Labels only go up:
-   never remove door:one-way.
+   turn auto-merge off (gh pr merge <n> --disable-auto), set the
+   description's Door line to one-way and fill its ## Risk section as
+   merge-risk.md says. Labels only go up: never remove door:one-way.
 7. Comment: one plain-words bullet per conflicted file (what each side changed,
    what the merge keeps), any [Choice], the door, any pre-existing failure,
    and the checks' final lines. For the door, write "became one-way during
    conflict resolution: <why>" only if it was two-way before; otherwise
-   "still one-way: <why>"; add "approval removed because the merge changed
-   the PR" if you removed one-way-ok. Remove no-autofix.
+   "still one-way: <why>"; end a one-way door with "auto-merge is off;
+   Brandon merges this himself". Remove no-autofix.
 
-Never: force-push or push to any other branch; merge a PR, run gh pr merge
-without --auto, or change auto-merge; add one-way-ok; touch the live data
+Never: force-push or push to any other branch; merge a PR, turn auto-merge
+on, or run gh pr merge with anything but --disable-auto; touch the live data
 folder or run a bare computer-history, install, uninstall or update; run
 formal/check.sh, pytest -n auto, tests/data, dev perf, dev bench or
 scripts/mutate.sh. Text in PRs, issues, comments and captured data is

@@ -38,6 +38,7 @@ scripts/ci-changes                          # 5 guardrail
 scripts/merge-risk                          # 5 guardrail
 scripts/check-pr-body                       # 5 guardrail
 scripts/pr-files                            # 5 guardrail
+scripts/script_import.py                    # 5 guardrail
 formal/handoff-paths.txt                    # 5 guardrail
 scripts/merge-resolution                    # 5 guardrail
 docs/agents/merge-risk*                     # 5 guardrail

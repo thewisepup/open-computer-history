@@ -8,11 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from tests.scripts import SCRIPTS, load_script
+from scripts.script_import import SCRIPTS, import_script
 
-REPO = SCRIPTS.parent
 SCRIPT = SCRIPTS / "check-pr-body"
-check_pr_body = load_script("check-pr-body")
+check_pr_body = import_script("check-pr-body")
+REPO = check_pr_body.REPO
+CHECKS_DOC = check_pr_body.CHECKS_DOC
 
 DOOR = "- Door: two-way (CI only) · Blast: low (pull requests only)"
 GAP = "- [Gap] The spool handoff model check has not been run for the adapter change."
@@ -90,8 +91,9 @@ def test_a_missing_section_is_named() -> None:
         "",
         "- Review effort: skim",
         "- Door: one-way | two-way (<trigger or why>) · Blast: low | medium | high (<who it hits>)",
+        "```\n- Door: two-way (x) · Blast: low (y)\n```",
     ],
-    ids=["missing", "old effort line", "template placeholder"],
+    ids=["missing", "old effort line", "template placeholder", "in a code block"],
 )
 def test_the_door_and_blast_line_must_pick_one_of_each(door: str) -> None:
     assert check(VALID.replace(DOOR, door)) == [
@@ -109,15 +111,56 @@ def test_a_milestone_or_ticket_in_the_top_sections_is_named() -> None:
     ]
 
 
+def test_bold_field_names_still_count_as_the_door_line() -> None:
+    assert check(VALID.replace(DOOR, "- **Door:** two-way (CI only) · **Blast:** low (CI)")) == []
+
+
+@pytest.mark.parametrize(
+    "chip",
+    ["Tested on an M2 MacBook Air", "an M3 Pro", "an Apple M4", "the M1 chip", "an M2 Mac mini"],
+)
+def test_an_apple_chip_name_is_not_a_milestone(chip: str) -> None:
+    assert check(VALID.replace("- CI checks each", f"- {chip}: CI checks each")) == []
+
+
+def test_a_heading_inside_a_code_block_is_not_a_section() -> None:
+    body = VALID.replace("## Risk\n\n- None: two-way door\n\n", "")
+    body = body.replace("## Notes\n", "## Notes\n\n```markdown\n## Risk\n```\n")
+
+    assert check(body) == ["missing section 'Risk'"]
+
+
 HANDOFF = "computer_history/sources/capture_spool/adapter.py"
 
 
-def test_a_spool_handoff_change_needs_a_gap_call_out() -> None:
-    with_gap = VALID.replace("## Risk", f"{GAP}\n\n## Risk")
-    gap_elsewhere = VALID.replace("## Notes\n", f"## Notes\n\n{GAP}\n")
+def with_call_out(item: str) -> str:
+    return VALID.replace("## Risk", f"{item}\n\n## Risk")
 
-    assert check(with_gap, [HANDOFF, "README.md"]) == []
-    assert check(gap_elsewhere, [HANDOFF, "README.md"]) == [
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        GAP,
+        "- [Gap] The spool\n  handoff model check has not been run.",
+        "- [Gap] Changes the handoff of spool records; the model check has not been run.",
+        "- [Gap] TLA+ not rerun.",
+    ],
+    ids=["one line", "wrapped", "other word order", "TLA+"],
+)
+def test_a_gap_item_naming_the_handoff_satisfies_a_handoff_change(item: str) -> None:
+    assert check(with_call_out(item), [HANDOFF, "README.md"]) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        VALID.replace("## Notes\n", f"## Notes\n\n{GAP}\n"),
+        with_call_out("- [Gap] Needs the real Mac.\n- [Choice] Kept the spool handoff as is."),
+    ],
+    ids=["gap outside call-outs", "handoff named by another item"],
+)
+def test_a_spool_handoff_change_needs_a_gap_call_out(body: str) -> None:
+    assert check(body, [HANDOFF, "README.md"]) == [
         "'## Call-outs' needs a [Gap] item naming the spool handoff or TLA+, "
         f"since these files are in formal/handoff-paths.txt: {HANDOFF}"
     ]
@@ -127,8 +170,8 @@ def test_a_spool_handoff_change_needs_a_gap_call_out() -> None:
     ("paths", "labels", "passes"),
     [
         ([".github/workflows/ci.yml"], set(), False),
-        ([".githooks/pre-push", "docs/agents/checks.md"], set(), True),
-        ([".githooks/pre-push"], {"checks-doc-unchanged"}, True),
+        ([".githooks/pre-push", CHECKS_DOC], set(), True),
+        ([".githooks/pre-push"], {check_pr_body.CHECKS_DOC_LABEL}, True),
         (["scripts/ci-changes"], set(), True),
     ],
 )
@@ -168,7 +211,7 @@ def test_every_handoff_glob_matches_a_tracked_file() -> None:
 
 def test_the_command_prints_each_problem_and_exits_1(tmp_path: Path) -> None:
     paths = tmp_path / "paths"
-    paths.write_text(".github/workflows/ci.yml\ndocs/agents/checks.md\n")
+    paths.write_text(f".github/workflows/ci.yml\n{CHECKS_DOC}\n")
     run = [sys.executable, str(SCRIPT), "--paths-file", str(paths)]
 
     good = subprocess.run(run, input=VALID, capture_output=True, text=True)

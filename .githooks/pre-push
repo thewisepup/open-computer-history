@@ -1,5 +1,5 @@
 #!/bin/sh
-# Refuse to push a branch that lacks origin/main as last fetched. It never fetches.
+# Refuse to push a branch that lacks origin/main as last fetched.
 base=origin/main
 if ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
   echo "pre-push: no $base in this clone, so the push isn't checked against it" >&2

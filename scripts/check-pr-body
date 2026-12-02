@@ -9,14 +9,14 @@ needs docs/agents/checks.md, unless --labels-file holds checks-doc-unchanged.
 from __future__ import annotations
 
 import argparse
-import importlib.machinery
-import importlib.util
 import re
 import sys
 from pathlib import Path
-from types import ModuleType
 
-REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from script_import import SCRIPTS, import_script  # noqa: E402
+
+REPO = SCRIPTS.parent
 PR_DOC = "docs/agents/pull-requests.md"
 HANDOFF_PATHS = "formal/handoff-paths.txt"
 CHECKS_DOC = "docs/agents/checks.md"
@@ -30,19 +30,15 @@ DOOR_LINE = re.compile(r"`(Door: [^`]+)`")
 DOOR_FIELD = re.compile(r"(\w+): ([^(]+?) \(")
 NAMED = re.compile(r"^## (.+?)[ \t]*$|^(?:<details>)?\s*<summary>(.+?)</summary>", re.MULTILINE)
 HEADING = re.compile(r"^## ", re.MULTILINE)
-NOT_PROSE = re.compile(r"<!--.*?-->|<details>.*?</details>|```.*?```|`[^`\n]*`", re.DOTALL)
-PREFIX = re.compile(r"\bM\d+\b|\b[Tt]icket \d+\b")
-HANDOFF_GAP = re.compile(r"\[Gap\].*(spool[- ]handoff|TLA\+)", re.IGNORECASE)
-
-
-def load_merge_risk() -> ModuleType:
-    loader = importlib.machinery.SourceFileLoader("merge_risk", str(REPO / "scripts/merge-risk"))
-    spec = importlib.util.spec_from_loader("merge_risk", loader)
-    assert spec is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["merge_risk"] = module
-    loader.exec_module(module)
-    return module
+FENCED = re.compile(r"^[ \t]*(```|~~~).*?(?:^[ \t]*\1[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)
+NOT_PROSE = re.compile(r"<!--.*?-->|<details>.*?</details>|`[^`\n]*`", re.DOTALL)
+PREFIX = re.compile(
+    r"(?<!Apple )\bM\d+\b(?!\s+(?:Mac|MacBook|iMac|Pro|Max|Ultra|Air|mini|chip)\b)"
+    r"|\b[Tt]icket \d+\b"
+)
+LIST_ITEM = re.compile(r"^[ \t]*[-*+] ", re.MULTILINE)
+GAP = "[Gap]"
+NAMES_THE_HANDOFF = re.compile(r"TLA\+|(?=.*\bspool)(?=.*\bhandoff)", re.IGNORECASE | re.DOTALL)
 
 
 def shape(doc: str) -> list[str]:
@@ -71,21 +67,28 @@ def door_problems(doc: str, why: str) -> list[str]:
     for field, choices in DOOR_FIELD.findall(line.group(1)):
         options = [c.strip() for c in choices.split("|")]
         filled = rf"\b{field}: (?:{'|'.join(map(re.escape, options))})\b(?!\s*\|)"
-        if not re.search(filled, why):
+        if not re.search(filled, why.replace("*", "")):
             problems.append(f"'## {WHY}' has no '{field}: {' | '.join(options)}' with one picked")
     return problems
 
 
 def handoff_globs(text: str) -> list[re.Pattern[str]]:
     globs = [line.partition("#")[0].strip() for line in text.splitlines()]
-    return [load_merge_risk().compile_glob(glob) for glob in globs if glob]
+    compile_glob = import_script("merge-risk").compile_glob
+    return [compile_glob(glob) for glob in globs if glob]
+
+
+def names_the_handoff(call_outs: str) -> bool:
+    """Whether a [Gap] item, wrapped over lines or not, names the spool handoff or TLA+."""
+    items = LIST_ITEM.split(call_outs)
+    return any(GAP in item and NAMES_THE_HANDOFF.search(item) for item in items)
 
 
 def path_problems(body: str, paths: list[str], labels: set[str]) -> list[str]:
     problems: list[str] = []
     globs = handoff_globs((REPO / HANDOFF_PATHS).read_text(encoding="utf-8"))
     handoff = [p for p in paths if any(glob.match(p) for glob in globs)]
-    if handoff and not HANDOFF_GAP.search(section(body, CALL_OUTS)):
+    if handoff and not names_the_handoff(section(body, CALL_OUTS)):
         problems.append(
             f"'## {CALL_OUTS}' needs a [Gap] item naming the spool handoff or TLA+, since these "
             f"files are in {HANDOFF_PATHS}: {', '.join(handoff)}"
@@ -101,7 +104,7 @@ def path_problems(body: str, paths: list[str], labels: set[str]) -> list[str]:
 
 def check(body: str, paths: list[str] | None, labels: set[str]) -> list[str]:
     """What is wrong with the description; paths None skips the changed-file rules."""
-    body = body.replace("\r\n", "\n")
+    body = FENCED.sub("", body.replace("\r\n", "\n"))
     doc = (REPO / PR_DOC).read_text(encoding="utf-8")
     sections = shape(doc)
     present = named(body)
@@ -118,7 +121,7 @@ def check(body: str, paths: list[str] | None, labels: set[str]) -> list[str]:
     return problems
 
 
-def lines(path: Path) -> list[str]:
+def read_nonblank_lines(path: Path) -> list[str]:
     return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
@@ -128,8 +131,8 @@ def main() -> int:
     parser.add_argument("--labels-file", type=Path, help="the labels, one per line")
     args = parser.parse_args()
 
-    paths = lines(args.paths_file) if args.paths_file else None
-    labels = set(lines(args.labels_file)) if args.labels_file else set()
+    paths = read_nonblank_lines(args.paths_file) if args.paths_file else None
+    labels = set(read_nonblank_lines(args.labels_file)) if args.labels_file else set()
     if paths is None:
         print("check-pr-body: no changed paths, so only the shape is checked", file=sys.stderr)
     problems = check(sys.stdin.read(), paths, labels)

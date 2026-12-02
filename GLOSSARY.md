@@ -138,6 +138,10 @@ _Avoid_: Health, state, level
 How long a watchdog subject may stay silent before its silence is a problem, set per subject in the agent's config file.
 _Avoid_: Timeout, limit, baseline
 
+**Watchdog state**:
+`watchdog.json` beside the database, which each watchdog run rewrites while it holds the lock beside it: the run's findings, which problems it notified and when, its ActivityWatch reopens, and when it has watched since. `status` reads the stable install's copy and never writes one. An unreadable file starts the next run afresh.
+_Avoid_: Watchdog log, watchdog cache
+
 **Dev snapshot**:
 A copy of the live database taken into dev's database by `dev snapshot`, read-only and while the stable backend keeps writing; the one read of live data dev is allowed. It never includes the spool or screenshots.
 _Avoid_: Dump, export, clone

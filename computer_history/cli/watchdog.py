@@ -14,11 +14,10 @@ from computer_history.sources.capture_spool import agent_config_path
 from computer_history.store import Purpose, StoreState, open_store
 from computer_history.watchdog import (
     REOPEN_LIMIT,
+    WatchdogFile,
     WatchdogRun,
     WatchPaths,
     watch_once,
-    watchdog_lock_path,
-    watchdog_state_path,
 )
 
 
@@ -28,8 +27,7 @@ def cmd_watchdog(args: argparse.Namespace) -> int:
         spool=resolve_spool_path(args.spool_path, db_path, args.profile),
         health=HealthFile.beside(db_path),
         config=agent_config_path(db_path),
-        state=watchdog_state_path(db_path),
-        lock=watchdog_lock_path(db_path),
+        state=WatchdogFile.beside(db_path),
     )
     now = formatting.utc_now()
     client = AWClient(args.aw_url, timeout=AW_CHECK_TIMEOUT_SECONDS)

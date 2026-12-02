@@ -1,3 +1,5 @@
+"""Import a file under scripts/, which has no .py suffix, as a module."""
+
 from __future__ import annotations
 
 import importlib.machinery
@@ -6,11 +8,11 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+SCRIPTS = Path(__file__).resolve().parent
 
 
-def load_script(name: str) -> ModuleType:
-    """Import scripts/<name>, which has no .py suffix, as a module named with underscores."""
+def import_script(name: str) -> ModuleType:
+    """scripts/<name> as a module named with underscores for dashes."""
     module_name = name.replace("-", "_")
     loader = importlib.machinery.SourceFileLoader(module_name, str(SCRIPTS / name))
     spec = importlib.util.spec_from_loader(module_name, loader)

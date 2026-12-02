@@ -35,6 +35,9 @@ tests/conftest.py                           # 5 guardrail
 .github/workflows/**                        # 5 guardrail
 scripts/ci-changes                          # 5 guardrail
 scripts/merge-risk                          # 5 guardrail
+scripts/check-pr-body                       # 5 guardrail
+scripts/pr-files                            # 5 guardrail
+formal/handoff-paths.txt                    # 5 guardrail
 docs/agents/merge-risk*                     # 5 guardrail
 deleted tests/**                            # 5 guardrail
 

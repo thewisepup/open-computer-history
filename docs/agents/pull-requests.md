@@ -3,7 +3,8 @@
 Every pull request description follows this shape. The reader skims the top
 five sections to decide how hard to look and flag anything wrong, then opens
 the collapsed sections for detail. Write in plain bullets for a reviewer who
-has not seen the work.
+has not seen the work. The `pr-body` check (`docs/agents/checks.md`) fails a
+description that drops a section or the Door and Blast line.
 
 ## Writing rules
 

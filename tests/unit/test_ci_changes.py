@@ -53,6 +53,18 @@ def reaches(*paths: str) -> dict[str, bool]:
             False,
             False,
         ),
+        (
+            (
+                "scripts/check-pr-body",
+                "formal/handoff-paths.txt",
+                ".github/workflows/pr-body.yml",
+                "tests/unit/test_check_pr_body.py",
+            ),
+            True,
+            False,
+            False,
+        ),
+        (("scripts/pr-files",), True, True, True),
         (("pyproject.toml",), True, True, False),
         (("somewhere/new.py",), True, True, False),
         ((), True, True, True),

@@ -5,20 +5,22 @@ earliest stage it fits; move it later when it outgrows that stage.
 
 | Stage | Runs | Budget | Holds |
 |---|---|---|---|
-| Pre-commit hook (`.githooks/pre-commit`) | on every commit, on your machine | seconds; nothing enforces it. A slow unit test is made faster; a test that builds a dataset goes in `tests/data/` | gitleaks on the staged changes, ruff check and format, `pytest -n auto tests/unit` (four workers off CI, capped in `tests/conftest.py`), pyright. It refuses to run while `core.hooksPath` is absolute. Beside it, `.githooks/commit-msg` refuses a ticket or milestone prefix on the subject |
+| Pre-commit hook (`.githooks/pre-commit`) | on every commit, on your machine | seconds; nothing enforces it. A slow unit test is made faster; a test that builds a dataset goes in `tests/data/` | gitleaks on the staged changes, ruff check and format, `pytest -n auto tests/unit` (four workers off CI, capped in `tests/conftest.py`), pyright. It refuses to run while `core.hooksPath` is absolute. Beside it, `.githooks/commit-msg` refuses a ticket or milestone prefix on the subject, and `.githooks/pre-push` refuses to push a branch that lacks `origin/main` as last fetched (it never fetches; a clone without `origin/main` pushes with a warning) |
 | Pull request CI (`.github/workflows/ci.yml`) | on every pull request and push to `main` | about 20 min per job | `lint`: ruff check and ruff format --check. `unit`: `pytest -n auto tests/unit`, with its temporary files on tmpfs (`/dev/shm`). `data`: `pytest -n auto --dist worksteal tests/data`, one pytest-xdist worker per core. `poc`: a placeholder that only reports success, since the POC is deleted (see below the table). `secrets`: gitleaks on the history. `typecheck`: pyright (`computer_history` strict, `tests` standard). `changes`: decides which of the others a pull request's diff reaches (see below). `macos-capture-agent-tests`: the Swift tests and a release build of the app bundle, signed ad hoc. `macos-capture-agent-e2e`: the end-to-end check through the real agent |
 
 `main` requires `lint`, `unit`, `data`, `secrets`, `macos-capture-agent-tests` and `macos-capture-agent-e2e` to pass before a merge.
 The branch ruleset still requires `poc` too, and so does the release gate of a stable install from before the POC's deletion: the placeholder stays until the stable install has updated past that commit and the ruleset no longer requires it.
 `typecheck` and `door` are required on pull requests too; the release gate leaves them out.
+`pr-body` is not required yet: Brandon adds it to the ruleset after a week of clean runs.
 Push to `main` reruns pull request CI; there is no separate main-only stage.
 `scripts/check-changed` (AGENTS.md, "Setup and checks") is a helper for
 while you work, not a stage: it gates nothing.
 
 ## Skipping what a pull request can't reach
 
-On a pull request, the `changes` job feeds the diff's paths to
-`scripts/ci-changes`, and each job runs only if some path can reach it.
+On a pull request, the `changes` job lists the diff's paths with
+`scripts/pr-files` and feeds them to `scripts/ci-changes`, and each job runs
+only if some path can reach it.
 Every push to `main` runs every job, so the release gate always sees a full
 run, and a wrong skip shows up on `main` before `install` or `update` takes
 that commit.
@@ -27,9 +29,11 @@ that commit.
 |---|---|
 | `lint`, `unit`, `data`, `poc`, `typecheck` | Markdown or an image, except the docs a test reads (`READ_BY_TESTS`: `docs/DESIGN.md`, `docs/agents/checks.md`) |
 | `macos-capture-agent-e2e` | Markdown or an image (test-read docs included), or off the agent -> spool -> ingest -> signals -> status path (`OFF_THE_E2E_PATH`: CLI commands the e2e never runs, `tests/unit/`, most of `tests/data/`, `.claude/`, `formal/`, ...). `stable/`, `host/` and `watchdog/` stay on it: the e2e is the one run of the real host adapter |
-| `macos-capture-agent-tests` | outside `capture-agent/` and `fixtures/spool/`, and neither `ci.yml` nor `scripts/ci-changes` |
+| `macos-capture-agent-tests` | outside `capture-agent/` and `fixtures/spool/`, and none of `ci.yml`, `scripts/ci-changes` and `scripts/pr-files` |
 
-`secrets` always runs. A skipped job counts as passed for the merge rule.
+`secrets` always runs, and so do `door` and `pr-body`, each in its own
+workflow that `scripts/ci-changes` never reaches. A skipped job counts as
+passed for the merge rule.
 The lists name what is known not to matter, so a new path runs everything
 until someone adds it. A diff that can't be read, or a `changes` job that
 fails, runs everything too. `tests/unit/test_ci_changes.py` pins the rules and
@@ -60,6 +64,29 @@ Its token reads the repository and writes pull requests, nothing more. It runs i
 workflow, so a label or a description edit doesn't rerun or cancel CI. A
 label the job adds itself starts no new run, since GitHub doesn't run
 workflows for its own token's events.
+
+## The pull request description
+
+`.github/workflows/pr-body.yml` runs one job, `pr-body`, on every pull
+request event that can change its answer: opened, pushed to, reopened,
+edited, and a label added or removed. It reads the description and labels
+from the API into files, never into the shell, lists the changed paths with
+`scripts/pr-files`, and runs `scripts/check-pr-body`, which fails, one line
+per problem, when:
+
+- a section of the shape in `docs/agents/pull-requests.md` is missing, or
+  the Why section lacks a Door and Blast line with one value picked for each;
+- one of the top five sections names a milestone or ticket (`M4`,
+  `ticket 3`) outside code and collapsed evidence;
+- a changed file matches `formal/handoff-paths.txt` and Call-outs has no
+  `[Gap]` naming the spool handoff or TLA+;
+- a file under `.github/workflows/` or `.githooks/` changed without this doc
+  (H5), unless the pull request carries the `checks-doc-unchanged` label.
+
+When the paths can't be listed, it checks the description alone. It runs
+its own workflow, like `door`, so a description edit doesn't rerun or cancel
+CI. Its token only reads. `scripts/check-pr-body --paths-file <file>
+--labels-file <file> < body.md` runs it locally.
 
 ## Merge conflicts
 

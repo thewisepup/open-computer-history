@@ -12,9 +12,9 @@ from computer_history.store.backup import (
     DatabaseCopy,
     DatabaseExists,
     DatabaseInUse,
-    IntegrityCheckFailed,
     backup_database,
     restore_database,
+    snapshot_database,
 )
 from computer_history.store.contents import content_digest
 from computer_history.store.db import (
@@ -64,6 +64,7 @@ from computer_history.store.screenshots import (
 from computer_history.store.signals import (
     Projector,
     RebuildAborted,
+    RebuildDatabaseError,
     RebuildResult,
     Signal,
     UnclaimedSource,
@@ -101,7 +102,6 @@ __all__ = [
     "DatabaseInUse",
     "Gap",
     "InsertResult",
-    "IntegrityCheckFailed",
     "LiveDatabaseRefused",
     "Migration",
     "Observation",
@@ -112,6 +112,7 @@ __all__ = [
     "Projector",
     "Purpose",
     "RebuildAborted",
+    "RebuildDatabaseError",
     "RebuildResult",
     "RunningCode",
     "Signal",
@@ -150,6 +151,7 @@ __all__ = [
     "schema_version",
     "screenshot_totals",
     "sidecars",
+    "snapshot_database",
     "source_summary",
     "spool_hold_path",
     "status_reads",

@@ -11,7 +11,7 @@ _URL_CONTROL_CHARS = dict.fromkeys([*range(0x20), 0x7F])
 def clean_text(value: object, limit: int = MAX_TEXT_LENGTH) -> str | None:
     if not isinstance(value, str):
         return None
-    return " ".join(_scrub(value).split())[:limit] or None
+    return " ".join(_replace_lone_surrogates(value).split())[:limit] or None
 
 
 def clean_url(value: str | None) -> str | None:
@@ -38,9 +38,8 @@ def extract_domain(url: str | None) -> str | None:
 
 
 def _sanitize_url(value: str) -> str:
-    return _scrub(value).translate(_URL_CONTROL_CHARS).strip(" ")
+    return _replace_lone_surrogates(value).translate(_URL_CONTROL_CHARS).strip(" ")
 
 
-def _scrub(value: str) -> str:
-    # Replace lone surrogates, which SQLite cannot store.
+def _replace_lone_surrogates(value: str) -> str:
     return value.encode("utf-8", "replace").decode("utf-8")

@@ -24,6 +24,7 @@ from computer_history.cli.rebuild import cmd_rebuild_signals
 from computer_history.cli.status import cmd_status
 from computer_history.cli.update import cmd_rollback, cmd_update
 from computer_history.cli.watchdog import cmd_watchdog
+from computer_history.failures import CommandFailed
 from computer_history.host import Host, LiveHost
 from computer_history.logs import LEVEL_NAMES, configure, resolve_level, resolve_log_dir
 from computer_history.sources import POLL_INTERVAL_SECONDS
@@ -444,9 +445,18 @@ def main(
         return 1
     except LiveDatabaseRefused as exc:
         return _refused(exc)
+    except CommandFailed as exc:
+        print(f"{_command_name(args)} failed: {exc.message}", file=sys.stderr)
+        return exc.exit_code
     except Exception:
         log.critical("command crashed", exc_info=True)
         return 1
+
+
+def _command_name(args: argparse.Namespace) -> str:
+    if args.command == "dev":
+        return f"dev {args.dev_command}"
+    return args.command
 
 
 def _changes_the_install(args: argparse.Namespace, command: Command) -> bool:

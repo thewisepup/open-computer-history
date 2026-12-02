@@ -30,6 +30,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/merge-risk
+            scripts/script_import.py
             scripts/waiting-on-you
           sparse-checkout-cone-mode: false
       - name: Find the digest issue, creating it the first time

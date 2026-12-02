@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime
 from enum import Enum
 from pathlib import Path
 
+from computer_history.failures import CommandFailed
 from computer_history.host import Host
 from computer_history.stable.launch_agents import BACKEND, DAILY_BACKUP, WATCHDOG, LaunchAgent
 from computer_history.stable.layout import NOTHING_CHANGED, Layout
@@ -38,11 +39,11 @@ COPY_FAILURES = (OSError, sqlite3.Error, RuntimeError)
 STOPPED_FOR_RESTORE = (DAILY_BACKUP, WATCHDOG, BACKEND)
 
 
-class BackupFailed(Exception):
+class BackupFailed(CommandFailed):
     pass
 
 
-class RestoreFailed(Exception):
+class RestoreFailed(CommandFailed):
     pass
 
 

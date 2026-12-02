@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.scripts import SCRIPTS, load_script
+from scripts.script_import import SCRIPTS, import_script
 
-waiting_on_you = load_script("waiting-on-you")
+waiting_on_you = import_script("waiting-on-you")
 NOW = datetime(2026, 12, 10, 14, 17, tzinfo=UTC)
 INTRO = "Once a day, the digest job comments here."
 

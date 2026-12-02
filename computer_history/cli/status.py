@@ -72,7 +72,7 @@ from computer_history.store import (
     default_db_path,
     open_store,
 )
-from computer_history.watchdog import REOPEN_LIMIT, Finding, Reason, watchdog_state_path
+from computer_history.watchdog import REOPEN_LIMIT, Finding, Reason, WatchdogFile
 
 MAX_GAPS_SHOWN = 10
 LIVE_CHECKS_TITLE = "Watchdog checks (run now, nothing notified):"
@@ -91,7 +91,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             client,
             args.host,
             layout=stable_layout(),
-            stable_state=watchdog_state_path(default_db_path(Profile.STABLE)),
+            stable_watchdog=WatchdogFile.beside(default_db_path(Profile.STABLE)),
             spool=spool_path,
             now=now,
             hostname=gethostname(),

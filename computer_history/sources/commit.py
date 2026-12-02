@@ -66,7 +66,7 @@ def commit_pull(
 
 class FailureKind(Enum):
     SOURCE = "source"
-    DATABASE_BUSY = "database busy"  # the database is locked by another connection
+    DATABASE_BUSY = "database busy"
     DATABASE = "database"
     ADAPTER = "adapter"
     UNEXPECTED = "unexpected"

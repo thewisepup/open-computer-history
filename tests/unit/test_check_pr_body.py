@@ -8,13 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from tests.scripts import SCRIPTS, load_script
+from scripts.script_import import SCRIPTS, import_script
 
-REPO = SCRIPTS.parent
 SCRIPT = SCRIPTS / "check-pr-body"
-check_pr_body = load_script("check-pr-body")
+check_pr_body = import_script("check-pr-body")
+REPO = check_pr_body.REPO
+CHECKS_DOC = check_pr_body.CHECKS_DOC
 
-TWO_WAY = "✅ **Two-way, merges itself.** Blast: low (pull requests only)"
+TWO_WAY = "\u2705 **Two-way, merges itself.** Blast: low (pull requests only)"
 GAP = "- [Gap] The spool handoff model check has not been run for the adapter change."
 VALID = f"""{TWO_WAY}
 
@@ -71,13 +72,14 @@ ONE_WAY_BOX = """<!-- the template's note -->
 > - **If wrong:** a pull request waits on a check for no reason.
 > - **My call:** approve — the tests cover every shape.
 > - **Undo:** revert; nothing is left behind.
-> - ✅ the unit tests pass
+> - \u2705 the unit tests pass
 > - **Approve:** add `one-way-ok`
 """
 NO_BOX = (
     "the description must open with the decision box or the two-way line, "
     "before '## What this does'"
 )
+WHO = "the two-way line has no 'Blast: low | medium | high (<who>)'"
 
 
 def check(body: str, paths: list[str] | None = None, labels: set[str] | None = None) -> list[str]:
@@ -101,25 +103,26 @@ def test_a_missing_section_is_named() -> None:
     [
         ("", NO_BOX),
         ("- Door: two-way (CI only) · Blast: low (pull requests only)", NO_BOX),
-        (
-            "✅ **Two-way, merges itself.** Blast: low | medium | high (<who it hits>)",
-            "the two-way line has no 'Blast: low | medium | high (<who>)'",
-        ),
-        (
-            "✅ **Two-way, merges itself.** Blast: low",
-            "the two-way line has no 'Blast: low | medium | high (<who>)'",
-        ),
-        (
-            "✅ **Two-way, merges itself.** Blast: low (<who it hits>)",
-            "the two-way line has no 'Blast: low | medium | high (<who>)'",
-        ),
+        ("```\n" + TWO_WAY + "\n```", NO_BOX),
+        ("\u2705 **Two-way, merges itself.** Blast: low | medium | high (<who it hits>)", WHO),
+        ("\u2705 **Two-way, merges itself.** Blast: low", WHO),
+        ("\u2705 **Two-way, merges itself.** Blast: low (<who it hits>)", WHO),
+        ("\u2705 **Two-way, merges itself.** **Blast:** low (CI)", None),
     ],
-    ids=["missing", "old door line", "template placeholder", "no who", "who placeholder"],
+    ids=[
+        "missing",
+        "old door line",
+        "in a code block",
+        "template placeholder",
+        "no who",
+        "who placeholder",
+        "bold blast",
+    ],
 )
 def test_the_two_way_line_must_open_the_description_with_a_blast_picked(
-    top: str, problem: str
+    top: str, problem: str | None
 ) -> None:
-    assert check(VALID.replace(TWO_WAY, top)) == [problem]
+    assert check(VALID.replace(TWO_WAY, top)) == ([] if problem is None else [problem])
 
 
 def test_a_box_below_the_top_does_not_count() -> None:
@@ -154,15 +157,52 @@ def test_a_milestone_or_ticket_in_the_top_sections_is_named(body: str, where: st
     ]
 
 
+@pytest.mark.parametrize(
+    "chip",
+    ["Tested on an M2 MacBook Air", "an M3 Pro", "an Apple M4", "the M1 chip", "an M2 Mac mini"],
+)
+def test_an_apple_chip_name_is_not_a_milestone(chip: str) -> None:
+    assert check(VALID.replace("- CI checks each", f"- {chip}: CI checks each")) == []
+
+
+def test_a_heading_inside_a_code_block_is_not_a_section() -> None:
+    body = VALID.replace("## Call-outs\n\n- [Choice] The check is structural only.\n\n", "")
+    body = body.replace("## Notes\n", "## Notes\n\n```markdown\n## Call-outs\n```\n")
+
+    assert check(body) == ["missing section 'Call-outs'"]
+
+
 HANDOFF = "computer_history/sources/capture_spool/adapter.py"
 
 
-def test_a_spool_handoff_change_needs_a_gap_call_out() -> None:
-    with_gap = VALID.replace("## Testing", f"{GAP}\n\n## Testing")
-    gap_elsewhere = VALID.replace("## Notes\n", f"## Notes\n\n{GAP}\n")
+def with_call_out(item: str) -> str:
+    return VALID.replace("## Testing", f"{item}\n\n## Testing")
 
-    assert check(with_gap, [HANDOFF, "README.md"]) == []
-    assert check(gap_elsewhere, [HANDOFF, "README.md"]) == [
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        GAP,
+        "- [Gap] The spool\n  handoff model check has not been run.",
+        "- [Gap] Changes the handoff of spool records; the model check has not been run.",
+        "- [Gap] TLA+ not rerun.",
+    ],
+    ids=["one line", "wrapped", "other word order", "TLA+"],
+)
+def test_a_gap_item_naming_the_handoff_satisfies_a_handoff_change(item: str) -> None:
+    assert check(with_call_out(item), [HANDOFF, "README.md"]) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        VALID.replace("## Notes\n", f"## Notes\n\n{GAP}\n"),
+        with_call_out("- [Gap] Needs the real Mac.\n- [Choice] Kept the spool handoff as is."),
+    ],
+    ids=["gap outside call-outs", "handoff named by another item"],
+)
+def test_a_spool_handoff_change_needs_a_gap_call_out(body: str) -> None:
+    assert check(body, [HANDOFF, "README.md"]) == [
         "'## Call-outs' needs a [Gap] item naming the spool handoff or TLA+, "
         f"since these files are in formal/handoff-paths.txt: {HANDOFF}"
     ]
@@ -172,8 +212,8 @@ def test_a_spool_handoff_change_needs_a_gap_call_out() -> None:
     ("paths", "labels", "passes"),
     [
         ([".github/workflows/ci.yml"], set(), False),
-        ([".githooks/pre-push", "docs/agents/checks.md"], set(), True),
-        ([".githooks/pre-push"], {"checks-doc-unchanged"}, True),
+        ([".githooks/pre-push", CHECKS_DOC], set(), True),
+        ([".githooks/pre-push"], {check_pr_body.CHECKS_DOC_LABEL}, True),
         (["scripts/ci-changes"], set(), True),
     ],
 )
@@ -213,7 +253,7 @@ def test_every_handoff_glob_matches_a_tracked_file() -> None:
 
 def test_the_command_prints_each_problem_and_exits_1(tmp_path: Path) -> None:
     paths = tmp_path / "paths"
-    paths.write_text(".github/workflows/ci.yml\ndocs/agents/checks.md\n")
+    paths.write_text(f".github/workflows/ci.yml\n{CHECKS_DOC}\n")
     run = [sys.executable, str(SCRIPT), "--paths-file", str(paths)]
 
     good = subprocess.run(run, input=VALID, capture_output=True, text=True)

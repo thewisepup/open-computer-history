@@ -11,18 +11,16 @@ stays listed; a hidden marker in the body remembers whom it mentioned.
 from __future__ import annotations
 
 import argparse
-import functools
-import importlib.machinery
-import importlib.util
 import json
 import re
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from types import ModuleType
 
-REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from script_import import import_script  # noqa: E402
+
 HEADING = "## Waiting on you"
 START = "<!-- waiting-on-you:start -->"
 END = "<!-- waiting-on-you:end -->"
@@ -48,17 +46,6 @@ class Waiting:
     overdue: bool
 
 
-@functools.cache
-def load_merge_risk() -> ModuleType:
-    loader = importlib.machinery.SourceFileLoader("merge_risk", str(REPO / "scripts/merge-risk"))
-    spec = importlib.util.spec_from_loader("merge_risk", loader)
-    assert spec is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["merge_risk"] = module
-    loader.exec_module(module)
-    return module
-
-
 def tidy(text: str) -> str:
     """Untrusted pull request text made safe to quote in one line: no markup, mentions or links."""
     text = " ".join(UNSAFE.sub(" ", text).split()).replace("@", "@\u200b")
@@ -66,7 +53,7 @@ def tidy(text: str) -> str:
 
 
 def waiting(pr: dict[str, object], now: datetime) -> Waiting:
-    merge_risk = load_merge_risk()
+    merge_risk = import_script("merge-risk")
     box = merge_risk.decision_box(str(pr.get("body") or ""))
     items: list[tuple[str, str]] = merge_risk.box_items(box) if box and box.one_way else []
     decide = next((value for label, value in items if label == "Decide"), "")

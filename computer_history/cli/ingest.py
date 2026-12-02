@@ -10,6 +10,7 @@ from computer_history.cli import formatting
 from computer_history.cli.db import db_busy_hint, store_unavailable
 from computer_history.cli.sources import source_failed, unavailable_on
 from computer_history.host import Host, HostError
+from computer_history.logs import fields
 from computer_history.sources import (
     POLL_INTERVAL_SECONDS,
     ActivityWatch,
@@ -48,12 +49,12 @@ def cmd_ingest(args: argparse.Namespace) -> int:
             streak = FailureStreak(HealthFile.beside(db_path), notify=partial(_notify, args.host))
             log.info(
                 "watching (Ctrl-C to stop)",
-                extra={
-                    "aw_url": args.aw_url,
-                    "spool": str(spool_path),
-                    "db": str(db_path),
-                    "interval_s": POLL_INTERVAL_SECONDS,
-                },
+                extra=fields(
+                    aw_url=args.aw_url,
+                    spool=str(spool_path),
+                    db=str(db_path),
+                    interval_s=POLL_INTERVAL_SECONDS,
+                ),
             )
             if hold.active:
                 log.info("spool files are kept until a cycle is ok (%s is there)", hold.path)
@@ -80,7 +81,7 @@ def _notify(host: Host, alert: StreakAlert) -> None:
     try:
         host.notify(alert.message)
     except HostError as exc:
-        log.warning("notification not shown", extra={"error": str(exc)})
+        log.warning("notification not shown", extra=fields(error=str(exc)))
 
 
 def cycle_line(summary: CycleSummary) -> str:

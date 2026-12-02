@@ -17,10 +17,14 @@ from computer_history.logs import (
     LOG_BACKUPS,
     LOG_FILE_NAME,
     LOG_LEVEL_ENV_VAR,
+    SHOWN_FIELD,
+    Fields,
     JsonFormatter,
+    Outcome,
     SharedRotatingFileHandler,
     configure,
     escape,
+    fields,
     log_files,
     text_line,
 )
@@ -266,3 +270,20 @@ def test_a_log_file_that_fails_later_warns_once_not_per_record(
 def test_every_level_the_flag_accepts_can_be_filtered_on() -> None:
     assert list(LEVELS) == [name.lower() for name in LEVEL_NAMES]
     assert LEVELS["critical"] == logging.CRITICAL
+
+
+def test_no_field_name_clashes_with_a_log_record_attribute() -> None:
+    reserved = set(vars(logging.makeLogRecord({}))) | {"message", "asctime", "run", "cmd"}
+    assert not set(Fields.__annotations__) & reserved
+
+
+def test_the_shown_field_is_the_name_the_console_filter_reads() -> None:
+    assert SHOWN_FIELD in Fields.__annotations__
+
+
+def test_fields_writes_an_enum_as_its_value_and_passes_the_rest_through() -> None:
+    assert fields(outcome=Outcome.ABORTED, duration_ms=12, stream=None) == {
+        "outcome": "aborted",
+        "duration_ms": 12,
+        "stream": None,
+    }

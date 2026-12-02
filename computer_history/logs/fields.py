@@ -58,4 +58,5 @@ class Fields(TypedDict, total=False):
 
 
 def fields(**kw: Unpack[Fields]) -> dict[str, object]:
+    """A record's extra= dict from typed keywords, an Enum written as its value."""
     return {key: value.value if isinstance(value, Enum) else value for key, value in kw.items()}

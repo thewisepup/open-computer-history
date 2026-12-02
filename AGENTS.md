@@ -44,6 +44,8 @@ summaries.
   says when to run it and which tests to keep.
 - `CODING_STANDARDS.md` — the review checklist the standards reviewer
   enforces.
+- `docs/agents/conflict-routine.md` — the hourly cloud routine that merges
+  `main` into conflicting pull requests the CI fixer gave up on, and its prompt.
 
 ## Setup and checks
 

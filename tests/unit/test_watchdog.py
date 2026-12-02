@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from cli_output import STATUS, UNREACHABLE_AW, RunCli, section
@@ -49,10 +50,17 @@ class WatchedAW(FakeAW):
         super().__init__(buckets)
         self.missing: set[str] = set()
 
-    def get_events(self, bucket_id: str, **query: object) -> list[dict[str, object]]:
+    def get_events(
+        self,
+        bucket_id: str,
+        *,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        limit: int = -1,
+    ) -> list[dict[str, Any]]:
         if bucket_id in self.missing:
             raise AWError(f"ActivityWatch answered 404 for {bucket_id}")
-        return super().get_events(bucket_id, **query)  # type: ignore[arg-type]
+        return super().get_events(bucket_id, start=start, end=end, limit=limit)
 
 
 class Mac:

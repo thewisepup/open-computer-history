@@ -5,6 +5,7 @@ import json
 import os
 import signal
 from pathlib import Path
+from typing import Unpack
 
 import pytest
 from cli_output import STATUS, UNREACHABLE_AW, RunCli, section
@@ -13,6 +14,7 @@ from fake_aw import FakeAW
 from fake_host import (
     BackendStart,
     FakeHost,
+    FakeHostOptions,
     completes_a_cycle,
     crashes,
     gate_runs,
@@ -208,7 +210,7 @@ def test_update_ignores_the_checks_outside_the_release_gate(run: RunCli, layout:
     ids=["build fails", "smoke fails", "offline"],
 )
 def test_an_update_that_fails_before_switching_changes_nothing(
-    run: RunCli, layout: Layout, host_options: dict[str, object]
+    run: RunCli, layout: Layout, host_options: FakeHostOptions
 ) -> None:
     host = updating(layout, **host_options)
     before = install_state(layout)
@@ -758,8 +760,8 @@ def test_an_interrupt_during_the_pre_update_backup_changes_nothing_and_restarts_
 class InterruptedFallback(FakeHost):
     """A host whose second start of the backend, the fallback's, arrives with a Ctrl-C."""
 
-    def __init__(self, **options: object) -> None:
-        super().__init__(**options)  # type: ignore[arg-type]
+    def __init__(self, **options: Unpack[FakeHostOptions]) -> None:
+        super().__init__(**options)
         self.backend_loads = 0
 
     def load(self, plist: Path) -> None:

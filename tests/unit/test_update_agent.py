@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from cli_output import RunCli
-from fake_host import agent_built_from, completes_a_cycle, lay_out_agent
+from fake_host import FakeHostOptions, agent_built_from, completes_a_cycle, lay_out_agent
 from stable_updates import (
     NEWER,
     OLDER,
@@ -147,7 +147,7 @@ def test_an_agent_that_cannot_be_built_stops_the_update_before_anything_changes(
     run: RunCli,
     layout: Layout,
     installed: str | None,
-    host_options: dict[str, object],
+    host_options: FakeHostOptions,
     error: str,
 ) -> None:
     if installed is not None:

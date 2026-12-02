@@ -58,7 +58,8 @@ Review findings ratchet into rules:
   (`STABILITY_MARGIN_SECONDS`, `CAPTURE_TOLERANCE`), never as an adjective.
 - **S11** A name joins a package's `__all__` only when code outside its
   module uses it (tests count); a helper only its own module calls stays
-  `_private` (`_within` in `store/paths.py`).
+  `_private` (`_within` in `store/paths.py`). **[checked]** in part: every
+  name in a package `__init__.py`'s `__all__` is imported somewhere else.
 - **S12** A change to what a module handles updates its line in the package's
   flow diagram in the same commit.
 
@@ -102,6 +103,9 @@ Review findings ratchet into rules:
   set once, where it becomes known. A test alone is not a second caller. The
   exceptions are the I/O edges A4 injects and a deliberate seam that makes a
   test deterministic (a clock, a chunk or batch size).
+- **A15** **[checked]** Only `host/` starts processes (`subprocess`,
+  `os.system` and the like), so `tests/fake_host.py` stands in for every
+  `launchctl`, `codesign` and notification call.
 
 ## Logging
 
@@ -158,8 +162,6 @@ Review findings ratchet into rules:
 
 ## Hygiene
 
-- **H1** A rename gets its own commit with minimal content changes, so git's
-  rename detection keeps the file's history.
 - **H2** Re-exports keep callers and tests untouched; tests monkeypatch the
   submodule that owns the name.
 - **H3** A package's `__init__.py` diagram is its module map (H16).
@@ -179,7 +181,8 @@ Review findings ratchet into rules:
   table or timeline field lands with synthetic coverage in the same change (a
   renderer, generated rows, a rendered or manifest effect), or with an
   exemption in that test giving the reason.
-- **H9** Each CLI command has one section in `computer_history/cli/README.md`:
+- **H9** **[checked]** in part: each CLI command has one section in
+  `computer_history/cli/README.md` (`dev` subcommands as `## dev <name>`):
   its invocation, one happy-path example and one non-obvious case (an error,
   an empty result, or a flag that changes behaviour). A change to a command
   updates that section in the same commit only when its invocation or examples

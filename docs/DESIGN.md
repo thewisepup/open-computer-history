@@ -270,6 +270,10 @@ ingest_progress (
   settled_until TEXT,              -- UTC; the source's data is complete up to here
   advanced_at   TEXT NOT NULL      -- when progress last moved
 )
+observation_lengths (
+  source          TEXT PRIMARY KEY,
+  longest_seconds INTEGER          -- at least the source's longest observation; NULL = unknown
+)
 classification_runs (id, started_at, finished_at, range, model, status, error)
 ```
 
@@ -282,6 +286,11 @@ classification_runs (id, started_at, finished_at, range, model, status, error)
   has none (backfill's last chunk). Status's freshness and gap window and
   backfill planning read `settled_until`; nothing outside the source's
   adapter decodes `position`.
+
+- **The longest observation bounds reads from below.** `insert_observations`
+  raises a source's `longest_seconds` in the batch's transaction, and the
+  status reads of a window start their index range that far before it, so
+  their cost follows the window rather than all of history.
 
 - Two separate frontiers on purpose: ingestion and classified time move
   independently; a blocks-derived watermark would re-classify fully-AFK

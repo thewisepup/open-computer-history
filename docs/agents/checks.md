@@ -54,8 +54,9 @@ label added or removed. What it holds and why is in
   is the check's result.
 - It adds labels, removes only `one-way-ok`, and comments, through a token
   that reads the repository and writes pull requests, nothing more.
-- Runs for one pull request queue rather than cancel each other. It runs in
-  its own workflow, so a label or a description edit doesn't rerun or cancel
+- Runs for one pull request queue rather than cancel each other, in two
+  groups: the run that records `one-way-ok` and every other run, so a later
+  event can't drop a waiting record run. It runs in its own workflow, so a label or a description edit doesn't rerun or cancel
   CI, and a label the job adds itself starts no new run, since GitHub doesn't
   run workflows for its own token's events.
 - A change to `door.yml` or the script takes effect only once it is on

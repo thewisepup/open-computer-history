@@ -17,12 +17,13 @@ ONE_WAY_LABEL = "door:one-way"
 APPROVED_LABEL = "one-way-ok"
 DELETED = "deleted "
 TAG = re.compile(r"([1-7]) (\S.*)")
-RISK_HEADING = re.compile(r"^## Risk[ \t]*$", re.MULTILINE)
-NEXT_HEADING = re.compile(r"^## ", re.MULTILINE)
+RISK_HEADING = re.compile(r"## Risk[ \t]*")
+FENCE = re.compile(r"\s*(```|~~~)")
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-BULLET = re.compile(r"^\s*(?:[-*](?=\s|$)\s*)?(?:\[[ x]\]\s*)?")
+BULLET = re.compile(r"^\s*(?:(?:[-*]|\d+[.)])(?=\s|$)\s*)?(?:\[[ x]\]\s*)?")
 RISK_ITEM = re.compile(
-    r"^\s*[-*]\s+(?:\*\*|__)?(?P<label>[^:]+?)(?:\*\*|__)?\s*:(?:\*\*|__)?(?P<value>.*)$"
+    r"^\s*(?:[-*]|\d+[.)])\s+(?:\*\*|__)?(?P<label>[^:]+?)(?:\*\*|__)?\s*:(?:\*\*|__)?"
+    r"(?P<value>.*)$"
 )
 RISK_ITEMS = (
     "Why you're reading this",
@@ -154,7 +155,7 @@ def judge(base: str, head: str) -> tuple[list[str], Door]:
 def patch_id(base: str, head: str) -> str:
     """A fingerprint of the pull request's own change, the same after a merge of the base."""
     verify(base, head)
-    diff = git("diff", "--no-color", "--no-ext-diff", "--full-index", f"{base}...{head}")
+    diff = git("diff", "-U0", "--no-color", "--no-ext-diff", "--full-index", f"{base}...{head}")
     if not diff.strip():
         return EMPTY_DIFF
     return git("patch-id", "--stable", stdin=diff).split()[0]
@@ -168,18 +169,32 @@ def approval_comment(fingerprint: str) -> str:
 
 
 def approved_fingerprint(comments: list[str]) -> str | None:
-    found = [m[1] for comment in comments for m in APPROVAL.finditer(comment)]
+    """The newest fingerprint from a comment that is exactly an approval record, nothing more."""
+    found = [
+        m[1]
+        for comment in comments
+        if (m := APPROVAL.search(comment))
+        and comment.replace("\r\n", "\n").strip() == approval_comment(m[1])
+    ]
     return found[-1] if found else None
 
 
 def risk_section(body: str) -> str | None:
-    body = body.replace("\r\n", "\n")
-    heading = RISK_HEADING.search(body)
-    if heading is None:
-        return None
-    rest = body[heading.end() :]
-    end = NEXT_HEADING.search(rest)
-    return HTML_COMMENT.sub("", rest[: end.start()] if end else rest)
+    """The lines under the Risk heading, up to the next one outside a code fence."""
+    section: list[str] | None = None
+    fenced = False
+    for line in body.replace("\r\n", "\n").split("\n"):
+        if FENCE.match(line):
+            fenced = not fenced
+        elif not fenced and line.startswith("## "):
+            if section is not None:
+                break
+            if RISK_HEADING.fullmatch(line):
+                section = []
+                continue
+        if section is not None:
+            section.append(line)
+    return None if section is None else HTML_COMMENT.sub("", "\n".join(section))
 
 
 def risk_problems(body: str) -> list[str]:
@@ -192,7 +207,9 @@ def risk_problems(body: str) -> list[str]:
     current = None
     for line in section.splitlines():
         item = RISK_ITEM.match(line)
-        label = canonical.get(item["label"].replace("’", "'").strip().lower()) if item else None
+        label = (
+            canonical.get(item["label"].replace("\u2019", "'").strip().lower()) if item else None
+        )
         if item and label:
             current = label
             values[label] = [item["value"]]
@@ -204,10 +221,9 @@ def risk_problems(body: str) -> list[str]:
             problems.append(f"Risk section: '{item}' is missing")
             continue
         text = " ".join(MARKUP.sub("", " ".join(values[item])).lower().split()).strip(" .:;")
-        says_none = re.match(r"none\b", text) is not None
-        if item in MAY_SAY_NONE and says_none:
+        if item in MAY_SAY_NONE and re.match(r"none\b", text):
             continue
-        if text in PLACEHOLDERS or says_none:
+        if text in PLACEHOLDERS:
             problems.append(f"Risk section: '{item}' has no real content")
     return problems
 

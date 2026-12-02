@@ -247,7 +247,8 @@ def test_moving_a_test_counts_as_deleting_it(repo: Path, moved: str, to: str) ->
     assert judge(repo) == [f"5 guardrail: {moved} (tests/**)", "door=one-way"]
 
 
-def bot_comments(path: Path, *bodies: str) -> Path:
+def bot_comments(repo: Path, *bodies: str) -> Path:
+    path = repo / ".git" / f"comments-{len(list((repo / '.git').glob('comments-*')))}"
     path.write_text("".join(json.dumps(body) + "\n" for body in bodies))
     return path
 
@@ -272,7 +273,7 @@ def approved_pr(repo: Path) -> tuple[Path, Path]:
     git(repo, "checkout", "-q", "-b", "pr")
     (repo / "guard" / "hook.py").write_text("x = 2\n")
     commit(repo, "change")
-    comments = bot_comments(repo.parent / "comments", "looks good", record(repo))
+    comments = bot_comments(repo, "looks good", record(repo))
     return repo, comments
 
 
@@ -314,10 +315,37 @@ def test_one_way_ok_without_a_record_or_with_a_stale_one_is_not_approval(
     current = comments.read_text()
     stale = merge_risk.approval_comment("0" * 40)
 
-    assert not approved(repo, bot_comments(repo.parent / "none", "looks good"))
-    assert not approved(
-        repo, bot_comments(repo.parent / "stale", json.loads(current.split("\n")[1]), stale)
-    )
+    assert not approved(repo, bot_comments(repo, "looks good"))
+    assert not approved(repo, bot_comments(repo, json.loads(current.split("\n")[1]), stale))
+
+
+def test_a_comment_that_only_quotes_an_approval_record_is_not_one(repo: Path) -> None:
+    commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "pr")
+    (repo / "guard" / "hook.py").write_text("x = 2\n")
+    commit(repo, "change")
+    quoted = f"Conflict fixer: the tests printed\n```\n{record(repo)}\n```"
+
+    assert not approved(repo, bot_comments(repo, quoted))
+    assert approved(repo, bot_comments(repo, quoted, record(repo)))
+
+
+def test_a_clean_merge_of_main_near_the_change_keeps_one_way_ok(repo: Path) -> None:
+    lines = [f"line {n}\n" for n in range(1, 13)]
+    (repo / "code.py").write_text("".join(lines))
+    commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "pr")
+    (repo / "code.py").write_text("".join(lines[:4] + ["line 5 on the branch\n"] + lines[5:]))
+    commit(repo, "change line 5")
+    comments = bot_comments(repo, record(repo))
+    git(repo, "checkout", "-q", "main")
+    (repo / "code.py").write_text("".join(lines[:7] + ["line 8 on main\n"] + lines[8:]))
+    commit(repo, "change line 8")
+    git(repo, "checkout", "-q", "pr")
+    git(repo, "merge", "-q", "--no-edit", "main")
+
+    assert (repo / "code.py").read_text().count("on ") == 2
+    assert approved(repo, comments)
 
 
 def test_the_risk_items_match_the_pull_request_template() -> None:
@@ -355,9 +383,17 @@ WRONG = "a spool record is lost."
         ),
         *(
             (FILLED_RISK.replace(WRONG, value), "'What could go wrong' has no real content")
-            for value in ("**None**", "TBD", "_None_", "`None`", "N/A", "", "None, it's fine")
+            for value in ("**None**", "TBD", "_None_", "`None`", "N/A", "", "**None.**")
         ),
         (FILLED_RISK.replace("Not proven: None.", "Not proven: TBD"), "'Not proven' has no real"),
+        (FILLED_RISK.replace(WRONG, "None of the callers change; tests cover it."), None),
+        (re.sub(r"^- ", "1. ", FILLED_RISK, flags=re.MULTILINE), None),
+        (
+            FILLED_RISK.replace(
+                "the handoff tests pass.", "the handoff tests pass:\n  ```\n## 3 passed\n  ```"
+            ),
+            None,
+        ),
     ],
     ids=[
         "filled",
@@ -372,8 +408,11 @@ WRONG = "a spool record is lost."
         "code-none",
         "n-a",
         "empty",
-        "none-with-reason",
+        "bold-none-with-period",
         "optional-tbd",
+        "sentence-starting-with-none",
+        "numbered-items",
+        "heading-inside-a-code-fence",
     ],
 )
 def test_a_one_way_door_needs_every_risk_item_filled_in(body: str, problem: str | None) -> None:

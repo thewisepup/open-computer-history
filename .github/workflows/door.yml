@@ -5,7 +5,10 @@ on:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
 
 concurrency:
-  group: door-${{ github.event.pull_request.number }}
+  group: >-
+    door-${{ github.event.pull_request.number }}-${{
+    github.event.action == 'labeled' && github.event.label.name == 'one-way-ok'
+    && 'record' || 'gate' }}
   cancel-in-progress: false
 
 permissions: {}
@@ -48,11 +51,17 @@ jobs:
         env:
           ACTION: ${{ github.event.action }}
           LABEL: ${{ github.event.label.name }}
+          SENDER: ${{ github.event.sender.login }}
+          OWNER: ${{ github.repository_owner }}
         run: |
           comments="repos/$GITHUB_REPOSITORY/issues/$PR/comments"
-          if [ "$ACTION" = labeled ] && [ "$LABEL" = one-way-ok ]; then
+          if [ "$ACTION" = labeled ] && [ "$LABEL" = one-way-ok ] && [ "$SENDER" = "$OWNER" ]; then
             python3 scripts/merge-risk record --base HEAD --head "$HEAD_SHA" > "$RUNNER_TEMP/record"
             gh api -X POST "$comments" -F "body=@$RUNNER_TEMP/record" > /dev/null
+          elif [ "$ACTION" = labeled ] && [ "$LABEL" = one-way-ok ]; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/one-way-ok" > /dev/null
+            gh api -X POST "$comments" > /dev/null \
+              -f "body=door: removed one-way-ok, since only $OWNER adds it and $SENDER did."
           elif gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name' | grep -qx one-way-ok; then
             gh api --paginate "$comments" \
               --jq '.[] | select(.user.login == "github-actions[bot]") | .body | @json' \

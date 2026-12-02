@@ -53,21 +53,12 @@ def backup_database(source: Path, target: Path, *, replace: bool = False) -> Dat
     if not source.is_file():
         raise FileNotFoundError(f"no database at {source}")
     _refuse_existing(target, replace)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    handle, name = tempfile.mkstemp(
-        prefix=f".{target.name}.", suffix=PARTIAL_SUFFIX, dir=target.parent
-    )
-    os.close(handle)
-    partial = Path(name)
-    try:
+    with _partial_beside(target) as partial:
         schema = _copy(source, partial)
         if replace:
             _swap_in(partial, target)
         else:
             _link_in(partial, target)
-    finally:
-        for path in (partial, *sidecars(partial)):
-            path.unlink(missing_ok=True)
     return DatabaseCopy(target, schema, target.stat().st_size)
 
 
@@ -84,33 +75,68 @@ def snapshot_database(source: Path, target: Path, *, replace: bool) -> DatabaseC
 
 
 def restore_database(source: Path, target: Path, aside: Path) -> RestoredCopy:
-    """Copy source into target's place, moving the database there to aside first."""
+    """Copy source beside target and check it, then swap it into target's place, keeping the
+    database there at aside.
+    """
     if not source.is_file():
         raise FileNotFoundError(f"no database at {source}")
     if existing_database_files(aside):
         raise DatabaseExists(f"{aside.parent} already holds {aside.name}")
-    moved: list[tuple[Path, Path]] = []
     with _held(target, fold_wal=True):
-        if target.exists() or target.is_symlink():
-            aside.parent.mkdir(parents=True, exist_ok=True)
-            target.rename(aside)
-            moved.append((target, aside))
-    for journal, aside_journal in zip(sidecars(target), sidecars(aside), strict=True):
-        if not (journal.exists() or journal.is_symlink()):
-            continue
-        if moved and not journal.name.endswith(SHARED_MEMORY_SUFFIX):
-            journal.rename(aside_journal)
-            moved.append((journal, aside_journal))
-        else:
-            journal.unlink()
-    try:
-        copy = backup_database(source, target)
-    except BaseException:
-        for path, to in reversed(moved):
-            if not (path.exists() or path.is_symlink()):
+        pass
+    if target.exists() or target.is_symlink():
+        aside.parent.mkdir(parents=True, exist_ok=True)
+    with _partial_beside(target) as partial:
+        schema = _copy(source, partial)
+        kept = _replace_keeping(partial, target, aside)
+    copy = DatabaseCopy(target, schema, target.stat().st_size)
+    return RestoredCopy(copy, aside if kept else None)
+
+
+def _replace_keeping(partial: Path, target: Path, aside: Path) -> bool:
+    with _held(target):
+        present = target.exists() or target.is_symlink()
+        moved: list[tuple[Path, Path]] = []
+        linked = False
+        try:
+            if present:
+                aside.parent.mkdir(parents=True, exist_ok=True)
+            for journal, aside_journal in zip(sidecars(target), sidecars(aside), strict=True):
+                if not (journal.exists() or journal.is_symlink()):
+                    continue
+                if present and not journal.name.endswith(SHARED_MEMORY_SUFFIX):
+                    journal.rename(aside_journal)
+                    moved.append((journal, aside_journal))
+                else:
+                    journal.unlink()
+            if not present:
+                _link_in(partial, target)
+                return False
+            os.link(target, aside, follow_symlinks=False)
+            linked = True
+            os.replace(partial, target)
+        except BaseException:
+            if linked:
+                aside.unlink(missing_ok=True)
+            for path, to in reversed(moved):
                 to.rename(path)
-        raise
-    return RestoredCopy(copy, aside if moved else None)
+            raise
+    return True
+
+
+@contextmanager
+def _partial_beside(target: Path) -> Generator[Path]:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=PARTIAL_SUFFIX, dir=target.parent
+    )
+    os.close(handle)
+    partial = Path(name)
+    try:
+        yield partial
+    finally:
+        for path in (partial, *sidecars(partial)):
+            path.unlink(missing_ok=True)
 
 
 def _refuse_existing(target: Path, replace: bool) -> None:
@@ -186,19 +212,22 @@ def _link_in(partial: Path, target: Path) -> None:
 
 
 def _swap_in(partial: Path, target: Path) -> None:
-    _refuse_in_use(target)
-    aside = Path(
-        tempfile.mkdtemp(prefix=f".{target.name}.", suffix=REPLACED_SUFFIX, dir=target.parent)
-    )
-    moved: list[Path] = []
-    try:
-        for path in existing_database_files(target):
-            path.rename(aside / path.name)
-            moved.append(path)
-        os.replace(partial, target)
-    except BaseException:
-        for path in reversed(moved):
-            (aside / path.name).rename(path)
-        aside.rmdir()
-        raise
+    for leftover in target.parent.glob(f".{target.name}.*{REPLACED_SUFFIX}"):
+        shutil.rmtree(leftover, ignore_errors=True)
+    with _held(target):
+        aside = Path(
+            tempfile.mkdtemp(prefix=f".{target.name}.", suffix=REPLACED_SUFFIX, dir=target.parent)
+        )
+        moved: list[Path] = []
+        try:
+            for path in sidecars(target):
+                if path.exists() or path.is_symlink():
+                    path.rename(aside / path.name)
+                    moved.append(path)
+            os.replace(partial, target)
+        except BaseException:
+            for path in reversed(moved):
+                (aside / path.name).rename(path)
+            aside.rmdir()
+            raise
     shutil.rmtree(aside)

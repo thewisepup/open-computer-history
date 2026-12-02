@@ -268,8 +268,11 @@ if it passes `PRAGMA integrity_check`, and removes the days past the newest
 seven. Only the database is backed up, never the spool or the screenshots. The
 stable install runs it at 03:00 and at login.
 
-`restore` sets the current database aside in `backups/set-aside/` (never
-deleted) and copies the backup in. On the live database it first stops the
+`restore` copies the backup in beside the database and checks it, then swaps
+it into the database's place, setting the current database aside in
+`backups/set-aside/` (never deleted). The database's path holds a whole
+database, the old one or the restored one, at every step, so a restore killed
+partway leaves one there. On the live database it first stops the
 backend, the watchdog and the daily backup, and starts them again after. It
 refuses while anything else has the database open, such as an `ingest
 --watch` in a terminal. To undo a wrong restore, restore the set-aside file by

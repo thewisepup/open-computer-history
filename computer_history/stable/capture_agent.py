@@ -9,7 +9,7 @@ from pathlib import Path
 from computer_history.host import Host
 from computer_history.stable.layout import Layout
 from computer_history.stable.versions import InstalledVersion
-from computer_history.store import INSTALL_MARKER_NAME, replace_atomically
+from computer_history.store import INSTALL_MARKER_NAME, replace_atomically, swap_directory
 
 
 @dataclass(frozen=True)
@@ -118,8 +118,7 @@ def keep_installed_app(layout: Layout, version: Path) -> None:
     app, note = layout.agent_app(version), layout.agent_commit(version)
     staged = _staged_copy(layout.capture_agent_app, app)
     note.unlink(missing_ok=True)
-    shutil.rmtree(app, ignore_errors=True)
-    staged.rename(app)
+    swap_directory(staged, app)
     if built_from is not None:
         note.write_text(f"{built_from}\n", encoding="utf-8")
 
@@ -128,11 +127,14 @@ def set_aside_fallen_back(layout: Layout, version: Path, restored: Path) -> Path
     app, note = layout.agent_app(version), layout.agent_commit(version)
     kept, kept_note = layout.fell_back_agent_app(version), layout.fell_back_agent_commit(version)
     staged = _staged_copy(layout.agent_app(restored), app)
-    shutil.rmtree(kept, ignore_errors=True)
-    app.rename(kept)
-    if note.exists():
-        note.replace(kept_note)
-    staged.rename(app)
+    fell_back_from = _note(layout, version)
+    note.unlink(missing_ok=True)
+    swap_directory(staged, app, keep=kept)
+    if fell_back_from is None:
+        kept_note.unlink(missing_ok=True)
+    else:
+        line = f"{fell_back_from}\n"
+        replace_atomically(kept_note, lambda path: path.write_text(line, encoding="utf-8"))
     built_from = _note(layout, restored)
     if built_from is not None:
         note.write_text(f"{built_from}\n", encoding="utf-8")

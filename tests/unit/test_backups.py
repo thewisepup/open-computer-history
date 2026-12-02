@@ -3,12 +3,13 @@ from __future__ import annotations
 import os
 import plistlib
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from cli_output import STATUS, RunCli, section
-from db_states import damaged, left_with_a_wal, stored_ids, writer
+from db_states import damaged, integrity, left_with_a_wal, stored_ids, writer
 from fake_host import FakeHost, gate_runs, installed_package
 
 from computer_history.cli import formatting as cli_formatting
@@ -31,7 +32,14 @@ from computer_history.stable import (
 )
 from computer_history.stable import launch_agents as stable_launch_agents
 from computer_history.stable.launch_agents import LaunchAgent
-from computer_history.store import DATABASE_NAME, connect, sidecars, supported_version
+from computer_history.store import (
+    DATABASE_NAME,
+    backup_database,
+    connect,
+    restore_database,
+    sidecars,
+    supported_version,
+)
 
 COMMIT = "b" * 40
 NOON = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
@@ -353,9 +361,9 @@ def test_restore_holds_the_database_locked_while_it_moves_it_aside(
     with writer(live / DATABASE_NAME, "current"):
         pass
     late: list[str] = []
-    rename = Path.rename
+    link = os.link
 
-    def opened_meanwhile(path: Path, target: Path) -> Path:
+    def opened_meanwhile(path: Path, target: Path, *, follow_symlinks: bool = True) -> None:
         if path == live / DATABASE_NAME:
             conn = sqlite3.connect(path, timeout=0)
             try:
@@ -364,9 +372,9 @@ def test_restore_holds_the_database_locked_while_it_moves_it_aside(
                 late.append(str(exc))
             finally:
                 conn.close()
-        return rename(path, target)
+        link(path, target, follow_symlinks=follow_symlinks)
 
-    monkeypatch.setattr(Path, "rename", opened_meanwhile)
+    monkeypatch.setattr(os, "link", opened_meanwhile)
 
     exit_code, _, err = run(code, "restore", local_day(NOON).isoformat(), host=host)
 
@@ -516,6 +524,61 @@ def test_a_wrong_restore_is_undone_by_restoring_the_database_it_set_aside(
     assert stored_ids(live / DATABASE_NAME) == ["new", "old"]
     assert stored_ids(set_aside(live, clock[0])) == ["old"]
     assert out[1] == f"Restored {wrong} into {live / DATABASE_NAME}"
+
+
+class _Killed(BaseException):
+    pass
+
+
+def killed_from(monkeypatch: pytest.MonkeyPatch, step: int) -> None:
+    """From the given filesystem call on, every one dies before it touches the disk."""
+    count = [0]
+
+    def counted(real: Callable[..., object]) -> Callable[..., object]:
+        def call(*args: object, **kwargs: object) -> object:
+            count[0] += 1
+            if count[0] > step:
+                raise _Killed
+            return real(*args, **kwargs)
+
+        return call
+
+    monkeypatch.setattr(Path, "rename", counted(Path.rename))
+    monkeypatch.setattr(Path, "unlink", counted(Path.unlink))
+    monkeypatch.setattr(os, "link", counted(os.link))
+    monkeypatch.setattr(os, "replace", counted(os.replace))
+
+
+def test_a_restore_killed_at_any_step_leaves_a_whole_database_at_the_target(
+    tmp_path: Path,
+) -> None:
+    finished = False
+    step = 0
+    while not finished:
+        folder = tmp_path / str(step)
+        target, source, aside = folder / DATABASE_NAME, folder / "backup.db", folder / "aside.db"
+        with writer(folder / "scratch" / DATABASE_NAME, "kept in the backup"):
+            pass
+        backup_database(folder / "scratch" / DATABASE_NAME, source)
+        left_with_a_wal(target, folder, "kept in the backup", "after the backup")
+        with pytest.MonkeyPatch.context() as patch:
+            killed_from(patch, step)
+            try:
+                restore_database(source, target, aside)
+                finished = True
+            except _Killed:
+                pass
+
+        assert integrity(target) == ["ok"], step
+        assert stored_ids(target) in (
+            ["after the backup", "kept in the backup"],
+            ["kept in the backup"],
+        ), step
+        if finished:
+            assert stored_ids(target) == ["kept in the backup"]
+            assert stored_ids(aside) == ["after the backup", "kept in the backup"]
+        step += 1
+    assert step > 2
 
 
 def test_install_adds_a_daily_backup_launch_agent_and_uninstall_removes_it(

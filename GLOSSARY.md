@@ -166,6 +166,10 @@ _Avoid_: Feature, normalized event
 A secret (an API key, token or password) replaced by a typed marker such as `[secret:api-key]` in a signal. The observation keeps the original; only signals ever leave the Mac.
 _Avoid_: Redaction (the wider, later feature), masked
 
+**Projection version**:
+The number that says which projection (and scrubber) made the stored signals. When the code's is newer, `status` says to run `rebuild-signals`, and classification waits until it has.
+_Avoid_: Mapping version, schema version (that is the database's)
+
 **Ingest**:
 Moving settled activity from a source into stored observations and signals.
 _Avoid_: Import, sync

@@ -146,7 +146,7 @@ per keep-after limit while its text is read. All on Brandon's Mac.
       block mid-run, verify it survives).
 - [ ] Hourly scheduler + 14-day horizon; `classification_runs` recorded;
       `classify-backfill` command for older data.
-- [ ] Secrets scrubbed in the signals projection (a typed marker; raw keeps
+- [x] Secrets scrubbed in the signals projection (a typed marker; raw keeps
       the original), and a test that only signals ever leave the Mac.
 - [ ] Work types from the CLI: `work-types add` / `list`, a
       `work-types suggest` that proposes types from real activity and stores

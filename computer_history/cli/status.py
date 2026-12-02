@@ -30,6 +30,7 @@ from computer_history.sources import (
     CaptureHealth,
     HealthFile,
     IngestHealth,
+    ProjectionState,
     resolve_spool_path,
 )
 from computer_history.sources.capture_spool import (
@@ -139,6 +140,8 @@ def _print_store(
     print(ingest_line)
     if store.state is StoreState.OUTDATED:
         print(f"  note: {outdated_note(store)}. No store details until then.")
+    if report.store is not None and not report.store.projection.current:
+        print(f"  note: {_projection_note(report.store.projection)}")
     print()
     print(LIVE_CHECKS_TITLE)
     for line in finding_lines(assessment.findings, now):
@@ -156,6 +159,13 @@ def _print_store(
         print()
         _print_counts(details.counts)
     return _exit_code(store, details)
+
+
+def _projection_note(projection: ProjectionState) -> str:
+    return (
+        f"signals were projected with projection v{projection.stored}, before this code's"
+        f" v{projection.code}, and may still hold secrets; run `computer-history rebuild-signals`"
+    )
 
 
 def _exit_code(store: OpenedStore, details: StoreDetails | None) -> int:

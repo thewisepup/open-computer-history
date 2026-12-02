@@ -120,6 +120,8 @@ Review findings ratchet into rules:
 - **A15** **[checked]** Only `host/` starts processes (`subprocess`,
   `os.system` and the like), so `tests/fake_host.py` stands in for every
   `launchctl`, `codesign` and notification call.
+- **A16** **[checked]** Only `store/` and `sources/` read raw observation payloads;
+  every layer above reads scrubbed signals.
 
 ## Logging
 

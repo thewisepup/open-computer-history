@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from computer_history import store
 from scripts.script_import import import_script
 
 REPO = Path(__file__).resolve().parents[2]
@@ -269,6 +270,17 @@ FORBIDDEN_IMPORTS = {
         "computer_history.cli",
     ),
     "status": ("computer_history.synthetic", "computer_history.cli"),
+    "scrub": (
+        "computer_history.host",
+        "computer_history.logs",
+        "computer_history.store",
+        "computer_history.sources",
+        "computer_history.synthetic",
+        "computer_history.stable",
+        "computer_history.watchdog",
+        "computer_history.status",
+        "computer_history.cli",
+    ),
     "classify": (
         "computer_history.sources",
         "computer_history.synthetic",
@@ -318,6 +330,49 @@ def test_only_the_store_runs_sql(path: Path) -> None:
         and node.func.attr in ("execute", "executemany", "executescript")
     ]
     assert not calls, f"{_rel(path)}: SQL belongs in computer_history/store: {calls}"
+
+
+RAW_PAYLOAD_LAYERS = ("store", "sources")
+PAYLOAD_READERS = frozenset(name for name in store.__all__ if "payload" in name.lower())
+BEYOND_RAW_PAYLOADS = [path for path in SOURCES if _layer(path) not in RAW_PAYLOAD_LAYERS]
+
+
+def _payload_reads(tree: ast.Module) -> list[str]:
+    """Each read of observations.payload: the payload attribute, or a store reader of it."""
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "payload":
+            found.append((node.lineno, ".payload"))
+        elif isinstance(node, ast.alias) and node.name in PAYLOAD_READERS:
+            found.append((node.lineno, f"import {node.name}"))
+        elif isinstance(node, ast.Attribute) and node.attr in PAYLOAD_READERS:
+            found.append((node.lineno, f".{node.attr}"))
+    return [f"line {line}: {read}" for line, read in sorted(found)]
+
+
+def test_the_payload_check_sees_every_form() -> None:
+    tree = ast.parse(
+        "from computer_history.store import payload_values\n"
+        "from computer_history.store import latest_payload_value as newest\n"
+        "import computer_history.store as s\n"
+        "def f(observation, payload):\n"
+        "    s.payload_values()\n    observation.payload\n    return payload\n"
+    )
+    assert _payload_reads(tree) == [
+        "line 1: import payload_values",
+        "line 2: import latest_payload_value",
+        "line 5: .payload_values",
+        "line 6: .payload",
+    ]
+
+
+@pytest.mark.parametrize("path", BEYOND_RAW_PAYLOADS, ids=_ids(BEYOND_RAW_PAYLOADS))
+def test_only_the_store_and_the_sources_read_raw_payloads(path: Path) -> None:
+    reads = _payload_reads(_tree(path))
+    assert not reads, (
+        f"{_rel(path)}: only scrubbed signals leave the Mac (A16); read signals, or project what"
+        f" you need from observations.payload in computer_history/sources: {reads}"
+    )
 
 
 @pytest.mark.parametrize("path", SOURCES, ids=_ids(SOURCES))

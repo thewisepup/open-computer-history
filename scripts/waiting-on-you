@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Rewrite the digest issue's "Waiting on you" list and say whom to mention, as digest.yml runs it.
+
+Reads the open one-way pull requests without one-way-ok as JSON, one object per pull request
+with number, body and since (when it became one-way). Writes the issue's new body, and a comment
+mentioning Brandon for each new hold call and each pull request newly waiting over two days.
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import importlib.machinery
+import importlib.util
+import json
+import re
+import sys
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import ModuleType
+
+REPO = Path(__file__).resolve().parents[1]
+HEADING = "## Waiting on you"
+START = "<!-- waiting-on-you:start -->"
+END = "<!-- waiting-on-you:end -->"
+MENTIONED = re.compile(r"<!-- waiting-on-you mentioned=([\w:,]*) -->")
+SECTION = re.compile(
+    rf"\n*{re.escape(HEADING)}\n.*?{re.escape(END)}(?:\n{MENTIONED.pattern})?\n*", re.DOTALL
+)
+OWNER = "@thewisepup"
+LONG_WAIT = timedelta(days=2)
+HOLD = "hold"
+WAITED = "2d"
+WIDTH = 160
+UNSAFE = re.compile(r"[\x00-\x1f\x7f`<>\[\]|]")
+
+
+@dataclass(frozen=True)
+class Waiting:
+    number: int
+    decide: str
+    call: str
+    days: int
+    long: bool
+
+
+@functools.cache
+def load_merge_risk() -> ModuleType:
+    loader = importlib.machinery.SourceFileLoader("merge_risk", str(REPO / "scripts/merge-risk"))
+    spec = importlib.util.spec_from_loader("merge_risk", loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["merge_risk"] = module
+    loader.exec_module(module)
+    return module
+
+
+def tidy(text: str) -> str:
+    """Untrusted pull request text made safe to quote in one line: no markup, mentions or links."""
+    text = " ".join(UNSAFE.sub(" ", text).split()).replace("@", "@\u200b")
+    return text if len(text) <= WIDTH else text[: WIDTH - 1] + "…"
+
+
+def waiting(pr: dict[str, object], now: datetime) -> Waiting:
+    merge_risk = load_merge_risk()
+    box = merge_risk.decision_box(str(pr.get("body") or ""))
+    items: list[tuple[str, str]] = merge_risk.box_items(box) if box and box.one_way else []
+    decide = next((value for label, value in items if label == "Decide"), "")
+    found = next((merge_risk.my_call(v) for label, v in items if label == "My call"), None)
+    waited = now - datetime.fromisoformat(str(pr["since"]).replace("Z", "+00:00"))
+    return Waiting(
+        number=int(str(pr["number"])),
+        decide=tidy(decide) or "no decision box",
+        call=found["call"] if found else "none",
+        days=max(waited.days, 0),
+        long=waited > LONG_WAIT,
+    )
+
+
+def queue(prs: list[dict[str, object]], body: str, now: datetime) -> tuple[str, str]:
+    """The issue's new body, and the comment that mentions Brandon, empty when nothing is new."""
+    found = MENTIONED.search(body)
+    mentioned = set(filter(None, found[1].split(","))) if found else set()
+    rows = sorted((waiting(pr, now) for pr in prs), key=lambda row: row.number)
+    lines = [
+        f"- #{row.number} — {row.decide} — My call: {row.call} — waiting {row.days}d"
+        for row in rows
+    ]
+    news: list[str] = []
+    keep: set[str] = set()
+    for row in rows:
+        for mark, due, why in (
+            (f"{row.number}:{HOLD}", row.call == HOLD, "held"),
+            (f"{row.number}:{WAITED}", row.long, f"waiting {row.days}d"),
+        ):
+            if due:
+                keep.add(mark)
+                if mark not in mentioned:
+                    news.append(f"- #{row.number} ({why}) — {row.decide}")
+    marks = ",".join(sorted(keep, key=lambda m: (int(m.split(":")[0]), m)))
+    section = "\n".join(
+        [
+            HEADING,
+            "",
+            START,
+            *(lines or ["Nothing waits for your `one-way-ok`."]),
+            END,
+            f"<!-- waiting-on-you mentioned={marks} -->",
+        ]
+    )
+    rest = SECTION.sub("\n\n", body.replace("\r\n", "\n")).strip()
+    new_body = f"{rest}\n\n{section}\n" if rest else f"{section}\n"
+    comment = "\n".join([f"{OWNER} waiting on your `one-way-ok`:", *news]) + "\n" if news else ""
+    return new_body, comment
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
+    parser.add_argument("--prs", type=Path, required=True, help="JSON list of pull requests")
+    parser.add_argument("--issue-body", type=Path, required=True)
+    parser.add_argument("--now", required=True, help="ISO 8601 time, UTC")
+    parser.add_argument("--body-out", type=Path, required=True)
+    parser.add_argument("--comment-out", type=Path, required=True)
+    args = parser.parse_args()
+    now = datetime.fromisoformat(args.now.replace("Z", "+00:00"))
+    prs = json.loads(args.prs.read_text(encoding="utf-8"))
+    body, comment = queue(prs, args.issue_body.read_text(encoding="utf-8"), now)
+    args.body_out.write_text(body, encoding="utf-8")
+    args.comment_out.write_text(comment, encoding="utf-8")
+    print(body)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

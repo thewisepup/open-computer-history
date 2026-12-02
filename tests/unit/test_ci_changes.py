@@ -50,6 +50,8 @@ def reaches(*paths: str) -> dict[str, bool]:
                 "tests/unit/test_merge_risk.py",
                 "scripts/merge-resolution",
                 ".github/workflows/digest.yml",
+                "scripts/waiting-on-you",
+                "tests/unit/test_waiting_on_you.py",
                 "tests/unit/test_merge_resolution.py",
             ),
             True,

@@ -73,7 +73,7 @@ jobs:
                 -f "body=door: removed one-way-ok, since this change differs from the one it was recorded for."
             fi
           fi
-      - name: Hold a one-way door for one-way-ok and a Risk section
+      - name: Hold a one-way door for one-way-ok and a filled-in decision box
         env:
           DOOR: ${{ steps.judge.outputs.door }}
         run: |

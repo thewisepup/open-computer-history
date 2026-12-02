@@ -53,9 +53,11 @@ label added or removed. What it holds and why is in
 - It triggers on `pull_request_target`, so GitHub runs `main`'s copy of the
   workflow, never the pull request's. It checks out `main` and fetches the
   pull request's head as data only: no code from the pull request runs.
-- It runs `main`'s `scripts/merge-risk`: `judge`, then `record` or
-  `approved` for the `one-way-ok` fingerprint, then `gate`, whose exit code
-  is the check's result.
+- It runs `main`'s `scripts/merge-risk`: `judge` (the path rules, then the
+  migration, dependency, strictness and deleted-test checks on the diff),
+  then `record` or `approved` for the `one-way-ok` fingerprint, then `gate`,
+  which holds a one-way door until `one-way-ok` and a filled-in decision box,
+  and whose exit code is the check's result.
 - It adds labels, removes only `one-way-ok`, and comments, through a token
   that reads the repository and writes pull requests, nothing more.
 - Runs for one pull request queue rather than cancel each other, in two
@@ -75,10 +77,12 @@ from the API into files, never into the shell, lists the changed paths with
 `scripts/pr-files`, and runs `scripts/check-pr-body`, which fails, one line
 per problem, when:
 
-- a section of the shape in `docs/agents/pull-requests.md` is missing, or
-  the Why section lacks a Door and Blast line with one value picked for each;
-- one of the top five sections names a milestone or ticket (`M4`,
-  `ticket 3`) outside code and collapsed evidence;
+- the description doesn't open with the decision box or the two-way line;
+  the two-way line has no Blast picked; or the box misses an item, has one
+  out of order or only a placeholder in it (`scripts/merge-risk`'s rules);
+- a section of the shape in `docs/agents/pull-requests.md` is missing;
+- the box or one of the top four sections names a milestone or ticket
+  (`M4`, `ticket 3`) outside code and collapsed evidence;
 - a changed file matches `formal/handoff-paths.txt` and Call-outs has no
   `[Gap]` naming the spool handoff or TLA+;
 - a file under `.github/workflows/` or `.githooks/` changed without this doc
@@ -91,15 +95,27 @@ CI. Its token only reads. `scripts/check-pr-body --paths-file <file>
 
 ## The auto-merge digest
 
-`.github/workflows/digest.yml` runs one job, `digest`, once a day, with no AI
-and no checkout. Its token writes issues and reads pull requests.
+`.github/workflows/digest.yml` runs one job, `digest`, once a day, with no
+AI. It checks out `scripts/merge-risk` and `scripts/waiting-on-you` from the
+default branch and runs no pull request's code. Its token reads the
+repository and pull requests and writes issues.
 
-- It finds the issue titled "Auto-merge digest" in any state, reopening or
-  creating it when it posts.
-- It lists every pull request merged since the window the last digest
+- It finds the issue titled "Auto-merge digest" in any state, creating it
+  the first time, and reopens it when it comments.
+- It comments every pull request merged since the window the last digest
   covered, up to 15 minutes ago so search has indexed it, that lacked
-  `one-way-ok` when it merged: `#n title — <Door · Blast line>`.
-- A day with nothing to list posts nothing; the next digest covers it.
+  `one-way-ok` when it merged: `#n title — <its two-way line>`. A day with
+  nothing to list comments nothing; the next digest covers it.
+- It rewrites the issue body's "Waiting on you" list, one line per open
+  `door:one-way` pull request without `one-way-ok`:
+  `#n — <Decide> — My call: approve|hold — waiting Nd`, counted from when it
+  got `door:one-way`. It mentions Brandon in a comment only for a new `hold`
+  call and for a pull request waiting over two days, once each per pull
+  request while it stays in the list; a hidden marker in the body remembers
+  whom it mentioned.
+- Pull request text reaches it only through files, never the shell or a
+  step output. `scripts/waiting-on-you` strips mentions, links, markup and
+  HTML from the Decide line it quotes.
 
 ## Merge conflicts
 
@@ -142,7 +158,7 @@ conflict side dropped whole. Its tests build each case as a real conflict.
 The comment gives one line per file on how it was resolved, then the door.
 Two-way: auto-merge carries it on green CI, with no review asked. One-way:
 why ("became one-way during conflict resolution: ..."), that the door check
-waits for `one-way-ok`, and that the description's Risk section should
+waits for `one-way-ok`, and that the description's decision box should
 quote the comment.
 
 A real disagreement, or any failed check, gets a comment saying why the

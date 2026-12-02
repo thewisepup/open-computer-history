@@ -16,6 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      contents: read
       issues: write
       pull-requests: read
     env:
@@ -23,18 +24,35 @@ jobs:
       REPO: ${{ github.repository }}
       TITLE: Auto-merge digest
     steps:
-      - name: Comment the merges since the last digest
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/merge-risk
+            scripts/waiting-on-you
+          sparse-checkout-cone-mode: false
+      - name: Find the digest issue, creating it the first time
+        id: issue
         run: |
-          until=$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
-          read -r issue state < <(gh issue list --repo "$REPO" --state all --search "\"$TITLE\" in:title" \
+          read -r issue _ < <(gh issue list --repo "$REPO" --state all --search "\"$TITLE\" in:title" \
             --json number,title,state | jq -r --arg title "$TITLE" \
             '[.[] | select(.title == $title)] | sort_by(.state != "OPEN") | .[0] // empty | "\(.number) \(.state)"') || true
-          since=""
-          if [ -n "${issue:-}" ]; then
-            since=$(gh api --paginate "repos/$REPO/issues/$issue/comments?per_page=100" \
-              --jq '.[] | select(.user.login == "github-actions[bot]") | .body' \
-              | sed -n 's/^<!-- digest until=\([0-9TZ:-]*\) -->$/\1/p' | tail -n 1)
+          if [ -z "${issue:-}" ]; then
+            url=$(gh issue create --repo "$REPO" --title "$TITLE" \
+              --body "Once a day, the \`digest\` job in \`.github/workflows/digest.yml\` comments here every pull request that merged without \`one-way-ok\`, with the decision box line it merged with, and keeps the list below of one-way pull requests waiting for you.")
+            issue=${url##*/}
           fi
+          [[ "$issue" =~ ^[0-9]+$ ]] || { echo "unexpected issue number: $issue"; exit 1; }
+          echo "number=$issue" >> "$GITHUB_OUTPUT"
+      - name: Comment the merges since the last digest
+        env:
+          ISSUE: ${{ steps.issue.outputs.number }}
+        run: |
+          until=$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          since=$(gh api --paginate "repos/$REPO/issues/$ISSUE/comments?per_page=100" \
+            --jq '.[] | select(.user.login == "github-actions[bot]") | .body' \
+            | sed -n 's/^<!-- digest until=\([0-9TZ:-]*\) -->$/\1/p' | tail -n 1)
           since=${since:-$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)}
           echo "merged after $since, up to $until"
           gh api --paginate -X GET search/issues -f per_page=100 \
@@ -48,21 +66,16 @@ jobs:
                 .number,
                 (.title | gsub("[\t\n\r`]"; " ") | gsub("@"; "@&#8203;")),
                 ((.body // "") | split("\n")
-                  | map(select(test("^\\s*([-*]\\s*)?Door:")) | sub("^\\s*([-*]\\s*)?"; ""))
-                  | first // "no Door line" | gsub("[\t\r`]"; " "))
+                  | map(select(test("Two-way, merges itself|Needs your OK: one-way|^\\s*([-*]\\s*)?Door:"))
+                    | sub("^\\s*>?\\s*([-*]\\s*)?"; ""))
+                  | first // "no decision box" | gsub("[\t\r`]"; " ") | gsub("\\*"; "") | .[0:200])
               ]
             | "- #\(.[0]) \(.[1]) — `\(.[2])`"' "$RUNNER_TEMP/merged.json" | sort -t'#' -k2 -n)
           if [ "${#lines[@]}" -eq 0 ]; then
             echo "nothing merged without one-way-ok between $since and $until"
             exit 0
           fi
-          if [ -z "${issue:-}" ]; then
-            url=$(gh issue create --repo "$REPO" --title "$TITLE" \
-              --body "Once a day, the \`digest\` job in \`.github/workflows/digest.yml\` lists here every pull request that merged without \`one-way-ok\`, with its Door and Blast line.")
-            issue=${url##*/}
-          elif [ "$state" != OPEN ]; then
-            gh issue reopen "$issue" --repo "$REPO"
-          fi
+          gh api -X PATCH "repos/$REPO/issues/$ISSUE" -f state=open > /dev/null
           {
             echo "Merged between $since and $until without \`one-way-ok\`:"
             echo
@@ -71,4 +84,32 @@ jobs:
             echo "<!-- digest until=$until -->"
           } > "$RUNNER_TEMP/digest.md"
           cat "$RUNNER_TEMP/digest.md"
-          gh issue comment "$issue" --repo "$REPO" --body-file "$RUNNER_TEMP/digest.md"
+          gh issue comment "$ISSUE" --repo "$REPO" --body-file "$RUNNER_TEMP/digest.md"
+      - name: Keep the list of one-way pull requests waiting for Brandon
+        env:
+          ISSUE: ${{ steps.issue.outputs.number }}
+        run: |
+          gh api --paginate "repos/$REPO/issues?state=open&labels=door%3Aone-way&per_page=100" \
+            --jq '.[] | select(.pull_request) | select([.labels[].name] | index("one-way-ok") | not)
+              | {number, body, created_at}' | jq -s . > "$RUNNER_TEMP/open.json"
+          : > "$RUNNER_TEMP/since"
+          for n in $(jq -r '.[].number' "$RUNNER_TEMP/open.json"); do
+            since=$(gh api --paginate "repos/$REPO/issues/$n/events?per_page=100" \
+              --jq '.[] | select(.event == "labeled" and .label.name == "door:one-way") | .created_at' | sed -n 1p)
+            jq -n --argjson n "$n" --arg since "$since" '{($n | tostring): $since}' >> "$RUNNER_TEMP/since"
+          done
+          jq -s 'add // {}' "$RUNNER_TEMP/since" > "$RUNNER_TEMP/since.json"
+          jq --slurpfile since "$RUNNER_TEMP/since.json" \
+            '[.[] | .since = (($since[0][.number | tostring] // "") as $s | if $s == "" then .created_at else $s end)]' \
+            "$RUNNER_TEMP/open.json" > "$RUNNER_TEMP/prs.json"
+          gh api "repos/$REPO/issues/$ISSUE" --jq '.body // ""' > "$RUNNER_TEMP/body.md"
+          python3 -I scripts/waiting-on-you --prs "$RUNNER_TEMP/prs.json" \
+            --issue-body "$RUNNER_TEMP/body.md" --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --body-out "$RUNNER_TEMP/new.md" --comment-out "$RUNNER_TEMP/mention.md"
+          if [ "$(cat "$RUNNER_TEMP/body.md")" != "$(cat "$RUNNER_TEMP/new.md")" ]; then
+            gh api -X PATCH "repos/$REPO/issues/$ISSUE" -F "body=@$RUNNER_TEMP/new.md" > /dev/null
+          fi
+          if [ -s "$RUNNER_TEMP/mention.md" ]; then
+            gh api -X PATCH "repos/$REPO/issues/$ISSUE" -f state=open > /dev/null
+            gh issue comment "$ISSUE" --repo "$REPO" --body-file "$RUNNER_TEMP/mention.md"
+          fi

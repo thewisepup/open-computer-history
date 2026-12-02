@@ -14,24 +14,21 @@ REPO = SCRIPTS.parent
 SCRIPT = SCRIPTS / "check-pr-body"
 check_pr_body = load_script("check-pr-body")
 
-DOOR = "- Door: two-way (CI only) · Blast: low (pull requests only)"
+TWO_WAY = "✅ **Two-way, merges itself.** Blast: low (pull requests only)"
 GAP = "- [Gap] The spool handoff model check has not been run for the adapter change."
-VALID = f"""## What this does
+VALID = f"""{TWO_WAY}
+
+## What this does
 
 - CI checks each pull request description.
 
 ## Why you should care
 
 - A misshapen description fails before review.
-{DOOR}
 
 ## Call-outs
 
 - [Choice] The check is structural only.
-
-## Risk
-
-- None: two-way door
 
 ## Testing
 
@@ -67,6 +64,20 @@ Read the script first.
 
 - Ticket 3 of M5. Closes #252.
 """
+ONE_WAY_BOX = """<!-- the template's note -->
+> \U0001f6aa **Needs your OK: one-way (guardrail)**
+> - **Decide:** Should a description without a box stop a merge?
+> - **Why you should care:** you read the box instead of the code.
+> - **If wrong:** a pull request waits on a check for no reason.
+> - **My call:** approve — the tests cover every shape.
+> - **Undo:** revert; nothing is left behind.
+> - ✅ the unit tests pass
+> - **Approve:** add `one-way-ok`
+"""
+NO_BOX = (
+    "the description must open with the decision box or the two-way line, "
+    "before '## What this does'"
+)
 
 
 def check(body: str, paths: list[str] | None = None, labels: set[str] | None = None) -> list[str]:
@@ -76,36 +87,69 @@ def check(body: str, paths: list[str] | None = None, labels: set[str] | None = N
 def test_a_description_with_the_shape_passes() -> None:
     assert check(VALID) == []
     assert check(VALID.replace("\n", "\r\n")) == []
+    assert check(VALID.replace(TWO_WAY, ONE_WAY_BOX)) == []
 
 
 def test_a_missing_section_is_named() -> None:
-    body = VALID.replace("## Risk\n\n- None: two-way door\n\n", "")
+    body = VALID.replace("## Call-outs\n\n- [Choice] The check is structural only.\n\n", "")
 
-    assert check(body) == ["missing section 'Risk'"]
+    assert check(body) == ["missing section 'Call-outs'"]
 
 
 @pytest.mark.parametrize(
-    "door",
+    ("top", "problem"),
     [
-        "",
-        "- Review effort: skim",
-        "- Door: one-way | two-way (<trigger or why>) · Blast: low | medium | high (<who it hits>)",
+        ("", NO_BOX),
+        ("- Door: two-way (CI only) · Blast: low (pull requests only)", NO_BOX),
+        (
+            "✅ **Two-way, merges itself.** Blast: low | medium | high (<who it hits>)",
+            "the two-way line has no 'Blast: low | medium | high (<who>)'",
+        ),
+        (
+            "✅ **Two-way, merges itself.** Blast: low",
+            "the two-way line has no 'Blast: low | medium | high (<who>)'",
+        ),
     ],
-    ids=["missing", "old effort line", "template placeholder"],
+    ids=["missing", "old door line", "template placeholder", "no who"],
 )
-def test_the_door_and_blast_line_must_pick_one_of_each(door: str) -> None:
-    assert check(VALID.replace(DOOR, door)) == [
-        "'## Why you should care' has no 'Door: one-way | two-way' with one picked",
-        "'## Why you should care' has no 'Blast: low | medium | high' with one picked",
+def test_the_two_way_line_must_open_the_description_with_a_blast_picked(
+    top: str, problem: str
+) -> None:
+    assert check(VALID.replace(TWO_WAY, top)) == [problem]
+
+
+def test_a_box_below_the_top_does_not_count() -> None:
+    body = VALID.replace(f"{TWO_WAY}\n\n", "").replace("## Notes\n", f"## Notes\n\n{TWO_WAY}\n")
+
+    assert check(body) == [NO_BOX]
+
+
+def test_a_one_way_box_needs_its_items_in_order() -> None:
+    swapped = ONE_WAY_BOX.replace(
+        "> - **If wrong:** a pull request waits on a check for no reason.\n", ""
+    ).replace("> - **Undo:**", "> - **If wrong:** a pull request waits.\n> - **Undo:**")
+
+    assert check(VALID.replace(TWO_WAY, swapped)) == [
+        "decision box: put the items in this order: "
+        "Decide, Why you should care, If wrong, My call, Undo"
     ]
 
 
-def test_a_milestone_or_ticket_in_the_top_sections_is_named() -> None:
-    body = VALID.replace("- CI checks each", "- M4 ticket 7: CI checks each")
-
+@pytest.mark.parametrize(
+    ("body", "where"),
+    [
+        (VALID.replace("- CI checks each", "- M4 ticket 7: CI checks each"), "'## What this does'"),
+        (
+            VALID.replace(TWO_WAY, ONE_WAY_BOX.replace("Should a", "M4 ticket 7: should a")),
+            "the decision box",
+        ),
+    ],
+    ids=["section", "box"],
+)
+def test_a_milestone_or_ticket_in_the_top_sections_is_named(body: str, where: str) -> None:
     assert check(body) == [
-        "'## What this does' names a milestone or ticket (M4); move it to Notes",
-        "'## What this does' names a milestone or ticket (ticket 7); move it to Notes",
+        f"{where} names a milestone or ticket (M4); move it to Notes",
+        f"{where} names a milestone or ticket (ticket 7); move it to Notes",
     ]
 
 
@@ -113,7 +157,7 @@ HANDOFF = "computer_history/sources/capture_spool/adapter.py"
 
 
 def test_a_spool_handoff_change_needs_a_gap_call_out() -> None:
-    with_gap = VALID.replace("## Risk", f"{GAP}\n\n## Risk")
+    with_gap = VALID.replace("## Testing", f"{GAP}\n\n## Testing")
     gap_elsewhere = VALID.replace("## Notes\n", f"## Notes\n\n{GAP}\n")
 
     assert check(with_gap, [HANDOFF, "README.md"]) == []
@@ -151,7 +195,7 @@ def test_a_workflow_or_hook_change_needs_the_checks_doc(
 def test_the_sections_the_check_reads_are_in_the_shape() -> None:
     shape = check_pr_body.shape((REPO / check_pr_body.PR_DOC).read_text(encoding="utf-8"))
 
-    assert {check_pr_body.WHY, check_pr_body.CALL_OUTS} <= set(shape)
+    assert check_pr_body.CALL_OUTS in shape
     assert len(shape) > check_pr_body.PLAIN_SECTIONS
 
 
@@ -172,8 +216,8 @@ def test_the_command_prints_each_problem_and_exits_1(tmp_path: Path) -> None:
     run = [sys.executable, str(SCRIPT), "--paths-file", str(paths)]
 
     good = subprocess.run(run, input=VALID, capture_output=True, text=True)
-    bad = subprocess.run(run, input=VALID.replace(DOOR, ""), capture_output=True, text=True)
+    bad = subprocess.run(run, input=VALID.replace(TWO_WAY, ""), capture_output=True, text=True)
 
     assert (good.returncode, good.stdout) == (0, "check-pr-body: the description has the shape\n")
     assert bad.returncode == 1
-    assert len(bad.stdout.splitlines()) == 2
+    assert bad.stdout.splitlines() == [NO_BOX]

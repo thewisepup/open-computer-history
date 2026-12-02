@@ -1,4 +1,14 @@
-<!-- The shape is explained in docs/agents/pull-requests.md. -->
+<!-- The shape is explained in docs/agents/pull-requests.md. A two-way door replaces the box with one line:
+`✅ **Two-way, merges itself.** Blast: low | medium | high (<who it hits>)` -->
+> 🚪 **Needs your OK: one-way (<trigger name>)**
+> - **Decide:** <a yes/no question about your world, not about code>
+> - **Why you should care:** <what this touches in your day, in user terms>
+> - **If wrong:** <what you'd see>
+> - **My call:** approve | hold — <one reason>
+> - **Undo:** <what reverting costs, and anything it leaves behind>
+> - ✅ <each thing a test or command run for this change proves>
+> - ❌ <each thing nothing proves: the [Gap]s>
+> - **Approve:** add `one-way-ok`
 
 ## What this does
 
@@ -7,24 +17,12 @@
 ## Why you should care
 
 -
-- Door: one-way | two-way (<trigger or why>) · Blast: low | medium | high (<who it hits>)
 
 ## Call-outs
 
 - [Action]
 - [Choice]
 - [Gap]
-
-## Risk
-
-<!-- A two-way door may replace this list with "None: two-way door". -->
-- Why you're reading this:
-- What could go wrong:
-- Why we think it won't:
-- Not proven:
-- How you'd notice:
-- How to undo:
-- Merge-conflict resolution:
 
 ## Testing
 

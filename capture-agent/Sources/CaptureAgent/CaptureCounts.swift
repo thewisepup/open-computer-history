@@ -1,6 +1,5 @@
 import Foundation
 
-/// Counts what the capture thread read, wrote and excluded since the last summary, for the once-a-minute log line.
 public final class CaptureCounts: @unchecked Sendable {
     public struct Summary: Equatable, Sendable, CustomStringConvertible {
         public var written = 0
@@ -33,7 +32,6 @@ public final class CaptureCounts: @unchecked Sendable {
 
     public init() {}
 
-    /// Returns the counts since the last call and starts again from zero.
     public func take() -> Summary {
         lock.withLock {
             defer { current = Summary(screenshotsQueued: current.screenshotsQueued) }

@@ -61,7 +61,6 @@ class ScreenshotHealth:
 def screenshot_health(
     conn: sqlite3.Connection, *, day_start: datetime, now: datetime
 ) -> ScreenshotHealth:
-    """Report on every stored screenshot record, and on those since the day began, as of now."""
     total = _tally(conn)
     if not any(total.statuses.values()):
         return ScreenshotHealth(reported=False)

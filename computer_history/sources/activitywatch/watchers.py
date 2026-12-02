@@ -20,7 +20,6 @@ WATCHED_SOURCES = (AFK_SOURCE, WINDOW_SOURCE)
 def watcher_ends(
     client: AWApi, buckets: Mapping[str, Any], *, hostname: str
 ) -> dict[str, datetime | None]:
-    """Where each of this host's AFK and window sources last advanced, by its newest bucket."""
     ends: dict[str, datetime | None] = {}
     for source in discover_sources(buckets):
         on_this_host = [bucket for bucket in source.bucket_ids if on_host(bucket, hostname)]

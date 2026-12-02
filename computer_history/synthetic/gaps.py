@@ -1,5 +1,3 @@
-"""The gaps a dataset's sources leave: unobserved stretches per source, and explained gaps."""
-
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
@@ -37,10 +35,8 @@ class ExplainedGap:
 def unobserved(
     timeline: Timeline, afk: Sequence[ReportedAfk], records: Sequence[Capture]
 ) -> Mapping[str, tuple[Gap, ...]]:
-    """The stretches of a second or more each source records nothing for, by source.
-
-    For captured text these are the attended stretches an outage or lost permission leaves
-    with no record within the capture tolerance and no pause or sleep explaining them.
+    """Stretches of a second or more each source records nothing for, by source, counting captured
+    text only while the user is present.
     """
     window = [(p[0].start, p[-1].end) for p in observed_periods(timeline, WINDOW_SOURCE)]
     present = merge((span.start, span.end) for span in afk if not span.afk)
@@ -55,10 +51,7 @@ def unobserved(
 def explained(
     timeline: Timeline, records: Sequence[Capture], afk: Sequence[ReportedAfk]
 ) -> tuple[ExplainedGap, ...]:
-    """Each pause, excluded app's time in front and recorded sleep, oldest first.
-
-    A sleep lasts until the next record or until the user is next present, whichever comes first.
-    """
+    """Each pause, excluded app's time in front and recorded sleep, oldest first."""
     starts = [start for start, _ in merge((s.start, s.end) for s in afk if not s.afk)]
     times = [record.at for record in records]
     faults = timeline.faults_of(*EXPLAINED_KINDS)

@@ -1,5 +1,3 @@
-"""Built datasets cached per user and shared by every worktree, keyed by what shapes them."""
-
 from __future__ import annotations
 
 import dataclasses
@@ -29,8 +27,6 @@ Build = Callable[[DatasetInputs, Path], object]
 
 @dataclass(frozen=True)
 class CachedDataset:
-    """A complete cache entry, and whether this request built it."""
-
     key: str
     folder: Path
     built: bool
@@ -45,7 +41,6 @@ class CachedDataset:
 
 
 def cache_root() -> Path:
-    """The cache folder: $COMPUTER_HISTORY_DATASET_CACHE, else the user cache folder."""
     configured = os.environ.get(CACHE_ENV_VAR)
     if configured:
         return Path(configured).expanduser()
@@ -56,7 +51,6 @@ def cache_root() -> Path:
 
 
 def dataset_key(inputs: DatasetInputs, code: Path = PACKAGE) -> str:
-    """A hash of the inputs, package code and migrations, and schema, SQLite and Python versions."""
     digest = hashlib.sha256()
     versions = {
         "inputs": dataclasses.asdict(inputs),
@@ -77,10 +71,7 @@ def dataset_key(inputs: DatasetInputs, code: Path = PACKAGE) -> str:
 def cached_dataset(
     inputs: DatasetInputs, root: Path, build: Build = build_dataset
 ) -> CachedDataset:
-    """The entry for the inputs, built in a temporary folder and renamed into place if missing.
-
-    A build that loses the race to another discards its copy and returns the winner's entry.
-    """
+    """Build the entry in a staging folder if missing."""
     key = dataset_key(inputs)
     entry = root / key
     if _complete(entry):
@@ -96,7 +87,6 @@ def cached_dataset(
 
 
 def _place(staging: Path, entry: Path, aside: Path) -> bool:
-    """Rename the staging folder into place under the cache's lock; False if already complete."""
     with _locked(entry.parent):
         if _complete(entry):
             return False
@@ -131,12 +121,10 @@ def _discard(entry: Path, aside: Path) -> None:
 
 
 def open_cached(dataset: CachedDataset) -> sqlite3.Connection:
-    """Open the entry's database for reading only."""
     return connect_immutable(dataset.db_path)
 
 
 def copy_dataset(dataset: CachedDataset, destination: Path) -> tuple[Path, ...]:
-    """Copy every file of the entry into the destination folder; returns the top-level paths."""
     destination.mkdir(parents=True, exist_ok=True)
     copied: list[Path] = []
     for item in sorted(dataset.folder.iterdir()):

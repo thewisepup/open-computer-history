@@ -1,5 +1,3 @@
-"""A stable install to update: the commits it moves between and the state a test compares."""
-
 from __future__ import annotations
 
 import json
@@ -20,7 +18,6 @@ NEWEST = "d" * 40
 
 
 def install_older(run: RunCli, live: Path, checkout: Path) -> Layout:
-    """A stable install of OLDER over a live database holding two windows."""
     with writer(live / DATABASE_NAME, "a", "b"):
         pass
     assert run(checkout, "install", host=FakeHost(checks={OLDER: gate_runs()}))[0] == 0
@@ -36,7 +33,6 @@ def health(layout: Layout) -> HealthFile:
 
 
 def updating(layout: Layout, *starts: BackendStart, **options: object) -> FakeHost:
-    """main with NEWER passing over the installed OLDER, the backend's starts scripted."""
     return FakeHost(
         checks={NEWER: gate_runs(), OLDER: gate_runs()},
         loaded=[BACKEND.label],

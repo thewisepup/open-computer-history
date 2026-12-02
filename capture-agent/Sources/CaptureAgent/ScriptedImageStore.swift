@@ -1,7 +1,6 @@
 import CoreGraphics
 import Foundation
 
-/// Saves pictures through another store and reads back, for each saved file, the scripted recognized text of the window focused when it was saved.
 final class ScriptedImageStore: ImageStore, @unchecked Sendable {
     private let images: any ImageStore
     private let mac: ScriptedMac

@@ -120,8 +120,6 @@ class InvalidRecord(ValueError):
 
 @dataclass(frozen=True)
 class ParsedRecord:
-    """A checked spool record: its id, capture time and kind, plus every field as written."""
-
     id: str
     captured_at: datetime
     kind: str
@@ -129,10 +127,7 @@ class ParsedRecord:
 
 
 def parse_record(line: str) -> ParsedRecord:
-    """The record on one spool line, or InvalidRecord if it is malformed or of another version.
-
-    The error names the line's kind whenever the line names one this backend knows.
-    """
+    """The record on one spool line, or InvalidRecord if it is malformed or of another version."""
     try:
         data: JsonValue = json.loads(line)
     except (ValueError, RecursionError) as exc:

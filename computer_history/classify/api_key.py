@@ -4,6 +4,7 @@ import logging
 
 from computer_history.failures import CommandFailed
 from computer_history.host import Host, HostError
+from computer_history.logs import fields
 from computer_history.store import DEV_FOLDER_NAME, LIVE_FOLDER_NAME, Profile
 
 API_KEY_ACCOUNT = "openrouter"
@@ -40,5 +41,5 @@ def store_api_key(host: Host, profile: Profile, key: str) -> str:
         host.set_keychain_password(service, API_KEY_ACCOUNT, key)
     except HostError as exc:
         raise ApiKeyNotStored(str(exc)) from None
-    log.info("api key stored", extra={"keychain_service": service})
+    log.info("api key stored", extra=fields(keychain_service=service))
     return service

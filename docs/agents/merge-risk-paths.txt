@@ -5,10 +5,7 @@
 # Each rule is a glob, then "# <trigger> <name>". "*" stays inside one folder,
 # "**" crosses folders, and a leading "**/" also matches at the top. "deleted
 # <glob>" matches only a file the PR deletes or moves away.
-#
-# Triggers 1, 5 and 6 also have checks in scripts/merge-risk that read the
-# diff: migrations that rewrite rows, a test deleted with the code it tests,
-# and dependency or strictness changes in pyproject.toml.
+# Triggers 1, 5 and 6 also have diff checks in scripts/merge-risk.
 
 capture-agent/Sources/CaptureAgent/SpoolRecord.swift  # 2 spool record format
 computer_history/sources/capture_spool/record.py      # 2 spool record format
@@ -29,10 +26,19 @@ computer_history/cli/watchdog.py                      # 3 watchdog
 
 computer_history/stable/updates/**                    # 4 update and rollback
 computer_history/cli/update.py                        # 4 update and rollback
+computer_history/stable/backups.py                    # 4 update and rollback
+computer_history/stable/versions.py                   # 4 update and rollback
+computer_history/store/backup.py                      # 4 update and rollback
 computer_history/stable/gate.py                       # 4 release gate
 
 tests/live_data_guard.py                              # 5 guardrail
-tests/conftest.py                                     # 5 guardrail
+tests/**/conftest.py                                  # 5 guardrail
+pyrightconfig.json                                    # 5 guardrail
+**/ruff.toml                                          # 5 guardrail
+**/.ruff.toml                                         # 5 guardrail
+pytest.ini                                            # 5 guardrail
+tox.ini                                               # 5 guardrail
+setup.cfg                                             # 5 guardrail
 .claude/hooks/**                                      # 5 guardrail
 .claude/settings.json                                 # 5 guardrail
 .githooks/**                                          # 5 guardrail

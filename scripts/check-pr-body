@@ -30,7 +30,7 @@ CALL_OUTS = "Call-outs"
 PLAIN_SECTIONS = 4
 SHAPE_ITEM = re.compile(r"^\d+\. \*\*(.+?)\*\*", re.MULTILINE)
 TWO_WAY_LINE = re.compile(r"`(✅ \*\*Two-way, merges itself\.\*\* Blast: [^`]+)`")
-DOOR_FIELD = re.compile(r"(\w+): ([^(]+?) \(")
+BLAST_FIELD = re.compile(r"(\w+): ([^(]+?) \(")
 NAMED = re.compile(r"^## (.+?)[ \t]*$|^(?:<details>)?\s*<summary>(.+?)</summary>", re.MULTILINE)
 HEADING = re.compile(r"^## ", re.MULTILINE)
 NOT_PROSE = re.compile(r"<!--.*?-->|<details>.*?</details>|```.*?```|`[^`\n]*`", re.DOTALL)
@@ -68,7 +68,7 @@ def section(body: str, name: str) -> str:
     return rest[: end.start()] if end else rest
 
 
-def box_problems(doc: str, box: Any) -> list[str]:
+def opening_problems(doc: str, box: Any) -> list[str]:
     """What is wrong with the decision box or two-way line that opens the description."""
     if box is None:
         return [
@@ -82,10 +82,11 @@ def box_problems(doc: str, box: Any) -> list[str]:
     line = TWO_WAY_LINE.search(doc)
     assert line is not None, f"{PR_DOC} lost its two-way line"
     problems = []
-    for field, choices in DOOR_FIELD.findall(line.group(1)):
+    for field, choices in BLAST_FIELD.findall(line.group(1)):
         options = [c.strip() for c in choices.split("|")]
-        filled = rf"\b{field}: (?:{'|'.join(map(re.escape, options))})\b(?!\s*\|)\s*\(.*\w.*\)"
-        if not re.search(filled, box.header):
+        picked = rf"\b{field}: (?:{'|'.join(map(re.escape, options))})\b(?!\s*\|)\s*\((.*)\)"
+        found = re.search(picked, box.header)
+        if found is None or merge_risk.empty(found[1]):
             problems.append(f"the two-way line has no '{field}: {' | '.join(options)} (<who>)'")
     return problems
 
@@ -121,7 +122,7 @@ def check(body: str, paths: list[str] | None, labels: set[str]) -> list[str]:
     present = named(body)
     problems = [f"missing section '{name}'" for name in sections if name not in present]
     box = load_merge_risk().decision_box(body)
-    problems += box_problems(doc, box)
+    problems += opening_problems(doc, box)
     plain = [("the decision box", "" if box is None else "\n".join([box.header, *box.lines]))]
     plain += [(f"'## {name}'", section(body, name)) for name in sections[:PLAIN_SECTIONS]]
     for where, text in plain:

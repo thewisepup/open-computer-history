@@ -8,6 +8,8 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from tests.scripts import SCRIPTS, load_script
 
 waiting_on_you = load_script("waiting-on-you")
@@ -99,6 +101,24 @@ def test_a_pull_request_that_leaves_the_queue_is_forgotten() -> None:
 
     assert "12:hold" in body and "12:hold" not in left
     assert "#12 (held)" in back
+
+
+def test_brandons_own_notes_around_the_list_are_kept() -> None:
+    body, _ = run([pr(9, box())], INTRO)
+    noted = f"{body}\nNotes: ask about #9 on Friday.\n"
+    again, _ = run([pr(9, box()), pr(12, box())], noted)
+
+    assert again.startswith(INTRO)
+    assert "Notes: ask about #9 on Friday." in again
+    assert len(listed(again)) == 2
+
+
+def test_broken_markers_stop_the_rewrite() -> None:
+    body, _ = run([pr(9, box())], INTRO)
+    broken = body.replace(waiting_on_you.END, "") + "\nNotes.\n"
+
+    with pytest.raises(ValueError, match="markers are broken"):
+        run([pr(9, box())], broken)
 
 
 def test_pull_request_text_cannot_mention_link_or_break_the_markers() -> None:

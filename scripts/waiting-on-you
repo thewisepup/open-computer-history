@@ -2,8 +2,10 @@
 """Rewrite the digest issue's "Waiting on you" list and say whom to mention, as digest.yml runs it.
 
 Reads the open one-way pull requests without one-way-ok as JSON, one object per pull request
-with number, body and since (when it became one-way). Writes the issue's new body, and a comment
-mentioning Brandon for each new hold call and each pull request newly waiting over two days.
+with number, body and since (when it last got door:one-way). Writes the issue's new body, one line
+per pull request: "#n — <Decide> — My call: approve|hold — waiting Nd". Writes a comment that
+mentions Brandon for a hold call or a wait over two days, once each per pull request while it
+stays listed; a hidden marker in the body remembers whom it mentioned.
 """
 
 from __future__ import annotations
@@ -26,13 +28,14 @@ START = "<!-- waiting-on-you:start -->"
 END = "<!-- waiting-on-you:end -->"
 MENTIONED = re.compile(r"<!-- waiting-on-you mentioned=([\w:,]*) -->")
 SECTION = re.compile(
-    rf"\n*{re.escape(HEADING)}\n.*?{re.escape(END)}(?:\n{MENTIONED.pattern})?\n*", re.DOTALL
+    rf"\n*(?:{re.escape(HEADING)}\n+)?{re.escape(START)}.*?{re.escape(END)}"
+    rf"(?:\n{MENTIONED.pattern})?\n*",
+    re.DOTALL,
 )
 OWNER = "@thewisepup"
-LONG_WAIT = timedelta(days=2)
+MENTION_AFTER = timedelta(days=2)
 HOLD = "hold"
-WAITED = "2d"
-WIDTH = 160
+DECIDE_WIDTH = 160
 UNSAFE = re.compile(r"[\x00-\x1f\x7f`<>\[\]|]")
 
 
@@ -42,7 +45,7 @@ class Waiting:
     decide: str
     call: str
     days: int
-    long: bool
+    overdue: bool
 
 
 @functools.cache
@@ -59,7 +62,7 @@ def load_merge_risk() -> ModuleType:
 def tidy(text: str) -> str:
     """Untrusted pull request text made safe to quote in one line: no markup, mentions or links."""
     text = " ".join(UNSAFE.sub(" ", text).split()).replace("@", "@\u200b")
-    return text if len(text) <= WIDTH else text[: WIDTH - 1] + "…"
+    return text if len(text) <= DECIDE_WIDTH else text[: DECIDE_WIDTH - 1] + "\u2026"
 
 
 def waiting(pr: dict[str, object], now: datetime) -> Waiting:
@@ -74,12 +77,16 @@ def waiting(pr: dict[str, object], now: datetime) -> Waiting:
         decide=tidy(decide) or "no decision box",
         call=found["call"] if found else "none",
         days=max(waited.days, 0),
-        long=waited > LONG_WAIT,
+        overdue=waited > MENTION_AFTER,
     )
 
 
 def queue(prs: list[dict[str, object]], body: str, now: datetime) -> tuple[str, str]:
     """The issue's new body, and the comment that mentions Brandon, empty when nothing is new."""
+    body = body.replace("\r\n", "\n")
+    starts, ends = body.count(START), body.count(END)
+    if (starts, ends) not in ((0, 0), (1, 1)) or body.find(START) > body.find(END):
+        raise ValueError("the issue body's waiting-on-you markers are broken: fix them by hand")
     found = MENTIONED.search(body)
     mentioned = set(filter(None, found[1].split(","))) if found else set()
     rows = sorted((waiting(pr, now) for pr in prs), key=lambda row: row.number)
@@ -92,7 +99,7 @@ def queue(prs: list[dict[str, object]], body: str, now: datetime) -> tuple[str, 
     for row in rows:
         for mark, due, why in (
             (f"{row.number}:{HOLD}", row.call == HOLD, "held"),
-            (f"{row.number}:{WAITED}", row.long, f"waiting {row.days}d"),
+            (f"{row.number}:{MENTION_AFTER.days}d", row.overdue, f"waiting {row.days}d"),
         ):
             if due:
                 keep.add(mark)
@@ -109,7 +116,7 @@ def queue(prs: list[dict[str, object]], body: str, now: datetime) -> tuple[str, 
             f"<!-- waiting-on-you mentioned={marks} -->",
         ]
     )
-    rest = SECTION.sub("\n\n", body.replace("\r\n", "\n")).strip()
+    rest = SECTION.sub("\n\n", body).strip()
     new_body = f"{rest}\n\n{section}\n" if rest else f"{section}\n"
     comment = "\n".join([f"{OWNER} waiting on your `one-way-ok`:", *news]) + "\n" if news else ""
     return new_body, comment
@@ -125,7 +132,11 @@ def main() -> int:
     args = parser.parse_args()
     now = datetime.fromisoformat(args.now.replace("Z", "+00:00"))
     prs = json.loads(args.prs.read_text(encoding="utf-8"))
-    body, comment = queue(prs, args.issue_body.read_text(encoding="utf-8"), now)
+    try:
+        body, comment = queue(prs, args.issue_body.read_text(encoding="utf-8"), now)
+    except ValueError as error:
+        print(f"waiting-on-you: {error}", file=sys.stderr)
+        return 2
     args.body_out.write_text(body, encoding="utf-8")
     args.comment_out.write_text(comment, encoding="utf-8")
     print(body)

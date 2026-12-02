@@ -16,7 +16,7 @@ same area is two-way: the last column says what that costs.
 | 1 | Loses or rewrites stored `observations`: a migration that drops, deletes or updates existing rows, dedup, a rewrite; or captures a new kind of content (a privacy call) | raw rows are immutable, so a lost or rewritten row stays that way | #241 stored every AFK event whole | an additive field that stores a wrong value merges itself; `rebuild-signals` can't fix the raw rows it wrote |
 | 2 | Changes the spool record format, or code that deletes spool files | a lost or misread spool record is gone | #240 never reuses a spool file name | a reader refactor that misreads a file merges itself; the file is still on disk until a deleting change runs |
 | 3 | Changes the capture agent's signing, entitlements, permissions (TCC), or the watchdog's own code | a capture the Mac stops allowing, or a watchdog that stops watching, loses time nobody backfills | — | the agent's launch, relaunch, LaunchAgents and other sources merge themselves; a break there shows in `status` and the watchdog's alert |
-| 4 | Changes code that runs during update or rollback, or the release gate | a broken update can't install the fix for itself | #199 rolls back the backend only | install, and helpers that update imports (health, versions, backups), merge themselves; a break there still installs the fix by hand |
+| 4 | Changes code that runs during update or rollback, or the release gate | a broken update can't install the fix for itself | #199 rolls back the backend only | install, and other helpers that update imports (ingest health, the agent swap), merge themselves; a break there can still install the fix by hand |
 | 5 | Loosens a guardrail: CI workflows, agent and git hooks, the live-data guard, the release gate, these rules; deletes or moves a test with the code it tests; lowers lint, type or test strictness | the next mistake goes unnoticed | #226 lets agents run status, #202 drops the perf gate | deleting or moving a test on its own merges itself; a test that only tested something by a re-export of its package is missed |
 | 6 | Secrets, CI permissions, network exposure (loopback binding), anything published to the public repository (the `pr-evidence` branch); adds or changes a dependency | a leak can't be taken back; a dependency runs code on the Mac | #183 keeps the conflict fixer away from secrets | other `pyproject.toml` edits (mutmut, packaging) merge themselves |
 | 7 | Deletes or renames something an outside client calls (an MCP tool, a REST route), or spends money | someone already depends on it | #245 deletes the proof of concept, #222 sets the spend cap | no file defines MCP tools or REST routes on `main` today, so only the classifier catches this; `docs/DESIGN.md` and `GLOSSARY.md` edits merge themselves with a digest line |
@@ -59,16 +59,21 @@ Two judges, and either can make it one-way; neither can make it two-way again.
   - **Migrations** (trigger 1): a new file under
     `computer_history/store/migrations/` whose SQL, comments aside, has
     `DROP`, `DELETE`, `UPDATE`, `REPLACE` or `TRUNCATE`; or any change to,
-    deletion or move of a migration already there.
+    deletion or move of a migration already there. And Python lines added
+    under `computer_history/` that delete from, update, replace into, alter
+    or drop `observations`, or drop a trigger.
   - **Dependencies** (trigger 6): a requirement in `[project] dependencies`
     or an `optional-dependencies` group that is new or written differently
     (a new version). Removing one is two-way.
   - **Strictness** (trigger 5): under `[tool.pyright]`, `[tool.ruff]` and
     `[tool.pytest.ini_options]`, any setting removed; a list item removed; an
     item added to a list whose name has ignore, exclude, omit, filterwarnings
-    or addopts; a new such setting; a level lowered (`strict` to `basic`,
-    `error` to `warning`, `true` to `false`), or set new at its lowest; any
-    other changed value, since it can't tell which way it went.
+    or addopts; a new setting, unless it is a level above the lowest
+    (`reportX = "error"`, `strictX = true`); a level lowered (`strict` to
+    `basic`, `error` to `warning`, `true` to `false`); any other changed
+    value, since it can't tell which way it went. The other files that can
+    hold these settings (`pyrightconfig.json`, `ruff.toml`, `pytest.ini`,
+    `tox.ini`, `setup.cfg`) are path rules.
   - **Tests** (trigger 5): a `tests/**/test_*.py` deleted or moved while a
     file it tests changed: a module it imports from `computer_history`
     (`from a.b import c` counts `a/b.py`, `a/b/__init__.py`, `a/b/c.py` and

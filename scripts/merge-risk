@@ -29,15 +29,21 @@ ONE_WAY_BOX = re.compile(r"Needs your OK: one-way \((?P<why>.*)\)")
 TWO_WAY_BOX = re.compile(r"Two-way, merges itself\.")
 BOX_ITEMS = ("Decide", "Why you should care", "If wrong", "My call", "Undo")
 BOX_LABELS = (*BOX_ITEMS, "Approve")
-CALL = re.compile(r"(?P<call>approve|hold)\b(?!\s*\|)\W*(?P<reason>.*)")
+CALL = re.compile(r"(?P<call>approve|hold)\b(?!\s*(?:[|/]|or\b))\W*(?P<reason>.*)")
 PLACEHOLDERS = {"", "none", "tbd", "todo", "tk", "n/a", "na", "-", "--", "...", "?", "x"}
-HINT = re.compile(r"<[^<>]*>")
+HINT = re.compile(r"<[^<>]*\s[^<>]*>")
 MARKUP = re.compile(r"[*_`]")
 APPROVAL = re.compile(r"<!-- door-approved-patch-id: (\S+) -->")
 EMPTY_DIFF = "empty"
 MIGRATIONS = "computer_history/store/migrations/"
 SQL_COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
 LOSSY_SQL = re.compile(r"\b(DROP|DELETE|UPDATE|REPLACE|TRUNCATE)\b", re.IGNORECASE)
+LOSSY_CODE = re.compile(
+    r"\b(?:DELETE\s+FROM|UPDATE|DROP\s+TABLE(?:\s+IF\s+EXISTS)?|REPLACE\s+INTO|ALTER\s+TABLE)"
+    r"\s+observations\b|\bDROP\s+TRIGGER\b",
+    re.IGNORECASE,
+)
+CODE_FOLDER = "computer_history/"
 PYPROJECT = "pyproject.toml"
 STRICTNESS = ("tool.pyright", "tool.ruff", "tool.pytest.ini_options")
 PERMISSIVE_KEY = re.compile(r"ignore|exclude|omit|filterwarnings|addopts", re.IGNORECASE)
@@ -183,6 +189,23 @@ def lossy_migrations(fork: str, head: str, changes: list[Change]) -> list[str]:
     return reasons
 
 
+def lossy_code(fork: str, head: str) -> list[str]:
+    """Python lines the diff adds that delete or rewrite observations, or drop a trigger."""
+    diff = git("diff", "-U0", "--no-color", "--no-ext-diff", fork, head, "--", CODE_FOLDER)
+    added: dict[str, list[str]] = {}
+    path = None
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") and line.endswith(".py") else None
+        elif path and line.startswith("+"):
+            added.setdefault(path, []).append(line[1:])
+    return [
+        f"1 observations: {path} (adds SQL dropping or rewriting rows: {' '.join(sql[0].split())})"
+        for path, lines in added.items()
+        if (sql := LOSSY_CODE.search("\n".join(lines)))
+    ]
+
+
 def flatten(table: object, prefix: str) -> dict[str, object]:
     if not isinstance(table, dict):
         return {prefix: table}
@@ -209,12 +232,12 @@ def ranked(value: object) -> tuple[int, int] | None:
 
 
 def loosens(key: str, old: object, new: object) -> bool:
-    """Whether changing a strictness setting from old to new could relax it; unsure counts."""
+    """Whether a strictness setting changed from old to new could relax it."""
     if new is None:
         return True
     if old is None:
         level = ranked(new)
-        return bool(PERMISSIVE_KEY.search(key) and new) or (level is not None and level[1] == 0)
+        return level is None or level[1] == 0
     if isinstance(old, list) and isinstance(new, list):
         removed = [item for item in old if item not in new]
         added = [item for item in new if item not in old]
@@ -322,6 +345,7 @@ def judge(base: str, head: str) -> tuple[list[str], Door]:
     found = one_way_matches(changes, parse_rules(text))
     reasons = [f"{rule.trigger} {rule.name}: {path} ({rule.glob})" for path, rule in found]
     reasons += lossy_migrations(fork, head, changes)
+    reasons += lossy_code(fork, head)
     reasons += pyproject_reasons(fork, head, changes)
     reasons += deleted_test_reasons(fork, changes)
     return reasons, Door.ONE_WAY if reasons else Door.TWO_WAY
@@ -379,7 +403,7 @@ def plain(text: str) -> str:
 
 
 def empty(text: str) -> bool:
-    return plain(text) in PLACEHOLDERS or bool(HINT.fullmatch(plain(text)))
+    return plain(text) in PLACEHOLDERS or bool(HINT.search(plain(text)))
 
 
 def my_call(value: str) -> re.Match[str] | None:
@@ -421,7 +445,7 @@ def box_problems(box: Box) -> list[str]:
     for label, value in items:
         if label == "My call":
             found = my_call(value)
-            if found is None or empty(found["reason"]):
+            if found is None or empty(found["reason"]) or empty(value):
                 problems.append("decision box: 'My call' must be approve or hold, then a reason")
         elif empty(value):
             problems.append(f"decision box: '{label}' has no real content")

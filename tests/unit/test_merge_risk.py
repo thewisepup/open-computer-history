@@ -207,6 +207,10 @@ BASE_FILES = {
     "computer_history/sources/ingest_health.py": CODE,
     "computer_history/status/report.py": CODE,
     "computer_history/watchdog/checks.py": CODE,
+    "computer_history/store/observations.py": CODE,
+    "computer_history/store/signals.py": CODE,
+    "computer_history/stable/backups.py": CODE,
+    "tests/unit/conftest.py": CODE,
     ".claude/hooks/guard-live-data.py": CODE,
     ".claude/hooks/shell_commands.py": CODE,
     ".github/workflows/ci.yml": CODE,
@@ -294,6 +298,18 @@ REGRESSIONS: list[tuple[str, Edits, set[int]]] = [
         {1},
     ),
     ("watchdog", edits("computer_history/watchdog/checks.py"), {3}),
+    ("rollback-restore", edits("computer_history/stable/backups.py"), {4}),
+    ("unit-conftest", edits("tests/unit/conftest.py"), {5}),
+    ("pyright-config-file", {"pyrightconfig.json": '{"typeCheckingMode": "off"}\n'}, {5}),
+    (
+        "observations-rewritten-in-code",
+        {
+            "computer_history/store/observations.py": (
+                'conn.execute("""\n    DELETE FROM\n        observations WHERE id = ?\n""")\n'
+            )
+        },
+        {1},
+    ),
     ("signing", edits("capture-agent/scripts/build.sh"), {3}),
     ("dependency-added", pyproject("dependencies = []", 'dependencies = ["requests>=2"]'), {6}),
     ("dependency-version", pyproject('"ruff==0.17.6"', '"ruff==0.18.0"'), {6}),
@@ -371,6 +387,11 @@ REGRESSIONS: list[tuple[str, Edits, set[int]]] = [
         set(),
     ),
     ("design-doc", edits("docs/DESIGN.md"), set()),
+    (
+        "signals-rebuilt-in-code",
+        {"computer_history/store/signals.py": 'conn.execute("DELETE FROM signals")\n'},
+        set(),
+    ),
     ("test-deleted-alone", edits(deleted=("tests/unit/test_install.py",)), set()),
     (
         "test-moved-alone",
@@ -440,6 +461,8 @@ def test_past_pull_requests_get_the_door_the_narrowed_rules_give_them(
         ("tool.pyright.reportMissingImports", "error", "warning", True),
         ("tool.pyright.reportMissingImports", None, "none", True),
         ("tool.pyright.reportMissingImports", None, "error", False),
+        ("tool.pytest.ini_options.python_files", None, ["nothing_*.py"], True),
+        ("tool.pyright.executionEnvironments", None, [{"root": "x"}], True),
         ("tool.pyright.strictListInference", True, False, True),
         ("tool.pyright.strictListInference", False, True, False),
         ("tool.pyright.typeCheckingMode", "standard", "strict", False),
@@ -617,11 +640,28 @@ BAD_CALL = "'My call' must be approve or hold, then a reason"
         ),
         *(
             (FILLED_BOX.replace(WRONG, value), "'If wrong' has no real content")
-            for value in ("**None**", "TBD", "_None_", "`None`", "N/A", "", "<what you'd see>")
+            for value in (
+                "**None**",
+                "TBD",
+                "_None_",
+                "`None`",
+                "N/A",
+                "",
+                "<what you'd see>",
+                "<what you'd see> mostly",
+            )
         ),
         *(
             (FILLED_BOX.replace(CALL, value), BAD_CALL)
-            for value in ("approve | hold — <one reason>", "hold", "approve —", "maybe — why")
+            for value in (
+                "approve | hold — <one reason>",
+                "approve / hold — <one reason>",
+                "approve or hold — a reason",
+                "approve — <one reason>",
+                "hold",
+                "approve —",
+                "maybe — why",
+            )
         ),
     ],
     ids=[
@@ -644,7 +684,11 @@ BAD_CALL = "'My call' must be approve or hold, then a reason"
         "n-a",
         "empty",
         "template-hint",
+        "partial-template-hint",
         "call-template",
+        "call-template-slash",
+        "call-template-or",
+        "call-reason-hint",
         "call-without-reason",
         "call-dash-only",
         "call-neither",

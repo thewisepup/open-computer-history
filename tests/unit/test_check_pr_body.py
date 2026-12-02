@@ -109,8 +109,12 @@ def test_a_missing_section_is_named() -> None:
             "✅ **Two-way, merges itself.** Blast: low",
             "the two-way line has no 'Blast: low | medium | high (<who>)'",
         ),
+        (
+            "✅ **Two-way, merges itself.** Blast: low (<who it hits>)",
+            "the two-way line has no 'Blast: low | medium | high (<who>)'",
+        ),
     ],
-    ids=["missing", "old door line", "template placeholder", "no who"],
+    ids=["missing", "old door line", "template placeholder", "no who", "who placeholder"],
 )
 def test_the_two_way_line_must_open_the_description_with_a_blast_picked(
     top: str, problem: str
@@ -124,14 +128,11 @@ def test_a_box_below_the_top_does_not_count() -> None:
     assert check(body) == [NO_BOX]
 
 
-def test_a_one_way_box_needs_its_items_in_order() -> None:
-    swapped = ONE_WAY_BOX.replace(
-        "> - **If wrong:** a pull request waits on a check for no reason.\n", ""
-    ).replace("> - **Undo:**", "> - **If wrong:** a pull request waits.\n> - **Undo:**")
+def test_a_one_way_box_gets_the_door_checks_problems() -> None:
+    unfilled = ONE_WAY_BOX.replace("a pull request waits on a check for no reason.", "TBD")
 
-    assert check(VALID.replace(TWO_WAY, swapped)) == [
-        "decision box: put the items in this order: "
-        "Decide, Why you should care, If wrong, My call, Undo"
+    assert check(VALID.replace(TWO_WAY, unfilled)) == [
+        "decision box: 'If wrong' has no real content"
     ]
 
 

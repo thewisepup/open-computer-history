@@ -95,7 +95,7 @@ jobs:
           : > "$RUNNER_TEMP/since"
           for n in $(jq -r '.[].number' "$RUNNER_TEMP/open.json"); do
             since=$(gh api --paginate "repos/$REPO/issues/$n/events?per_page=100" \
-              --jq '.[] | select(.event == "labeled" and .label.name == "door:one-way") | .created_at' | sed -n 1p)
+              --jq '.[] | select(.event == "labeled" and .label.name == "door:one-way") | .created_at' | sed -n '$p')
             jq -n --argjson n "$n" --arg since "$since" '{($n | tostring): $since}' >> "$RUNNER_TEMP/since"
           done
           jq -s 'add // {}' "$RUNNER_TEMP/since" > "$RUNNER_TEMP/since.json"

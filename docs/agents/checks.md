@@ -106,16 +106,14 @@ repository and pull requests and writes issues.
   covered, up to 15 minutes ago so search has indexed it, that lacked
   `one-way-ok` when it merged: `#n title — <its two-way line>`. A day with
   nothing to list comments nothing; the next digest covers it.
-- It rewrites the issue body's "Waiting on you" list, one line per open
-  `door:one-way` pull request without `one-way-ok`:
-  `#n — <Decide> — My call: approve|hold — waiting Nd`, counted from when it
-  got `door:one-way`. It mentions Brandon in a comment only for a new `hold`
-  call and for a pull request waiting over two days, once each per pull
-  request while it stays in the list; a hidden marker in the body remembers
-  whom it mentioned.
+- It rewrites the issue body's "Waiting on you" list of open `door:one-way`
+  pull requests without `one-way-ok`, and mentions Brandon for new `hold`
+  calls and long waits, with
+  [`scripts/waiting-on-you`](../../scripts/waiting-on-you): its docstring
+  and tests hold the rules. When the list's markers in the body are broken,
+  the step fails rather than guess.
 - Pull request text reaches it only through files, never the shell or a
-  step output. `scripts/waiting-on-you` strips mentions, links, markup and
-  HTML from the Decide line it quotes.
+  step output.
 
 ## Merge conflicts
 

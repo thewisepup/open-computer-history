@@ -1021,3 +1021,61 @@ def test_every_exported_name_is_used_outside_its_module(init: Path) -> None:
         if element.value not in _used_outside_package_inits()
     ]
     assert not bad, f"S11: drop these from __all__, nothing outside their module uses them: {bad}"
+
+
+SWAP_HELPERS = PACKAGE / "store" / "paths.py"
+OUTSIDE_THE_SWAP_HELPERS = [path for path in SOURCES if path != SWAP_HELPERS]
+SWAPS_BY_HAND = {
+    "computer_history/store/backup.py": "database files move with their sidecars under the"
+    " SQLite lock that lives there, and the restore crash test in test_backups.py covers them",
+}
+
+
+def _renames(tree: ast.Module) -> list[tuple[int, str]]:
+    """Each call that renames over a path: .rename, os.rename, os.replace and Path.replace."""
+    names = _imported_names(tree)
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        qualified = _qualified(node.func, names)
+        if qualified in ("os.rename", "os.replace"):
+            found.append((node.lineno, qualified))
+        elif isinstance(node.func, ast.Attribute) and (
+            node.func.attr == "rename"
+            or (node.func.attr == "replace" and len(node.args) == 1 and not node.keywords)
+        ):
+            found.append((node.lineno, f".{node.func.attr}"))
+    return found
+
+
+def test_the_rename_check_sees_every_form() -> None:
+    tree = ast.parse(
+        "import os\nfrom os import replace as swap\n"
+        "def f(path, other, moment, text):\n    path.rename(other)\n    os.rename(path, other)\n"
+        "    os.replace(path, other)\n    swap(path, other)\n    path.replace(other)\n"
+        "    text.replace('a', 'b')\n    moment.replace(microsecond=0)\n    os.link(path, other)\n"
+    )
+    assert _renames(tree) == [
+        (4, ".rename"),
+        (5, "os.rename"),
+        (6, "os.replace"),
+        (7, "os.replace"),
+        (8, ".replace"),
+    ]
+
+
+@pytest.mark.parametrize("path", OUTSIDE_THE_SWAP_HELPERS, ids=_ids(OUTSIDE_THE_SWAP_HELPERS))
+def test_files_and_directories_are_swapped_only_through_the_store_helpers(path: Path) -> None:
+    if _rel(path) in SWAPS_BY_HAND:
+        return
+    bad = [f"{_rel(path)}:{line}: {name}" for line, name in _renames(_tree(path))]
+    assert not bad, (
+        "A13: write a file with replace_atomically and swap a directory with swap_directory"
+        f" (store/paths.py), or add the file to SWAPS_BY_HAND with the reason: {bad}"
+    )
+
+
+def test_every_hand_written_swap_exemption_is_still_needed() -> None:
+    used = {_rel(path) for path in OUTSIDE_THE_SWAP_HELPERS if _renames(_tree(path))}
+    assert sorted(set(SWAPS_BY_HAND) - used) == []

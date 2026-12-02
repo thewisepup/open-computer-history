@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Generator, Iterable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from computer_history.logs import progress_step
+from computer_history.failures import CommandFailed
+from computer_history.logs import fields, progress_step
 from computer_history.store.db import transaction
 
 log = logging.getLogger(__name__)
@@ -51,6 +53,28 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 SignalRow = tuple[int, str, str, str, Signal]
 
 
+_SET_PROJECTION = """
+INSERT INTO signals_projection (id, version) VALUES (1, ?)
+ON CONFLICT (id) DO UPDATE SET version = excluded.version
+"""
+
+_STAMP_PROJECTION_IF_NO_SIGNALS = """
+INSERT INTO signals_projection (id, version)
+SELECT 1, ? WHERE NOT EXISTS (SELECT 1 FROM signals)
+ON CONFLICT (id) DO UPDATE SET version = excluded.version
+"""
+
+
+def projection_version(conn: sqlite3.Connection) -> int | None:
+    """The projection version stored signals were made with, or None if none is recorded."""
+    row = conn.execute("SELECT version FROM signals_projection WHERE id = 1").fetchone()
+    return None if row is None else row[0]
+
+
+def stamp_projection_if_no_signals(conn: sqlite3.Connection, version: int) -> None:
+    conn.execute(_STAMP_PROJECTION_IF_NO_SIGNALS, (version,))
+
+
 def write_signals(conn: sqlite3.Connection, rows: Iterable[SignalRow]) -> None:
     conn.executemany(
         _INSERT_SIGNAL,
@@ -85,6 +109,18 @@ class RebuildAborted(RuntimeError):
         self.unclaimed = unclaimed
 
 
+class RebuildDatabaseError(CommandFailed, sqlite3.OperationalError):
+    """SQLite refused the rebuild's reads or writes."""
+
+
+@contextmanager
+def _as_rebuild_database_error() -> Generator[None]:
+    try:
+        yield
+    except sqlite3.OperationalError as exc:
+        raise RebuildDatabaseError(str(exc)) from exc
+
+
 def rebuild_signals(
     conn: sqlite3.Connection,
     project: Projector,
@@ -92,8 +128,11 @@ def rebuild_signals(
     claimed: Collection[str] | None = None,
     batch_size: int = DEFAULT_BATCH_SIZE,
     allow_shrink: bool = False,
+    projection: int | None = None,
 ) -> RebuildResult:
-    """Wipe the signals table and re-project every observation in one transaction."""
+    """Wipe the signals table and re-project every observation in one transaction, recording
+    the projection version when given.
+    """
     if conn.in_transaction:
         raise RuntimeError(
             "rebuild_signals opens its own transaction; it must not be called inside transaction()"
@@ -115,7 +154,7 @@ def rebuild_signals(
                 failed_ids=tuple(failed_ids),
             )
 
-    with transaction(conn):
+    with _as_rebuild_database_error(), transaction(conn):
         if claimed is not None:
             _refuse_unclaimed(conn, claimed)
         before = conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
@@ -130,7 +169,7 @@ def rebuild_signals(
             if scanned % step == 0:
                 log.info(
                     "rebuild progress",
-                    extra={"scanned": scanned, "observations": total, "projected": projected},
+                    extra=fields(scanned=scanned, observations=total, projected=projected),
                 )
             try:
                 signal = project(source, payload)
@@ -142,15 +181,13 @@ def rebuild_signals(
                     failed_ids.append(observation_id)
                     log.warning(
                         "observation skipped: its payload cannot be projected",
-                        extra={
-                            "observation_id": observation_id,
-                            "source": source,
-                            "error": type(exc).__name__,
-                        },
+                        extra=fields(
+                            observation_id=observation_id, source=source, error=type(exc).__name__
+                        ),
                     )
                     log.debug(
                         "projection error",
-                        extra={"observation_id": observation_id, "error": repr(exc)},
+                        extra=fields(observation_id=observation_id, error=repr(exc)),
                     )
                 check_failures(total)
                 continue
@@ -166,7 +203,7 @@ def rebuild_signals(
         if failed > MAX_LOGGED_FAILURES:
             log.warning(
                 "more observations skipped, not logged one by one",
-                extra={"unlogged": failed - MAX_LOGGED_FAILURES},
+                extra=fields(unlogged=failed - MAX_LOGGED_FAILURES),
             )
         check_failures(total)
         if (
@@ -181,6 +218,8 @@ def rebuild_signals(
                 failed_ids=tuple(failed_ids),
                 shrink=True,
             )
+        if projection is not None:
+            conn.execute(_SET_PROJECTION, (projection,))
     return RebuildResult(
         signals_before=before,
         signals_after=projected,

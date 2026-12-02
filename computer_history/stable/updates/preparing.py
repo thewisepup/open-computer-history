@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
+from computer_history.failures import CommandFailed
 from computer_history.host import Host, HostError
 from computer_history.stable.backups import BackupFailed, take_pre_update_backup
 from computer_history.stable.capture_agent import AgentPlan, holds_agent, place_agent, plan_agent
@@ -22,7 +23,7 @@ from computer_history.stable.versions import (
 from computer_history.store import DatabaseCopy, SpoolHold, sidecars
 
 
-class UpdateFailed(Exception):
+class UpdateFailed(CommandFailed):
     """Update stopped before switching versions."""
 
 

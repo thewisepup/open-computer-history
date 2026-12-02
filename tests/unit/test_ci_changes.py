@@ -10,7 +10,6 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "ci-changes"
-# Names in fake data, never a file of this repo read.
 NOT_REPO_DOCS = {"README.md", "posts/sqlite-wal.md"}
 
 
@@ -48,11 +47,27 @@ def reaches(*paths: str) -> dict[str, bool]:
                 "docs/agents/merge-risk-paths.txt",
                 ".github/workflows/door.yml",
                 "tests/unit/test_merge_risk.py",
+                "scripts/merge-resolution",
+                ".github/workflows/digest.yml",
+                "tests/unit/test_merge_resolution.py",
             ),
             True,
             False,
             False,
         ),
+        (
+            (
+                "scripts/check-pr-body",
+                "scripts/script_import.py",
+                "formal/handoff-paths.txt",
+                ".github/workflows/pr-body.yml",
+                "tests/unit/test_check_pr_body.py",
+            ),
+            True,
+            False,
+            False,
+        ),
+        (("scripts/pr-files",), True, True, True),
         (("pyproject.toml",), True, True, False),
         (("somewhere/new.py",), True, True, False),
         ((), True, True, True),

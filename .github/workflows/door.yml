@@ -1,12 +1,14 @@
 name: Door
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, auto_merge_enabled]
 
 concurrency:
-  group: door-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: >-
+    door-${{ github.event.pull_request.number }}-${{
+    github.event.action == 'auto_merge_enabled' && 'auto-merge' || 'judge' }}
+  cancel-in-progress: false
 
 permissions: {}
 
@@ -15,46 +17,54 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.pull_request.base.ref }}
           fetch-depth: 0
-      - name: Judge the diff by the base branch's rules
-        id: judge
-        env:
-          PR: ${{ github.event.pull_request.number }}
+          persist-credentials: false
+      - name: Fetch the pull request's head as data, never to run
         run: |
           git fetch --no-tags origin "+refs/pull/$PR/head:refs/remotes/pr/head"
-          script=scripts/merge-risk
-          if [ ! -f "$script" ]; then
-            script="$RUNNER_TEMP/merge-risk"
-            git show pr/head:scripts/merge-risk > "$script"
-          fi
-          echo "script=$script" >> "$GITHUB_OUTPUT"
-          python3 "$script" judge --base HEAD --head pr/head | tee "$RUNNER_TEMP/judged"
-          grep '^door=' "$RUNNER_TEMP/judged" >> "$GITHUB_OUTPUT"
-      - name: Label a one-way pull request
-        if: steps.judge.outputs.door == 'one-way'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
+          git cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null || git fetch --no-tags origin "$HEAD_SHA"
+      - name: Judge the change by the base branch's rules
+        id: judge
         run: |
-          gh label create door:one-way --repo "$GITHUB_REPOSITORY" --color B60205 \
-            --description "Hard to reverse: waits for Brandon's one-way-ok" 2>/dev/null || true
-          gh label create one-way-ok --repo "$GITHUB_REPOSITORY" --color 0E8A16 \
-            --description "Brandon read this one-way pull request; only he adds it" 2>/dev/null || true
-          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/labels" -f 'labels[]=door:one-way' > /dev/null
-      - name: Hold a one-way door for one-way-ok and a Risk section
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          DOOR: ${{ steps.judge.outputs.door }}
-          SCRIPT: ${{ steps.judge.outputs.script }}
-        run: |
+          python3 scripts/merge-risk judge --base HEAD --head "$HEAD_SHA"
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' > "$RUNNER_TEMP/body"
           gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name' > "$RUNNER_TEMP/labels"
-          python3 "$SCRIPT" gate --door "$DOOR" \
-            --labels-file "$RUNNER_TEMP/labels" --body-file "$RUNNER_TEMP/body"
+          python3 scripts/merge-risk notice --base HEAD --head "$HEAD_SHA" \
+            --labels-file "$RUNNER_TEMP/labels" --body-file "$RUNNER_TEMP/body" > "$RUNNER_TEMP/notice"
+          cat "$RUNNER_TEMP/notice"
+          if [ -s "$RUNNER_TEMP/notice" ]; then echo "one_way=yes" >> "$GITHUB_OUTPUT"; fi
+      - name: Label a one-way pull request
+        if: steps.judge.outputs.one_way == 'yes'
+        run: |
+          gh label create door:one-way --repo "$GITHUB_REPOSITORY" --color B60205 --force \
+            --description "Hard to reverse: never auto-merged, Brandon merges it" 2>/dev/null || true
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/labels" -f 'labels[]=door:one-way' > /dev/null
+      - name: Turn auto-merge off
+        if: steps.judge.outputs.one_way == 'yes'
+        run: |
+          armed() { gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json autoMergeRequest --jq '.autoMergeRequest != null'; }
+          if [ "$(armed)" = true ]; then
+            gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --disable-auto || true
+          fi
+          [ "$(armed)" = false ]
+      - name: Post or update the one-way notice
+        if: steps.judge.outputs.one_way == 'yes' && github.event.action != 'auto_merge_enabled'
+        run: |
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- door-notice -->"))) | .id')
+          id=${ids%%$'\n'*}
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F "body=@$RUNNER_TEMP/notice" > /dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F "body=@$RUNNER_TEMP/notice" > /dev/null
+          fi

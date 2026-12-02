@@ -24,11 +24,11 @@ def project_signal(source: str, payload: Mapping[str, Any] | str) -> Signal | No
     raw_data: JsonValue = event.get("data") if isinstance(event, Mapping) else None
     data = dict(raw_data) if isinstance(raw_data, Mapping) else {}
     if source == WINDOW_SOURCE:
-        app = clean_text(_take_str(data, "app"))
-        title = clean_text(_take_str(data, "title"))
+        app = clean_text(_take_str(data, "app"), None)
+        title = clean_text(_take_str(data, "title"), None)
         return Signal(app=app, title=title, extras=_extras(data))
     url = _take_str(data, "url")
-    title = clean_text(_take_str(data, "title"))
+    title = clean_text(_take_str(data, "title"), None)
     return Signal(url=clean_url(url), domain=extract_domain(url), title=title, extras=_extras(data))
 
 

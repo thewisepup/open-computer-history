@@ -42,7 +42,10 @@ Three escape hatches make a pull request one-way whatever it touches:
 |---|---|---|
 | two-way | low or medium | auto-merges on green CI, silently |
 | two-way | high | auto-merges on green CI, with a line in the daily digest |
-| one-way | any | waits for Brandon's `one-way-ok` label |
+| one-way | any | labelled `door:one-way`, auto-merge kept off; Brandon merges it himself |
+
+Brandon approves a one-way pull request by merging it, with the merge button
+or `gh pr merge`, after reading its Risk section. Nothing else approves it.
 
 ## How a pull request is judged
 
@@ -65,22 +68,39 @@ becomes one-way when `main` moved code into a one-way path, when the
 resolution adapts to a one-way change on `main`, when the resolution writes
 lines neither side had, or when `main`'s rule list grew.
 
-## The labels
+Moving a file away counts as deleting it, so moving a test out of
+`tests/` (or within it) is one-way like deleting it.
+
+## The label and what keeps a pull request from auto-merging
 
 - `door:one-way`: added by the `door` check (`docs/agents/checks.md`) when
-  the path floor matches, or by the classifier. Automation never removes it.
-- `one-way-ok`: added by Brandon alone, after reading. Agents never add it;
-  a guard hook blocks it, as a guard against accidents, not a security
-  boundary.
+  the path floor matches, by the classifier, or after a conflict fix that
+  turned the door one-way. Automation never removes it, so a pull request
+  that was one-way once stays one-way.
+- On a pull request that is one-way or carries the label, `door` turns
+  auto-merge off before it reports, and again whenever anyone turns it on:
+  no agent, routine or fixer can re-arm it. It then posts one comment, kept
+  up to date: "One-way door: auto-merge is off. Brandon merges this himself
+  after reading the Risk section", with the path rules that matched.
+- `door` passes on a one-way pull request. It fails only when it can't do
+  its job (it can't judge the diff, label, or turn auto-merge off), so a
+  pull request is never merged unjudged.
+- Agents never turn auto-merge on for a pull request labelled
+  `door:one-way`, and never merge one themselves.
 
-While a pull request carries `door:one-way`, `door` fails until it also
-carries `one-way-ok` and its Risk section is filled in.
+The Risk section should have every item from the pull request template
+filled in (`docs/agents/pull-requests.md`). `door` doesn't fail for a gap; it
+lists the missing items in its comment. "Not proven" and "Merge-conflict
+resolution" may say None; the others may not. A value that is only a
+placeholder (TBD, N/A, None, in bold or backticks or not) counts as empty; a
+sentence that starts with "None of" is real content.
 
 ## Running it yourself
 
 ```bash
 scripts/merge-risk judge                       # origin/main...HEAD, rules from origin/main
 scripts/merge-risk judge --base main --head my-branch
+scripts/merge-risk notice --labels-file labels.txt --body-file body.md   # door's comment, empty if two-way
 ```
 
 Illustrative output for a branch that edits the spool adapter:

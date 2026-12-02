@@ -12,13 +12,7 @@ from computer_history.sources.activitywatch import AWApi
 from computer_history.watchdog.alerts import Notice, due_to_log, notices
 from computer_history.watchdog.assessment import assess
 from computer_history.watchdog.reopening import Reopening, recent_reopens, reopen_if_closed
-from computer_history.watchdog.state import (
-    WatchdogState,
-    holding,
-    read_state_or_fresh,
-    running_since,
-    write_watchdog_state,
-)
+from computer_history.watchdog.state import WatchdogFile, WatchdogState, running_since
 from computer_history.watchdog.thresholds import Thresholds, read_thresholds
 
 log = logging.getLogger(__name__)
@@ -29,8 +23,7 @@ class WatchPaths:
     spool: Path
     health: HealthFile
     config: Path
-    state: Path
-    lock: Path
+    state: WatchdogFile
 
 
 @dataclass(frozen=True)
@@ -51,7 +44,7 @@ def watch_once(
     now: datetime,
     hostname: str,
 ) -> WatchdogRun | None:
-    with holding(paths.lock) as held:
+    with paths.state.holding() as held:
         if not held:
             return None
         return _watch(host, conn, client, paths, now=now, hostname=hostname)
@@ -69,7 +62,7 @@ def _watch(
     thresholds = read_thresholds(paths.config)
     silent_after = thresholds.silent_after
     errors: list[str] = []
-    previous, unreadable = read_state_or_fresh(paths.state)
+    previous, unreadable = paths.state.read()
     if unreadable is not None:
         errors.append(f"started afresh: {unreadable}")
     assessment = assess(
@@ -129,9 +122,9 @@ def _watch(
         errors=tuple(errors),
     )
     try:
-        write_watchdog_state(paths.state, state)
+        paths.state.write(state)
     except OSError as exc:
-        failed = f"could not save {paths.state}: {exc}"
+        failed = f"could not save {paths.state.path}: {exc}"
         state = replace(state, errors=(*state.errors, failed))
         to_log = (*to_log, f"error: {failed}")
     return WatchdogRun(state, thresholds, tuple(posted), reopening, to_log)

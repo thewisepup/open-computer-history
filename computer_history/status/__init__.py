@@ -5,8 +5,9 @@ store, spool, ActivityWatch, ingest health, watchdog state and thresholds
     v
 watchdog's assess: the capture agent, ActivityWatch, the backend
     |
-    |    store (sources, gaps, capture health, screenshots, counts), backups,
-    |    stable install, LaunchAgents, stable watchdog state
+    |    store (sources, gaps, capture health, screenshots, counts, signals
+    |    projection version), the classifier's API key, backups, stable
+    |    install, LaunchAgents, stable watchdog state
     v        v
 report.py    builds StatusReport from both, writing nothing
     |
@@ -15,7 +16,9 @@ the status command in cli/ prints it
 """
 
 from computer_history.status.report import (
+    ApiKeyState,
     CaptureGaps,
+    ClassificationDetails,
     InstallDetails,
     JudgedElsewhere,
     SavedWatchdog,
@@ -25,7 +28,9 @@ from computer_history.status.report import (
 )
 
 __all__ = [
+    "ApiKeyState",
     "CaptureGaps",
+    "ClassificationDetails",
     "InstallDetails",
     "JudgedElsewhere",
     "SavedWatchdog",

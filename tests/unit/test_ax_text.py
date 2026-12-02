@@ -33,7 +33,6 @@ from computer_history.sources import (
 from computer_history.sources.activitywatch import ActivityWatch, AWError
 from computer_history.sources.activitywatch import client as aw_client
 from computer_history.sources.capture_spool import (
-    MAX_WINDOW_TEXT_LENGTH,
     MOMENT_KINDS,
     SCREENSHOT_SOURCE,
     SPOOL_ENV_VAR,
@@ -49,7 +48,7 @@ from computer_history.sources.capture_spool import (
 )
 from computer_history.sources.capture_spool import adapter as spool_adapter
 from computer_history.store import Profile, Signal, connect, get_progress, table_counts, utc_iso
-from computer_history.text import MAX_TEXT_LENGTH
+from computer_history.text import MAX_SIGNAL_TEXT_LENGTH, MAX_TEXT_LENGTH
 
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "spool" / "records.jsonl"
 FIXTURE_LINES = [
@@ -590,8 +589,8 @@ def test_text_is_capped_at_ten_thousand_characters_and_titles_keep_theirs(
     poll(conn, [CaptureSpool(spool_dir)], now=NOW)
 
     stored_text, stored_title = conn.execute("SELECT text, title FROM signals").fetchone()
-    assert MAX_WINDOW_TEXT_LENGTH == 10_000
-    assert stored_text == "a" * MAX_WINDOW_TEXT_LENGTH
+    assert MAX_SIGNAL_TEXT_LENGTH == 10_000
+    assert stored_text == "a" * MAX_SIGNAL_TEXT_LENGTH
     assert stored_title == "t" * MAX_TEXT_LENGTH
     assert json.loads(observations(conn)[0][3])["text"] == text
 

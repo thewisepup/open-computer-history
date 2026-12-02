@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Judge a pull request's door from the files it changes, and hold a one-way door for Brandon.
-
-`judge` prints each changed file a one-way rule matches, then a `door=one-way|two-way` line.
-It reads the rules from the base ref's docs/agents/merge-risk-paths.txt, never the head's.
-`gate` exits 1 while a one-way pull request lacks the one-way-ok label or a filled Risk section.
-The rubric is in docs/agents/merge-risk.md.
-"""
+"""Judge a pull request's door and write the one-way notice, as docs/agents/merge-risk.md says."""
 
 from __future__ import annotations
 
@@ -14,25 +8,51 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 RULES = "docs/agents/merge-risk-paths.txt"
 ONE_WAY_LABEL = "door:one-way"
-APPROVED_LABEL = "one-way-ok"
 DELETED = "deleted "
-TAG = re.compile(r"[1-7] \S.*")
-RISK_HEADING = re.compile(r"^## Risk[ \t]*$", re.MULTILINE)
-NEXT_HEADING = re.compile(r"^## ", re.MULTILINE)
+TAG = re.compile(r"([1-7]) (\S.*)")
+RISK_HEADING = re.compile(r"## Risk[ \t]*")
+FENCE = re.compile(r"\s*(```|~~~)")
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-BULLET = re.compile(r"^\s*(?:[-*](?=\s|$)\s*)?(?:\[[ x]\]\s*)?")
-NONE = re.compile(r"none\b", re.IGNORECASE)
+BULLET = re.compile(r"^\s*(?:(?:[-*]|\d+[.)])(?=\s|$)\s*)?(?:\[[ x]\]\s*)?")
+RISK_ITEM = re.compile(
+    r"^\s*(?:[-*]|\d+[.)])\s+(?:\*\*|__)?(?P<label>[^:]+?)(?:\*\*|__)?\s*:(?:\*\*|__)?"
+    r"(?P<value>.*)$"
+)
+RISK_ITEMS = (
+    "Why you're reading this",
+    "What could go wrong",
+    "Why we think it won't",
+    "Not proven",
+    "How you'd notice",
+    "How to undo",
+    "Merge-conflict resolution",
+)
+MAY_SAY_NONE = ("Not proven", "Merge-conflict resolution")
+PLACEHOLDERS = {"", "none", "tbd", "todo", "tk", "n/a", "na", "-", "--", "...", "?", "x"}
+MARKUP = re.compile(r"[*_`]")
+NOTICE_MARKER = "<!-- door-notice -->"
+UNPRINTABLE = re.compile(r"[^\x20-\x7e]")
+
+
+class Door(Enum):
+    ONE_WAY = "one-way"
+    TWO_WAY = "two-way"
+
+    def __str__(self) -> str:
+        return self.value
 
 
 @dataclass(frozen=True)
 class Rule:
     glob: str
     pattern: re.Pattern[str]
-    trigger: str
+    trigger: int
+    name: str
     deleted_only: bool
 
 
@@ -46,7 +66,10 @@ def compile_glob(glob: str) -> re.Pattern[str]:
     parts: list[str] = []
     i = 0
     while i < len(glob):
-        if glob.startswith("**", i):
+        if glob.startswith("**/", i):
+            parts.append("(?:.*/)?")
+            i += 3
+        elif glob.startswith("**", i):
             parts.append(".*")
             i += 2
         elif glob[i] == "*":
@@ -68,16 +91,16 @@ def parse_rules(text: str) -> list[Rule]:
         glob, tag = glob.strip(), tag.strip()
         if not glob:
             continue
-        if not TAG.fullmatch(tag):
+        if not (trigger := TAG.fullmatch(tag)):
             raise ValueError(f"{RULES} line {number}: end the rule with '# <trigger 1-7> <name>'")
         deleted_only = glob.startswith(DELETED)
         glob = glob.removeprefix(DELETED).strip()
-        rules.append(Rule(glob, compile_glob(glob), tag, deleted_only))
+        rules.append(Rule(glob, compile_glob(glob), int(trigger[1]), trigger[2], deleted_only))
     return rules
 
 
 def parse_name_status(output: str) -> list[Change]:
-    """The changes in `git diff --name-status -z` output, a rename's old path among them."""
+    """The changes in `git diff --name-status -z` output, a rename's old path counted as deleted."""
     fields = output.split("\0")
     changes: list[Change] = []
     i = 0
@@ -85,7 +108,7 @@ def parse_name_status(output: str) -> list[Change]:
         status = fields[i]
         if status[0] in "RC":
             old, new = fields[i + 1], fields[i + 2]
-            changes += [Change(old, False)] if status[0] == "R" else []
+            changes += [Change(old, True)] if status[0] == "R" else []
             changes.append(Change(new, False))
             i += 3
         else:
@@ -107,85 +130,128 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 
 
-def judge(base: str, head: str) -> tuple[list[str], bool]:
-    """Why the diff from base to head is one-way, one line per match, and whether it is."""
-    for ref in (base, head):
+def verify(*refs: str) -> None:
+    for ref in refs:
         git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+
+
+def judge(base: str, head: str) -> tuple[list[str], Door]:
+    """Why the diff from base to head is one-way, one line per match, and its door."""
+    verify(base, head)
     try:
         text = git("show", f"{base}:{RULES}")
     except subprocess.CalledProcessError:
-        return [f"{base} has no {RULES}, so every pull request is one-way"], True
-    rules = parse_rules(text)
+        return [f"{base} has no {RULES}, so every pull request is one-way"], Door.ONE_WAY
     diff = git("diff", "--name-status", "-M", "-z", f"{base}...{head}")
-    found = one_way_matches(parse_name_status(diff), rules)
-    return [f"{rule.trigger}: {path} ({rule.glob})" for path, rule in found], bool(found)
+    found = one_way_matches(parse_name_status(diff), parse_rules(text))
+    reasons = [f"{rule.trigger} {rule.name}: {path} ({rule.glob})" for path, rule in found]
+    return reasons, Door.ONE_WAY if found else Door.TWO_WAY
 
 
-def risk_problem(body: str) -> str | None:
-    """What is wrong with the description's Risk section for a one-way door, or None."""
-    body = body.replace("\r\n", "\n")
-    heading = RISK_HEADING.search(body)
-    if heading is None:
-        return "the description has no '## Risk' section"
-    rest = body[heading.end() :]
-    end = NEXT_HEADING.search(rest)
-    section = HTML_COMMENT.sub("", rest[: end.start()] if end else rest)
-    lines = [BULLET.sub("", line).strip() for line in section.splitlines()]
-    filled = [line for line in lines if line and not line.endswith(":")]
-    if not filled:
-        return "the '## Risk' section is empty"
-    if NONE.match(filled[0]):
-        return "the '## Risk' section says None, and a one-way door needs it filled in"
-    return None
+def risk_section(body: str) -> str | None:
+    """The lines under the Risk heading, up to the next one outside a code fence."""
+    section: list[str] | None = None
+    fenced = False
+    for line in body.replace("\r\n", "\n").split("\n"):
+        if FENCE.match(line):
+            fenced = not fenced
+        elif not fenced and line.startswith("## "):
+            if section is not None:
+                break
+            if RISK_HEADING.fullmatch(line):
+                section = []
+                continue
+        if section is not None:
+            section.append(line)
+    return None if section is None else HTML_COMMENT.sub("", "\n".join(section))
 
 
-def gate(judged_one_way: bool, labels: set[str], body: str) -> list[str]:
-    """What still holds the pull request: nothing for a two-way door."""
-    if not (judged_one_way or ONE_WAY_LABEL in labels):
-        return []
-    problems = [p for p in [risk_problem(body)] if p]
-    if APPROVED_LABEL not in labels:
-        problems.append(f"one-way door: waiting for Brandon's {APPROVED_LABEL} label")
+def risk_problems(body: str) -> list[str]:
+    """What a one-way door's Risk section is missing, one line per item."""
+    section = risk_section(body)
+    if section is None:
+        return ["the description has no '## Risk' section"]
+    canonical = {item.lower(): item for item in RISK_ITEMS}
+    values: dict[str, list[str]] = {}
+    current = None
+    for line in section.splitlines():
+        item = RISK_ITEM.match(line)
+        label = (
+            canonical.get(item["label"].replace("\u2019", "'").strip().lower()) if item else None
+        )
+        if item and label:
+            current = label
+            values[label] = [item["value"]]
+        elif current:
+            values[current].append(BULLET.sub("", line))
+    problems: list[str] = []
+    for item in RISK_ITEMS:
+        if item not in values:
+            problems.append(f"Risk section: '{item}' is missing")
+            continue
+        text = " ".join(MARKUP.sub("", " ".join(values[item])).lower().split()).strip(" .:;")
+        if item in MAY_SAY_NONE and re.match(r"none\b", text):
+            continue
+        if text in PLACEHOLDERS:
+            problems.append(f"Risk section: '{item}' has no real content")
     return problems
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
-    commands = parser.add_subparsers(dest="command", required=True)
-    judging = commands.add_parser("judge", help="print the one-way matches and the door")
-    judging.add_argument("--base", default="origin/main", help="the ref the rules come from")
-    judging.add_argument("--head", default="HEAD")
-    gating = commands.add_parser("gate", help="exit 1 while a one-way door is held")
-    gating.add_argument("--door", choices=("one-way", "two-way"), required=True)
-    gating.add_argument("--labels-file", type=Path, required=True, help="one label per line")
-    gating.add_argument("--body-file", type=Path, required=True)
-    args = parser.parse_args()
+def notice(door: Door, reasons: list[str], labels: set[str], body: str) -> str | None:
+    """The one comment door keeps on a one-way pull request; None for a two-way one."""
+    if door is Door.TWO_WAY and ONE_WAY_LABEL not in labels:
+        return None
+    lines = [
+        NOTICE_MARKER,
+        "One-way door: auto-merge is off. Brandon merges this himself after reading the Risk"
+        " section.",
+        "",
+        "Why it's one-way:",
+    ]
+    if door is Door.ONE_WAY:
+        lines += ["- `" + UNPRINTABLE.sub("?", r).replace("`", "'") + "`" for r in reasons]
+    else:
+        lines.append(f"- labelled `{ONE_WAY_LABEL}`; no path rule matches")
+    if problems := risk_problems(body):
+        lines += ["", "The Risk section still needs:", *(f"- {p}" for p in problems)]
+    return "\n".join(lines) + "\n"
 
+
+def run(args: argparse.Namespace) -> int:
+    reasons, door = judge(args.base, args.head)
     if args.command == "judge":
-        try:
-            reasons, one_way = judge(args.base, args.head)
-        except subprocess.CalledProcessError as error:
-            print(
-                f"merge-risk: {' '.join(error.cmd)} failed: {error.stderr.strip()}", file=sys.stderr
-            )
-            return 2
-        except ValueError as error:
-            print(f"merge-risk: {error}", file=sys.stderr)
-            return 2
         for reason in reasons:
             print(reason)
-        if not one_way:
+        if door is Door.TWO_WAY:
             print(f"no changed file matches a one-way rule in {args.base}:{RULES}")
-        print(f"door={'one-way' if one_way else 'two-way'}")
+        print(f"door={door.value}")
         return 0
-
     labels = {line.strip() for line in args.labels_file.read_text().splitlines() if line.strip()}
-    problems = gate(args.door == "one-way", labels, args.body_file.read_text())
-    for problem in problems:
-        print(problem)
-    if not problems:
-        print("door: nothing holds this pull request")
-    return 1 if problems else 0
+    print(notice(door, reasons, labels, args.body_file.read_text()) or "", end="")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").strip())
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name, help in (
+        ("judge", "print the one-way matches and the door"),
+        ("notice", "print the comment a one-way door gets, or nothing for a two-way one"),
+    ):
+        command = commands.add_parser(name, help=help)
+        command.add_argument("--base", default="origin/main", help="the ref the rules come from")
+        command.add_argument("--head", default="HEAD")
+        if name == "notice":
+            command.add_argument("--labels-file", type=Path, required=True, help="one per line")
+            command.add_argument("--body-file", type=Path, required=True)
+    try:
+        return run(parser.parse_args())
+    except subprocess.CalledProcessError as error:
+        print(f"merge-risk: {' '.join(error.cmd)} failed: {error.stderr.strip()}", file=sys.stderr)
+        return 2
+    except ValueError as error:
+        print(f"merge-risk: {error}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

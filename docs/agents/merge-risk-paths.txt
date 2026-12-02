@@ -1,9 +1,10 @@
 # One-way paths: a pull request that changes a file matching one of these
-# globs waits for Brandon's one-way-ok label. docs/agents/merge-risk.md says why.
+# globs is labelled door:one-way and not auto-merged. docs/agents/merge-risk.md says why.
 # scripts/merge-risk reads this file from the base branch, never the PR's copy.
 #
 # Each rule is a glob, then "# <trigger> <name>". "*" stays inside one folder,
-# "**" crosses folders. "deleted <glob>" matches only a file the PR deletes.
+# "**" crosses folders, and a leading "**/" also matches at the top. "deleted
+# <glob>" matches only a file the PR deletes or moves away.
 
 computer_history/store/observations.py      # 1 observations
 computer_history/store/migrations/**        # 1 observations
@@ -32,11 +33,17 @@ tests/conftest.py                           # 5 guardrail
 .claude/hooks/**                            # 5 guardrail
 .claude/settings.json                       # 5 guardrail
 .githooks/**                                # 5 guardrail
-.github/workflows/**                        # 5 guardrail
+.github/**                                  # 5 guardrail
 scripts/ci-changes                          # 5 guardrail
 scripts/merge-risk                          # 5 guardrail
+scripts/check-pr-body                       # 5 guardrail
+scripts/pr-files                            # 5 guardrail
+scripts/script_import.py                    # 5 guardrail
+formal/handoff-paths.txt                    # 5 guardrail
+scripts/merge-resolution                    # 5 guardrail
 docs/agents/merge-risk*                     # 5 guardrail
 deleted tests/**                            # 5 guardrail
 
-.env*                                       # 6 secrets and exposure
-.gitleaks*                                  # 6 secrets and exposure
+**/.env*                                    # 6 secrets and exposure
+**/.gitleaks*                               # 6 secrets and exposure
+pyproject.toml                              # 6 secrets and exposure

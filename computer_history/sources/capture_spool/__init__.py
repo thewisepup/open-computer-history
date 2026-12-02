@@ -35,10 +35,6 @@ from computer_history.sources.capture_spool.coverage import (
     capture_coverage,
     liveness,
 )
-from computer_history.sources.capture_spool.normalize import (
-    MAX_RECOGNIZED_TEXT_LENGTH,
-    MAX_WINDOW_TEXT_LENGTH,
-)
 from computer_history.sources.capture_spool.paths import (
     SPOOL_ENV_VAR,
     agent_config_path,
@@ -88,8 +84,6 @@ __all__ = [
     "DUPLICATE_STATUS",
     "HEARTBEAT_SECONDS",
     "KEPT_STATUS",
-    "MAX_RECOGNIZED_TEXT_LENGTH",
-    "MAX_WINDOW_TEXT_LENGTH",
     "MOMENT_KINDS",
     "RECORD_KINDS",
     "SCREENSHOT_RECORD_FIELDS",

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TypeAlias, cast
 
 from computer_history.cli.formatting import db_bytes
-from computer_history.sources import CaptureHealth, HealthFile
+from computer_history.sources import CaptureHealth, HealthFile, ProjectionState
 from computer_history.sources.activitywatch import AFK_SOURCE
 from computer_history.sources.capture_spool import WINDOW_TEXT_SOURCE
 from computer_history.stable import AgentStatus, BackupInventory, KeptBackup
@@ -69,6 +69,8 @@ def status_document(
         "capture_agent": None if details is None else _capture(details.capture, spool),
         "screenshots": None if details is None else _plain(details.screenshots),
         "rows": None if details is None else _plain(details.counts),
+        "signals_projection": None if details is None else _projection(details.projection),
+        "classification": _plain(report.classification),
         "backups": _backups(report.backups, report.backups_overdue),
         "stable_install": _install(report.install, profile),
         "launch_agents": _launch_agents(report.agents, report.agents_error),
@@ -105,6 +107,10 @@ def _plain(value: object) -> JSONValue:
             return {name: _plain(getattr(members, name)) for name in names}
         return [_plain(item) for item in members]
     raise TypeError(f"no JSON form for {type(value).__name__}")
+
+
+def _projection(projection: ProjectionState) -> JSONObject:
+    return {"stored": projection.stored, "code": projection.code, "current": projection.current}
 
 
 def _database(store: OpenedStore) -> JSONObject:

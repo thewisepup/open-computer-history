@@ -25,10 +25,14 @@ Review findings ratchet into rules:
 
 - **C1** **[checked]** Comments are single plain lines: no multi-line blocks, no
   reasoning clauses (`;`, "because", "so that", "to avoid").
-- **C2** Default is no comment. The exceptions: enumerating values
-  (`source TEXT NOT NULL, -- 'aw-window' | 'aw-afk' | 'aw-web'`) and one
-  plain sentence for something a reader truly cannot see in the code.
-  Rationale belongs in commit messages and tickets.
+- **C2** **[checked]** in part. Default is no comment. The exceptions:
+  enumerating values (`source TEXT NOT NULL, -- 'aw-window' | 'aw-afk' | 'aw-web'`)
+  and one plain sentence for something a reader truly cannot see in the code.
+  Rationale belongs in commit messages and tickets. The test fails on any
+  Python comment that is not a tool pragma, a quoted value enumeration, a
+  shebang or encoding line, or a line in `tests/comment_allowlist.txt`; the
+  reviewer still judges whether each allowlisted comment earns its place,
+  and comments in SQL migrations.
 - **C3** **[checked]** Function and class docstrings are at most two sentences.
 - **C4** **[checked]** Docstrings carry no doc references (DESIGN.md, `§`, ticket
   numbers) and no Sphinx/reST markup (`:func:`, double backticks, `::`).
@@ -95,12 +99,22 @@ Review findings ratchet into rules:
 - **A10** Folded into A14.
 - **A11** A Bool flag that picks between two counters becomes two methods.
 - **A12** A command's failures reach the CLI as one domain exception the layer
-  below raises (`InstallFailed`, `BackupFailed`, `RestoreFailed`), carrying
-  the message to print; the CLI never catches a tuple of library exceptions
-  (`OSError`, `sqlite3.Error`) itself.
-- **A13** A file or link rewritten in place (a state file, a pointer, the PATH
-  link) goes through the one atomic-write helper, `replace_atomically` in
-  `store/paths.py`, never its own staged write and `os.replace`.
+  below raises, a subclass of `CommandFailed` (`computer_history/failures.py`:
+  `InstallFailed`, `BackupFailed`, `SnapshotFailed`) carrying the message to
+  print and the exit code. `cli/app.py` prints `<command> failed: <message>`
+  for all of them; a handler keeps its own `except` for a domain type only to
+  print something the boundary can't (a refusal, an extra hint). The CLI never catches a library exception (`OSError`,
+  `sqlite3.Error`) itself. **[checked]** in part: no `except` in `cli/`
+  outside `app.py` names a builtin or standard-library exception type, beyond
+  the reasoned exemptions in `CATCHES_A_LIBRARY_ERROR`.
+- **A13** **[checked]** A file or link rewritten in place (a state file, a
+  pointer, the PATH link) goes through the one atomic-write helper,
+  `replace_atomically` in `store/paths.py`, never its own staged write and
+  `os.replace`, and a directory swapped for a staged one goes through
+  `swap_directory`. Checked by
+  `test_files_and_directories_are_swapped_only_through_the_store_helpers` in
+  `tests/unit/test_standards.py` and the crash property test in
+  `tests/unit/test_swap_directory.py`.
 - **A14** No parameter, Protocol or option without a second real caller: a
   value only one caller ever passes is fixed where it is used, and a factory
   parameter every production caller fills with a placeholder is removed and
@@ -110,6 +124,8 @@ Review findings ratchet into rules:
 - **A15** **[checked]** Only `host/` starts processes (`subprocess`,
   `os.system` and the like), so `tests/fake_host.py` stands in for every
   `launchctl`, `codesign` and notification call.
+- **A16** **[checked]** Only `store/` and `sources/` read raw observation payloads;
+  every layer above reads scrubbed signals.
 
 ## Logging
 
@@ -122,12 +138,13 @@ Review findings ratchet into rules:
 - **L2** **[checked]** The message is a string literal naming what happened
   (`"backfill started"`), never an f-string or a concatenation; the data goes in
   `extra=` fields.
-- **L3** Field names are the same everywhere and carry their unit:
-  `duration_ms`, `inserted`, `skipped` (already stored), `held_back`,
-  `rejected`, `failed`, `stream`, `bucket`, `event_id`, `file`, `line`, `error`.
-  A name `LogRecord` already uses (`created`, `filename`, `module`, `name`)
-  cannot be a field. `%s` arguments only repeat fields as a human summary (the
-  watch cycle's line).
+- **L3** **[checked]** Field names are the same everywhere and carry their
+  unit: the names, their types and their units are the `Fields` TypedDict in
+  `computer_history/logs/fields.py`, every `extra=` is `fields(...)` (a test),
+  and pyright rejects an unknown key or a wrongly typed value. A name
+  `LogRecord` already uses (`created`, `filename`, `module`, `name`) cannot be
+  a field. `%s` arguments only repeat fields as a human summary (the watch
+  cycle's line).
 - **L4** The run id and the command come from the context `configure` sets on
   every record; never pass them by hand.
 - **L5** The level says who has to act: CRITICAL, the command itself crashed;
@@ -160,9 +177,11 @@ Review findings ratchet into rules:
   per concern (`lifecycle`, `capture`, `spool`, `screenshots`, `ocr`), real
   levels, and captured text only as the `private:` detail, never in the public
   message.
-- **L13** A field whose values are a closed set is an Enum shared by every unit
-  of work that writes it (`Outcome` for `outcome`), never free strings repeated
-  in each module.
+- **L13** **[checked]** in part: a field whose values are a closed set is an
+  Enum shared by every unit of work that writes it (`Outcome` for `outcome`),
+  never free strings repeated in each module. `Fields` types `outcome` as
+  `Outcome`, so a raw string fails pyright; other closed sets are still the
+  reviewer's call.
 
 ## Hygiene
 

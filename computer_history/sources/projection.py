@@ -4,25 +4,53 @@ import logging
 import sqlite3
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
-from computer_history.logs import Outcome
+from computer_history.logs import Fields, Outcome, fields
 from computer_history.sources.activitywatch.adapter import ActivityWatch
 from computer_history.sources.capture_spool.adapter import CaptureSpool
 from computer_history.sources.contract import Projecting, StreamProjector
+from computer_history.sources.scrubbing import scrub_signal
 from computer_history.store import (
     Projector,
     RebuildAborted,
     RebuildResult,
     Signal,
     UnclaimedSource,
+    projection_version,
     rebuild_signals,
 )
 
-__all__ = ["KNOWN_SOURCES", "projector_for", "reproject_signals"]
+__all__ = [
+    "KNOWN_SOURCES",
+    "PROJECTION_VERSION",
+    "ProjectionState",
+    "projection_state",
+    "projector_for",
+    "reproject_signals",
+]
 
 KNOWN_SOURCES: tuple[type[Projecting], ...] = (ActivityWatch, CaptureSpool)
+PROJECTION_VERSION = 1
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ProjectionState:
+    """The projection version stored signals were projected with, against this code's."""
+
+    stored: int | None
+    code: int
+
+    @property
+    def current(self) -> bool:
+        return self.stored is None or self.stored >= self.code
+
+
+def projection_state(conn: sqlite3.Connection) -> ProjectionState:
+    """The projection version stored signals were made with, against this code's."""
+    return ProjectionState(projection_version(conn), PROJECTION_VERSION)
 
 
 def projector_for(sources: Iterable[Projecting | type[Projecting]]) -> Projector:
@@ -36,7 +64,8 @@ def projector_for(sources: Iterable[Projecting | type[Projecting]]) -> Projector
         route = routes.get(source)
         if route is None:
             raise UnclaimedSource(source)
-        return route(payload)
+        signal = route(payload)
+        return None if signal is None else scrub_signal(signal)
 
     return project
 
@@ -50,12 +79,16 @@ def reproject_signals(
 ) -> RebuildResult:
     """Rebuild every signal from the stored observations through the known adapters' projectors."""
     sources = list(sources)
-    log.info("rebuild started", extra={"allow_shrink": allow_shrink})
+    log.info("rebuild started", extra=fields(allow_shrink=allow_shrink))
     began = monotonic()
     outcome, result, error = Outcome.CRASHED, None, None
     try:
         result = rebuild_signals(
-            conn, projector_for(sources), claimed=_routes(sources).keys(), allow_shrink=allow_shrink
+            conn,
+            projector_for(sources),
+            claimed=_routes(sources).keys(),
+            allow_shrink=allow_shrink,
+            projection=PROJECTION_VERSION,
         )
         outcome = Outcome.OK
         return result
@@ -69,24 +102,24 @@ def reproject_signals(
         outcome = Outcome.INTERRUPTED
         raise
     finally:
-        fields: dict[str, object] = {
-            "outcome": outcome.value,
+        record: Fields = {
+            "outcome": outcome,
             "duration_ms": round((monotonic() - began) * 1000),
         }
         if result is not None:
-            fields.update(
+            record.update(
                 signals_before=result.signals_before,
                 signals_after=result.signals_after,
                 failed=result.skipped,
             )
         if isinstance(error, RebuildAborted):
-            fields.update(error=str(error), failed=error.failed, shrink=error.shrink)
+            record.update(error=str(error), failed=error.failed, shrink=error.shrink)
         if outcome is Outcome.OK:
-            log.info("rebuild finished", extra=fields)
+            log.info("rebuild finished", extra=fields(**record))
         else:
             log.error(
                 "rebuild finished",
-                extra=fields,
+                extra=fields(**record),
                 exc_info=error if outcome is Outcome.FAILED else None,
             )
 

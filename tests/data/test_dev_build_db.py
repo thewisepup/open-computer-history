@@ -8,17 +8,18 @@ import pytest
 from store_answers import DATASET_FILES
 
 from computer_history import cli
-from computer_history.cli import dev
 from computer_history.sources.capture_spool import SPOOL_ENV_VAR, resolve_spool_path
 from computer_history.store import DB_ENV_VAR, Profile, connect, content_digest
 from computer_history.store.db import WalUnavailable
 from computer_history.synthetic import (
+    CACHE_ENV_VAR,
     DATABASE_NAME,
     HEAVY,
     MANIFEST_NAME,
     PERSONAS,
     SCENARIOS,
     TIERS,
+    devdb,
 )
 from computer_history.synthetic.spool import RENDERED_SPOOL_FOLDER
 
@@ -227,6 +228,39 @@ def test_a_database_already_in_the_output_is_refused_before_anything_is_built(
     assert list(dataset_cache.iterdir()) == []
 
 
+UNEXPANDABLE = "~nosuchuser/history.db"
+
+
+@pytest.mark.parametrize(
+    ("flags", "env_var"),
+    [
+        (("--db-path", UNEXPANDABLE), None),
+        ((), DB_ENV_VAR),
+        ((), SPOOL_ENV_VAR),
+        ((), CACHE_ENV_VAR),
+    ],
+    ids=["--db-path", DB_ENV_VAR, SPOOL_ENV_VAR, CACHE_ENV_VAR],
+)
+def test_a_path_whose_home_cannot_be_found_fails_with_a_message_not_a_traceback(
+    capsys: pytest.CaptureFixture[str],
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: tuple[str, ...],
+    env_var: str | None,
+) -> None:
+    if env_var is not None:
+        monkeypatch.setenv(env_var, UNEXPANDABLE)
+
+    code = cli.main([*flags, "dev", "build-db", *DEVELOPER_DAY, "--out", str(tmp_path / "dev")])
+    said = capsys.readouterr().err
+
+    assert (code, said) == (
+        1,
+        "dev build-db failed: RuntimeError: Could not determine home directory.\n",
+    )
+
+
 def test_a_database_that_cannot_be_opened_fails_with_a_message_not_a_traceback(
     capsys: pytest.CaptureFixture[str],
     home: Path,
@@ -236,12 +270,36 @@ def test_a_database_that_cannot_be_opened_fails_with_a_message_not_a_traceback(
     def no_wal(*args: object, **kwargs: object) -> None:
         raise WalUnavailable("journal_mode stayed delete")
 
-    monkeypatch.setattr(dev, "make_dev_database", no_wal)
+    monkeypatch.setattr(devdb, "cached_dataset", no_wal)
 
     code, _, said = build_db(capsys, *DEVELOPER_DAY, "--out", str(tmp_path / "dev"))
 
     assert code == 1
     assert said == "dev build-db failed: WalUnavailable: journal_mode stayed delete\n"
+
+
+@pytest.mark.parametrize(
+    ("flags", "reason"),
+    [
+        (("--timezone", "Nowhere/Here"), "'No time zone found with key Nowhere/Here'"),
+        (("--timezone", "/etc/x"), "ZoneInfo keys may not be absolute paths, got: /etc/x"),
+        (("--heavy", "0.5"), "a heavy factor must be a finite number >= 1, not 0.5"),
+        (("--heavy", "inf"), "a heavy factor must be a finite number >= 1, not inf"),
+    ],
+)
+def test_invalid_dataset_inputs_exit_2_naming_the_input_and_build_nothing(
+    capsys: pytest.CaptureFixture[str],
+    home: Path,
+    tmp_path: Path,
+    flags: tuple[str, ...],
+    reason: str,
+) -> None:
+    out = tmp_path / "dev"
+
+    code, _, said = build_db(capsys, *DEVELOPER_DAY, *flags, "--out", str(out))
+
+    assert (code, said) == (2, f"dev build-db: invalid dataset inputs: {reason}\n")
+    assert not out.exists()
 
 
 def test_heavy_alone_picks_the_heavy_factor_and_takes_another_when_given() -> None:

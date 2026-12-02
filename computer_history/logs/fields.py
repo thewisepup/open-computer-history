@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+from enum import Enum
+from typing import TypedDict, Unpack
+
+from computer_history.logs.units import Outcome
+
+
+class Fields(TypedDict, total=False):
+    outcome: Outcome
+    duration_ms: int
+    inserted: int
+    skipped: int
+    held_back: int
+    rejected: int
+    failed: int
+    chunk: int
+    chunks: int
+    chunks_done: int
+    scanned: int
+    observations: int
+    projected: int
+    unlogged: int
+    signals_before: int
+    signals_after: int
+    failed_cycles: int
+    streak: int
+    retry_s: int
+    interval_s: float
+    line: int | str
+    observation_id: int
+    event_id: int | str | None
+    stream: str | None
+    streams: object
+    source: str
+    bucket: str
+    bucket_created: str
+    raw_id: str
+    file: str
+    path: str
+    target: str
+    spool: str
+    db: str
+    aw_url: str
+    commit: str
+    keychain_service: str
+    unmet: list[str]
+    failures: list[dict[str, object]]
+    error: str
+    title: str | None
+    start: str
+    end: str
+    ends: str
+    failing_since: str
+    allow_shrink: bool
+    shrink: bool
+    forced: bool
+    shown: bool
+
+
+def fields(**kw: Unpack[Fields]) -> dict[str, object]:
+    """A record's extra= dict from typed keywords, an Enum written as its value."""
+    return {key: value.value if isinstance(value, Enum) else value for key, value in kw.items()}

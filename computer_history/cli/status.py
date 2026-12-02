@@ -30,6 +30,7 @@ from computer_history.sources import (
     CaptureHealth,
     HealthFile,
     IngestHealth,
+    ProjectionState,
     resolve_spool_path,
 )
 from computer_history.sources.capture_spool import (
@@ -52,7 +53,9 @@ from computer_history.stable import (
     version_name,
 )
 from computer_history.status import (
+    ApiKeyState,
     CaptureGaps,
+    ClassificationDetails,
     InstallDetails,
     JudgedElsewhere,
     SavedWatchdog,
@@ -72,7 +75,7 @@ from computer_history.store import (
     default_db_path,
     open_store,
 )
-from computer_history.watchdog import REOPEN_LIMIT, Finding, Reason, watchdog_state_path
+from computer_history.watchdog import REOPEN_LIMIT, Finding, Reason, WatchdogFile
 
 MAX_GAPS_SHOWN = 10
 LIVE_CHECKS_TITLE = "Watchdog checks (run now, nothing notified):"
@@ -91,8 +94,9 @@ def cmd_status(args: argparse.Namespace) -> int:
             client,
             args.host,
             layout=stable_layout(),
-            stable_state=watchdog_state_path(default_db_path(Profile.STABLE)),
+            stable_watchdog=WatchdogFile.beside(default_db_path(Profile.STABLE)),
             spool=spool_path,
+            profile=args.profile,
             now=now,
             hostname=gethostname(),
             day_start=local_midnight(now),
@@ -104,6 +108,8 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(json.dumps(document, indent=2, ensure_ascii=False))
         return _exit_code(store, report.store)
     code = _print_store(store, report, args.aw_url, spool_path, now)
+    print()
+    _print_classification(report.classification)
     print()
     _print_backups(report.backups, report.backups_overdue, now)
     print()
@@ -134,6 +140,8 @@ def _print_store(
     print(ingest_line)
     if store.state is StoreState.OUTDATED:
         print(f"  note: {outdated_note(store)}. No store details until then.")
+    if report.store is not None and not report.store.projection.current:
+        print(f"  note: {_projection_note(report.store.projection)}")
     print()
     print(LIVE_CHECKS_TITLE)
     for line in finding_lines(assessment.findings, now):
@@ -153,6 +161,13 @@ def _print_store(
     return _exit_code(store, details)
 
 
+def _projection_note(projection: ProjectionState) -> str:
+    return (
+        f"signals were projected with projection v{projection.stored}, before this code's"
+        f" v{projection.code}, and may still hold secrets; run `computer-history rebuild-signals`"
+    )
+
+
 def _exit_code(store: OpenedStore, details: StoreDetails | None) -> int:
     """0 unless the database exists but cannot be read, when it prints why and returns 1."""
     if details is not None or store.state in (StoreState.MISSING, StoreState.OUTDATED):
@@ -168,6 +183,17 @@ def _activitywatch(
         return banner, f"ActivityWatch: {aw_url}"
     names = ", ".join(streams or []) or "none of window/AFK/web"
     return None, f"ActivityWatch: {aw_url} (sources: {names})"
+
+
+def _print_classification(details: ClassificationDetails) -> None:
+    print("Classification:")
+    match details.api_key:
+        case ApiKeyState.UNREADABLE:
+            print(f"  api key       cannot be read: {details.api_key_error}")
+        case ApiKeyState.SET:
+            print(f'  api key       set (Keychain entry "{details.keychain_service}")')
+        case ApiKeyState.UNSET:
+            print("  off: no API key, run `classifier set-key`")
 
 
 def _print_install(install: InstallDetails, profile: Profile, now: datetime) -> None:

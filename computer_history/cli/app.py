@@ -15,6 +15,7 @@ from computer_history.cli import formatting
 from computer_history.cli.agent_guard import cmd_check_agent_install, cmd_install_agent
 from computer_history.cli.backfill import cmd_backfill
 from computer_history.cli.backup import backup_arg, cmd_backup, cmd_restore
+from computer_history.cli.classifier import add_classifier_commands, cmd_classifier
 from computer_history.cli.dev import add_dev_commands, cmd_dev
 from computer_history.cli.ingest import cmd_ingest
 from computer_history.cli.install import cmd_install, cmd_uninstall
@@ -24,6 +25,7 @@ from computer_history.cli.rebuild import cmd_rebuild_signals
 from computer_history.cli.status import cmd_status
 from computer_history.cli.update import cmd_rollback, cmd_update
 from computer_history.cli.watchdog import cmd_watchdog
+from computer_history.failures import CommandFailed
 from computer_history.host import Host, LiveHost
 from computer_history.logs import LEVEL_NAMES, configure, resolve_level, resolve_log_dir
 from computer_history.sources import POLL_INTERVAL_SECONDS
@@ -389,6 +391,13 @@ COMMANDS: dict[str, Command] = {
             add_dev_commands,
         ),
         Command(
+            "classifier",
+            "Classifier settings: set-key stores the OpenRouter API key in this profile's"
+            " Keychain entry.",
+            cmd_classifier,
+            add_classifier_commands,
+        ),
+        Command(
             "logs",
             "Show the JSON log's records, filtered by time, level, run or logger.",
             cmd_logs,
@@ -446,9 +455,17 @@ def main(
         return 1
     except LiveDatabaseRefused as exc:
         return _refused(exc)
+    except CommandFailed as exc:
+        print(f"{_command_name(args)} failed: {exc.message}", file=sys.stderr)
+        return exc.exit_code
     except Exception:
         log.critical("command crashed", exc_info=True)
         return 1
+
+
+def _command_name(args: argparse.Namespace) -> str:
+    subcommand = getattr(args, f"{args.command}_command", None)
+    return args.command if subcommand is None else f"{args.command} {subcommand}"
 
 
 def _changes_the_install(args: argparse.Namespace, command: Command) -> bool:

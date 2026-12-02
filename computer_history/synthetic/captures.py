@@ -30,7 +30,7 @@ Focus = tuple[str, str | None, str]
 class Mode(Enum):
     LISTENING = "listening"
     SILENT = "silent"  # asleep or idle
-    PAUSED = "paused"  # paused by the user
+    PAUSED = "paused"
     DOWN = "down"
     BLIND = "blind"  # no Accessibility permission
     EXCLUDED = "excluded"

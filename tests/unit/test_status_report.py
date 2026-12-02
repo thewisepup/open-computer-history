@@ -26,14 +26,14 @@ from computer_history.status import CaptureGaps, StatusReport, status_report
 from computer_history.store import (
     STATUS_WINDOW,
     Observation,
+    Profile,
     ProgressUpdate,
     Purpose,
     connect,
     insert_observations,
     open_store,
 )
-from computer_history.watchdog import Check, Finding, Reason, Verdict, watchdog_state_path
-from computer_history.watchdog.state import WatchdogState, write_watchdog_state
+from computer_history.watchdog import Check, Finding, Reason, Verdict, WatchdogFile, WatchdogState
 
 HOST = "test-host.local"
 T0 = datetime(2026, 11, 17, 10, 0, tzinfo=UTC)
@@ -64,7 +64,7 @@ def watching(
     db_path: Path, since: datetime, ran_at: datetime, unreachable_since: datetime | None = None
 ) -> None:
     state = WatchdogState(ran_at=ran_at, watching_since=since, unreachable_since=unreachable_since)
-    write_watchdog_state(watchdog_state_path(db_path), state)
+    WatchdogFile.beside(db_path).write(state)
 
 
 def report(
@@ -72,7 +72,7 @@ def report(
     aw: FakeAW,
     *,
     host: FakeHost | None = None,
-    stable_state: Path | None = None,
+    stable_watchdog: WatchdogFile | None = None,
     now: datetime = NOW,
 ) -> StatusReport:
     with open_store(db_path, Purpose.READ) as store:
@@ -81,8 +81,9 @@ def report(
             aw,
             host or FakeHost(),
             layout=stable_layout(),
-            stable_state=stable_state or db_path.parent / "stable" / "watchdog.json",
+            stable_watchdog=stable_watchdog or WatchdogFile(db_path.parent / "stable.json"),
             spool=db_path.parent / "spool",
+            profile=Profile.DEV,
             now=now,
             hostname=HOST,
             day_start=at(0),
@@ -188,7 +189,7 @@ def test_a_stopped_watchdogs_saved_outage_start_is_kept(
 def test_the_stable_watchdog_state_beside_the_database_is_read_for_both_uses(db: Path) -> None:
     watching(db, since=at(-60), ran_at=at(59))
 
-    found = report(db, watchers(), stable_state=watchdog_state_path(db))
+    found = report(db, watchers(), stable_watchdog=WatchdogFile.beside(db))
 
     assert found.assessment.watched_since == at(-60)
     assert found.watchdog.state.ran_at == at(59) and found.watchdog.error is None
@@ -253,7 +254,7 @@ def test_status_writes_no_state_notifies_nothing_and_never_reopens_activitywatch
     found = report(db, UnreachableAW(), host=host)
 
     assert found.assessment.activitywatch.reason is Reason.UNREACHABLE
-    assert not watchdog_state_path(db).exists()
+    assert not WatchdogFile.beside(db).path.exists()
     assert host.notifications == []
     assert ("open_activitywatch", "") not in host.calls
 

@@ -2,19 +2,19 @@
 
 open_store           -> connect / connect_readonly, migrate
 insert_observations  -> observations + longest lengths + signals + ingest progress, one transaction
-rebuild_signals      -> signals re-projected from stored observations
+rebuild_signals      -> signals re-projected from stored observations, and their projection version
 status, screenshots  -> read queries
 backup, contents -> copies and digests
-paths, spool_hold    -> database location, live-folder refusal, the spool hold file
+paths, spool_hold    -> database location, live-folder refusal, atomic swaps, the spool hold file
 """
 
 from computer_history.store.backup import (
     DatabaseCopy,
     DatabaseExists,
     DatabaseInUse,
-    IntegrityCheckFailed,
     backup_database,
     restore_database,
+    snapshot_database,
 )
 from computer_history.store.contents import content_digest
 from computer_history.store.db import (
@@ -53,6 +53,7 @@ from computer_history.store.paths import (
     resolve_dev_db_path,
     running_code,
     sidecars,
+    swap_directory,
 )
 from computer_history.store.progress import Progress, ProgressUpdate, get_progress
 from computer_history.store.screenshots import (
@@ -64,9 +65,11 @@ from computer_history.store.screenshots import (
 from computer_history.store.signals import (
     Projector,
     RebuildAborted,
+    RebuildDatabaseError,
     RebuildResult,
     Signal,
     UnclaimedSource,
+    projection_version,
     rebuild_signals,
 )
 from computer_history.store.spool_hold import SpoolHold, spool_hold_path
@@ -101,7 +104,6 @@ __all__ = [
     "DatabaseInUse",
     "Gap",
     "InsertResult",
-    "IntegrityCheckFailed",
     "LiveDatabaseRefused",
     "Migration",
     "Observation",
@@ -112,6 +114,7 @@ __all__ = [
     "Projector",
     "Purpose",
     "RebuildAborted",
+    "RebuildDatabaseError",
     "RebuildResult",
     "RunningCode",
     "Signal",
@@ -139,6 +142,7 @@ __all__ = [
     "newest_screenshot",
     "open_store",
     "payload_values",
+    "projection_version",
     "rebuild_signals",
     "refuse_live",
     "refuse_live_in_dev",
@@ -150,11 +154,13 @@ __all__ = [
     "schema_version",
     "screenshot_totals",
     "sidecars",
+    "snapshot_database",
     "source_summary",
     "spool_hold_path",
     "status_reads",
     "stored_schema_version",
     "supported_version",
+    "swap_directory",
     "table_counts",
     "to_utc",
     "transaction",

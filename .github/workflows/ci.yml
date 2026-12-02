@@ -20,17 +20,16 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          sparse-checkout: scripts/ci-changes
+          sparse-checkout: |
+            scripts/ci-changes
+            scripts/pr-files
           sparse-checkout-cone-mode: false
       - id: reach
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          pr="repos/$GITHUB_REPOSITORY/pulls/$PR"
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] \
-            || ! changed="$(gh api "$pr" --jq .changed_files)" || [ "$changed" -gt 3000 ] \
-            || ! files="$(gh api --paginate "$pr/files" --jq '.[] | .filename, (.previous_filename // empty)')"; then
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! files="$(sh scripts/pr-files "$PR")"; then
             files=""
           fi
           printf '%s\n' "$files" | python3 scripts/ci-changes | tee -a "$GITHUB_OUTPUT"

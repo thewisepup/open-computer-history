@@ -9,12 +9,15 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 
 from computer_history.sources.activitywatch.client import AWApi, AWError
-from computer_history.sources.activitywatch.discovery import AWSource, discover_sources
+from computer_history.sources.activitywatch.discovery import AFK_SOURCE, AWSource, discover_sources
 from computer_history.store import Observation, to_utc
 
 log = logging.getLogger(__name__)
 
 STABILITY_MARGIN_SECONDS = 120
+AFK_TIMEOUT_SECONDS = 180
+AFK_POLL_SECONDS = 5
+AFK_STABILITY_MARGIN_SECONDS = AFK_TIMEOUT_SECONDS + 2 * AFK_POLL_SECONDS
 CLIP_GUARD = timedelta(seconds=1)
 MAX_LOGGED_ID = 64
 _END_CLIP_TOLERANCE = timedelta(milliseconds=1)
@@ -83,7 +86,8 @@ def _pull_bucket(
     end_dt = None if end is None else to_utc(end)
     if start_dt is not None and end_dt is not None and end_dt <= start_dt:
         raise ValueError(f"empty pull range: [{start_dt.isoformat()}, {end_dt.isoformat()})")
-    settled_before = now - timedelta(seconds=STABILITY_MARGIN_SECONDS)
+    margin = AFK_STABILITY_MARGIN_SECONDS if source == AFK_SOURCE else STABILITY_MARGIN_SECONDS
+    settled_before = now - timedelta(seconds=margin)
 
     newest_raw = client.get_events(bucket_id, limit=1)
     newest = _parse_event(newest_raw[0], bucket_id) if newest_raw else None

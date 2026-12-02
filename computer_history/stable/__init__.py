@@ -71,6 +71,7 @@ from computer_history.stable.backups import (
 )
 from computer_history.stable.capture_agent import (
     InstalledAgent,
+    UnreadableAgentRecord,
     installed_agent,
     record_installed_agent,
 )
@@ -167,6 +168,7 @@ __all__ = [
     "RollbackFailed",
     "Schedule",
     "Unmet",
+    "UnreadableAgentRecord",
     "UnsafeVersionFolder",
     "UpdateAction",
     "UpdateFailed",

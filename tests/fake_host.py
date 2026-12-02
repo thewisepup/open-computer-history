@@ -7,6 +7,7 @@ import shutil
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypedDict
 
 from spool_records import spool_line
 
@@ -117,6 +118,32 @@ def fails_to_register(error: str) -> AgentStart:
         raise HostError(error)
 
     return start
+
+
+class FakeHostOptions(TypedDict, total=False):
+    """FakeHost's keyword arguments, for helpers that pass them through."""
+
+    checks: Mapping[str, list[CheckRun]] | None
+    loaded: Iterable[str]
+    offline: bool
+    git: GitState | None
+    build_error: str | None
+    build_blocks_packages: bool
+    job_error: str | None
+    unload_lingers: int
+    busy_loads: int
+    backend_starts: Iterable[BackendStart]
+    activitywatch_running: bool
+    opening_starts_activitywatch: bool
+    notify_error: str | None
+    agent_trees: Mapping[str, str] | None
+    agent_tree_error: str | None
+    agent_toolchain_missing: str | None
+    agent_build_error: str | None
+    agent_build_interrupted: bool
+    agent_register_error: str | None
+    agent_unregister_errors: Iterable[str | None]
+    agent_starts: Iterable[AgentStart]
 
 
 class FakeHost:

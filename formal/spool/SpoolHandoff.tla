@@ -2,7 +2,8 @@
 (* The spool handoff between the capture agent and ingest.                  *)
 (*                                                                          *)
 (* The agent (capture-agent/Sources/CaptureAgent/SpoolWriter.swift) appends *)
-(* records to open.part and renames it to a finished <stamp>.jsonl file.    *)
+(* records to open.part, writes the next stamp to last-finished, and        *)
+(* renames open.part to a finished <stamp>.jsonl file.                      *)
 (* Ingest (computer_history/sources/capture_spool/adapter.py, spool.py) reads    *)
 (* the same files once per stream (ax-text, screenshot): it lists them,     *)
 (* reads the oldest, commits that stream's records, and once both streams   *)
@@ -27,8 +28,10 @@ CONSTANTS
     MaxIngestCrashes
 
 (* Stamps start at 1, so the fresh agent's lastFinished of 0 (the epoch)   *)
-(* is behind every clock reading, as it is for a real clock.                *)
-Names == 1 .. (MaxClock + Cardinality(Records) + MaxAgentCrashes + 1)
+(* is behind every clock reading, as it is for a real clock. Each finish    *)
+(* and each crash moves the newest name at most one past the clock, and a   *)
+(* crash between saving a name and the rename wastes at most one more.      *)
+Names == 1 .. (MaxClock + Cardinality(Records) + 2 * MaxAgentCrashes + 1)
 
 Streams == {"ax-text", "screenshot"}
 StreamOf(r) == IF r \in Screenshots THEN "screenshot" ELSE "ax-text"
@@ -37,6 +40,8 @@ VARIABLES
     (* the agent process: SpoolWriter *)
     agentUp,      \* holds agent.lock and runs
     lastFinished, \* SpoolWriter.lastFinished, lost on a crash
+    saved,        \* the stamp in last-finished, kept across a crash
+    saving,       \* the name saved for the rename in progress, 0 when none
     openPart,     \* records on complete lines of open.part
     unwritten,    \* records not yet appended
     acked,        \* records whose append returned
@@ -63,8 +68,8 @@ VARIABLES
     (* the database *)
     db            \* record ids in observations (UNIQUE (source, source_id))
 
-agentVars  == <<agentUp, lastFinished, openPart, unwritten, acked, clock, used,
-                agentCrashes>>
+agentVars  == <<agentUp, lastFinished, saved, saving, openPart, unwritten, acked, clock,
+                used, agentCrashes>>
 folderVars == <<present, content, gen, unusable, aside>>
 ingestVars == <<pc, listed, stored, readStream, readPath, readGen, readRecs, readGone,
                 readUnusable, ingestCrashes>>
@@ -80,6 +85,8 @@ SortedSeq(S) == IF S = {} THEN << >>
 Init ==
     /\ agentUp = FALSE
     /\ lastFinished = 0
+    /\ saved = 0
+    /\ saving = 0
     /\ openPart = {}
     /\ unwritten = Records
     /\ acked = {}
@@ -107,35 +114,49 @@ Init ==
 (* The agent *)
 
 (* SpoolWriter.startIfNeeded: take agent.lock, then lastFinished is the     *)
-(* newest finished name in the folder (the fresh process starts from 0).    *)
+(* newer of last-finished and the newest finished name in the folder.       *)
 AgentStarts ==
     /\ ~agentUp
     /\ agentUp' = TRUE
-    /\ lastFinished' = IF present = {} THEN 0 ELSE Max(present)
-    /\ UNCHANGED <<openPart, unwritten, acked, clock, used, agentCrashes, folderVars,
-                   ingestVars, db>>
+    /\ lastFinished' = Max(present \cup {saved})
+    /\ UNCHANGED <<saved, saving, openPart, unwritten, acked, clock, used, agentCrashes,
+                   folderVars, ingestVars, db>>
 
 (* SpoolWriter.append: one line written and the call returns. A torn tail  *)
 (* left by an earlier failed write is dropped first, and a torn line never  *)
 (* counts as a record, so torn lines are not modeled.                       *)
 AgentAppends ==
     /\ agentUp
+    /\ saving = 0
     /\ \E r \in unwritten :
         /\ openPart' = openPart \cup {r}
         /\ unwritten' = unwritten \ {r}
         /\ acked' = acked \cup {r}
-    /\ UNCHANGED <<agentUp, lastFinished, clock, used, agentCrashes, folderVars, ingestVars, db>>
+    /\ UNCHANGED <<agentUp, lastFinished, saved, saving, clock, used, agentCrashes, folderVars,
+                   ingestVars, db>>
 
-(* SpoolWriter.finishLocked: a non-empty open.part is renamed with          *)
-(* RENAME_EXCL to the first free stamp at or after                          *)
-(* max(now, lastFinished + 1). The file may hold a line ingest rejects      *)
-(* (a format it does not know); the agent itself never writes one, so this *)
-(* stands in for any such line.                                             *)
-AgentFinishes ==
+(* SpoolWriter.finishLocked, first step: for a non-empty open.part, write   *)
+(* the first free stamp at or after max(now, lastFinished + 1) to           *)
+(* last-finished (one pwrite).                                              *)
+AgentSaves ==
     /\ agentUp
+    /\ saving = 0
     /\ openPart # {}
     /\ LET from == IF clock > lastFinished THEN clock ELSE lastFinished + 1
            n == Min({m \in Names : m >= from /\ m \notin present})
+       IN /\ saved' = n
+          /\ saving' = n
+    /\ UNCHANGED <<agentUp, lastFinished, openPart, unwritten, acked, clock, used, agentCrashes,
+                   folderVars, ingestVars, db>>
+
+(* finishLocked, second step: rename open.part to the saved name with       *)
+(* RENAME_EXCL. Only the agent adds names, so the name is still free. The   *)
+(* file may hold a line ingest rejects (a format it does not know); the     *)
+(* agent itself never writes one, so this stands in for any such line.      *)
+AgentFinishes ==
+    /\ agentUp
+    /\ saving # 0
+    /\ LET n == saving
        IN /\ present' = present \cup {n}
           /\ content' = [content EXCEPT ![n] = openPart]
           /\ gen' = [gen EXCEPT ![n] = gen[n] + 1]
@@ -144,34 +165,36 @@ AgentFinishes ==
           /\ lastFinished' = n
           /\ used' = used \cup {n}
     /\ openPart' = {}
-    /\ UNCHANGED <<agentUp, unwritten, acked, clock, agentCrashes, aside, ingestVars,
+    /\ saving' = 0
+    /\ UNCHANGED <<agentUp, saved, unwritten, acked, clock, agentCrashes, aside, ingestVars,
                    db>>
 
-(* A crash or kill: open.part stays on disk, lastFinished is lost. launchd *)
-(* restarts the agent seconds later, longer than names ever run ahead of    *)
-(* the clock (two finishes in one millisecond), so a steady clock is past   *)
-(* every name used before the restart.                                      *)
+(* A crash or kill: open.part and last-finished stay on disk, lastFinished *)
+(* is lost. launchd restarts the agent seconds later, longer than names     *)
+(* ever run ahead of the clock (two finishes in one millisecond), so a      *)
+(* steady clock is past every name used before the restart.                 *)
 AgentCrashes ==
     /\ agentUp
     /\ agentCrashes < MaxAgentCrashes
     /\ agentUp' = FALSE
     /\ lastFinished' = 0
+    /\ saving' = 0
     /\ agentCrashes' = agentCrashes + 1
     /\ clock' = Max(used \cup {clock}) + 1
-    /\ UNCHANGED <<openPart, unwritten, acked, used, folderVars, ingestVars, db>>
+    /\ UNCHANGED <<saved, openPart, unwritten, acked, used, folderVars, ingestVars, db>>
 
 ClockTicks ==
     /\ clock < MaxClock
     /\ clock' = clock + 1
-    /\ UNCHANGED <<agentUp, lastFinished, openPart, unwritten, acked, used, agentCrashes,
-                   folderVars, ingestVars, db>>
+    /\ UNCHANGED <<agentUp, lastFinished, saved, saving, openPart, unwritten, acked, used,
+                   agentCrashes, folderVars, ingestVars, db>>
 
 ClockStepsBackward ==
     /\ ClockStepsBack
     /\ clock > 1
     /\ \E c \in 1 .. (clock - 1) : clock' = c
-    /\ UNCHANGED <<agentUp, lastFinished, openPart, unwritten, acked, used, agentCrashes,
-                   folderVars, ingestVars, db>>
+    /\ UNCHANGED <<agentUp, lastFinished, saved, saving, openPart, unwritten, acked, used,
+                   agentCrashes, folderVars, ingestVars, db>>
 
 -----------------------------------------------------------------------------
 (* Ingest, one CaptureSpool per process *)
@@ -218,8 +241,10 @@ IngestCommits(i) ==
 (* The after-commit step: take the path off the stream's listed files and  *)
 (* mark that stream stored this file (_stored_by). Only when every stream  *)
 (* has stored the same file does it run remove_finished (unlink,           *)
-(* missing_ok) or set_aside; a missing file is only dropped (_drop).       *)
-(* unlink and link act on whatever file has that name now.                  *)
+(* missing_ok) or set_aside; a missing file is only dropped (_drop). Both  *)
+(* first check the file at that name is the one read, then act on the name; *)
+(* names never repeat (NamesNeverRepeat), so the check always passes and is *)
+(* not modeled.                                                             *)
 IngestFinishes(i) ==
     /\ pc[i] = "committed"
     /\ LET path == readPath[i]
@@ -280,7 +305,7 @@ Done ==
     /\ UNCHANGED vars
 
 Next ==
-    \/ AgentStarts \/ AgentAppends \/ AgentFinishes \/ AgentCrashes
+    \/ AgentStarts \/ AgentAppends \/ AgentSaves \/ AgentFinishes \/ AgentCrashes
     \/ ClockTicks \/ ClockStepsBackward
     \/ \E i \in Ingests :
         \/ \E s \in Streams : IngestLists(i, s) \/ IngestReads(i, s)
@@ -311,6 +336,8 @@ IngestSymmetry == Permutations(Ingests)
 TypeOK ==
     /\ agentUp \in BOOLEAN
     /\ lastFinished \in Names \cup {0}
+    /\ saved \in Names \cup {0}
+    /\ saving \in Names \cup {0}
     /\ clock \in Names
     /\ openPart \subseteq Records
     /\ present \subseteq Names
@@ -325,5 +352,8 @@ NoLoss ==
         \/ r \in db
         \/ r \in openPart
         \/ \E n \in present : r \in content[n]
+
+(* The agent never finishes two files to one name, even across restarts.   *)
+NamesNeverRepeat == \A n \in Names : gen[n] <= 1
 
 =============================================================================

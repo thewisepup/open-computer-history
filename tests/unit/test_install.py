@@ -3,10 +3,11 @@ from __future__ import annotations
 import os
 import plistlib
 from pathlib import Path
+from typing import Unpack
 
 import pytest
 from cli_output import RunCli
-from fake_host import FakeHost, gate_runs, installed_package
+from fake_host import FakeHost, FakeHostOptions, gate_runs, installed_package
 
 from computer_history.cli.profile import NOT_A_CHECKOUT
 from computer_history.host import CheckOutcome, JobState
@@ -299,8 +300,8 @@ class VersionsWhileLoaded(FakeHost):
     exists.
     """
 
-    def __init__(self, layout: Layout, **options: object) -> None:
-        super().__init__(**options)  # type: ignore[arg-type]
+    def __init__(self, layout: Layout, **options: Unpack[FakeHostOptions]) -> None:
+        super().__init__(**options)
         self.layout = layout
         self.versions_kept: list[bool] = []
 

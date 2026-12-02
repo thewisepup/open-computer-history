@@ -180,7 +180,8 @@ def _print_install(install: InstallDetails, profile: Profile, now: datetime) -> 
             print(f"  {name:<13} {version.name}, installed {ago(version.installed_at, now)}")
     agent = install.agent
     if agent is None:
-        print("  agent         built from unknown")
+        unreadable = f" ({install.agent_record_error})" if install.agent_record_error else ""
+        print(f"  agent         built from unknown{unreadable}")
     else:
         built = version_name(agent.built_from)
         print(f"  agent         built from {built}, installed {ago(agent.installed_at, now)}")

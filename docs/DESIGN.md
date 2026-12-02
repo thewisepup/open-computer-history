@@ -47,7 +47,7 @@ automation suggestions.
 │  │  poll / backfill → observations + signals (SQLite)     │  │
 │  └──────────────────────────┬──────────────────────────────┘ │
 │                             ▼                                │
-│  ┌──────────── Classifier (scheduled, hourly-ish) ─────────┐ │
+│  ┌──────────── Classifier (hourly LaunchAgent) ────────────┐ │
 │  │  5-min windows → LLM (OpenRouter, text only) → blocks   │ │
 │  │  weekly: bottleneck ranking → review + suggestions      │ │
 │  └──────────────────────────┬──────────────────────────────┘ │
@@ -64,8 +64,11 @@ automation suggestions.
                Claude (direct) · ChatGPT (Secure MCP Tunnel)
 ```
 
-- One FastAPI process: API + MCP + UI + scheduler. Capture agent is a
-  separate login-launched process; ActivityWatch is a separate app.
+- One FastAPI process: API + MCP + UI. Ingest (`ingest --watch`), the
+  classifier (`classify --once`, hourly), the watchdog and the daily backup
+  each run from their own LaunchAgent (§8.5), so a classifier crash or hang
+  never stops ingest. Capture agent is a separate login-launched process;
+  ActivityWatch is a separate app.
 - URL layout: REST under `/api/*`, MCP at `/mcp`, React UI at `/`.
 - **Package layout:** each package under `computer_history/` opens its
   `__init__.py` with a flow diagram, the one map of its modules.
@@ -185,6 +188,7 @@ work_types (
   includes    TEXT,                -- synonyms this type absorbs
   not         TEXT,                -- references to other work types it is not
   status      TEXT NOT NULL,       -- 'active' | 'archived'
+  merged_into_id INTEGER REFERENCES work_types(id),  -- merge tombstone
   created_at  TEXT NOT NULL
 )
 
@@ -565,18 +569,20 @@ settings are provisional until they are measured on real screens (#38).
   `no-permission` records, the reminder and the `status` warning); TCC
   needs a stable binary path + signature. Front-loaded at M2–M3 deliberately.
 
-### 4.3 AFK: raw-only, three consumers
+### 4.3 AFK: raw-only, two readers
 
-AFK gates and splits activity; it never describes it. Exactly three readers
+AFK gates and splits activity; it never describes it. Exactly two readers
 of raw `aw-afk` rows:
 
 1. Classifier windowing and digests — fully-AFK windows get outcome `afk`
    (no digest, no LLM); a partly-AFK window's digest ranks and budgets by
    attended time.
-2. Block assembly — any window that isn't labelled, even one AFK window,
-   splits a block (`docs/adr/0001`).
-3. Breakdowns — attended = signal intervals ∩ not-afk; responses report both
+2. Breakdowns — attended = signal intervals ∩ not-afk; responses report both
    `foreground_seconds` and `attended_seconds`.
+
+Block assembly never reads AFK rows: it splits on ledger outcomes, so a
+window that isn't `labelled`, even one AFK window, splits a block
+(`docs/adr/0001`).
 
 Semantics: missing AFK data = coverage gap, never attendance; AFK undercounts
 passive consumption (video-watching reads idle) — accepted for v1.
@@ -704,7 +710,7 @@ going". AI clients never classify on the fly; they read stored results.
    Older time is only classified by `classify-backfill`, which prints the
    range, window count and estimated cost and asks y/N; past the cap it
    labels what fits, newest first. Unlabelled time past the horizon is a
-   "needs you" item.
+   needs-you item.
 
 **Captured text is attacker-written.** Any page open for five minutes
 reaches the prompt. A wrong label is accepted: projects and work types are
@@ -735,7 +741,7 @@ so far plus an estimate of the call over either limit ends the run as
 `capped`: it keeps what it labelled, notifies once, and `status` says when
 it resumes. `classify-backfill` and `work-types suggest` count against the
 same cap; the OpenRouter key's own limit is set to match, as a backstop.
-The cap hit in 2 of the last 3 months is a "needs you" item.
+The cap hit in 2 of the last 3 months is a needs-you item.
 
 **Running it:** the OpenRouter key is in the macOS Keychain through the
 host adapter, set by `classifier set-key`, separate for dev and stable; no
@@ -744,7 +750,7 @@ text budget and threshold are a `classifier` section in `agent-config.json`;
 a bad value falls back to its default and is reported. The classifier has
 its own failure streak and state file, alerting after 3 failed runs in a
 row; a failed run is one where no call succeeded, so neither a bad window
-nor a cap counts. "Needs you" items are one derived list; each notifies once
+nor a cap counts. Needs-you items are one derived list; each notifies once
 and shows in `status`.
 
 ## 6. Projects and corrections
@@ -757,7 +763,7 @@ and shows in `status`.
 | Add project | New `confirmed` row; appears in the next batch's prompt. |
 | Add work type (M5) | `work-types add`, one or several at once; the first add queues the bootstrap re-label (§3.3). |
 | Rename / re-describe / archive work type | Rename = reference surgery; edits to `definition`, `includes` and `not` steer the next run; archive hides from prompt and counts as rejected for `suggest`. Future classification only. |
-| Merge work type A into B | Tombstone; every block moves to B, corrected ones included; B's `includes` gains A's `includes` and A's name; other types' `not` links to A move to B; no LLM call. |
+| Merge work type A into B | A becomes a tombstone (`merged_into_id`); every block moves to B, corrected ones included; B's `includes` gains A's `includes` and A's name; A's definition is dropped; any `not` link between A and B is removed, then other types' `not` links to A move to B; no LLM call. |
 | Correct a block | Set project / work type / tags; `status → 'corrected'`, locked forever. |
 | Split a block | Snapped to 5-min grid; evidence follows automatically (it's a range query). |
 | Project set changes | Re-label uncorrected blocks, last 14 days: delete their windows' ledger rows; changes coalesce until the next run and queue behind fresh work. |
@@ -810,7 +816,8 @@ Read (bounded; summaries by default, evidence on request):
 
 Write: `correct_block`, `split_block`, `confirm_project`, `rename_project`,
 `merge_projects`, `create_project`, `add_work_type`, `rename_work_type`,
-`archive_work_type`. Hard validation; returns the updated object. Tested in
+`redescribe_work_type`, `merge_work_types`, `archive_work_type` (M6; §6
+has what each does). Hard validation; returns the updated object. Tested in
 Claude (direct) and ChatGPT (Secure MCP Tunnel).
 
 ### 8.2 REST (`/api/*`)
@@ -828,8 +835,10 @@ suggestions, status, disk usage, screenshot display.
 ### 8.4 Non-functional
 
 - 2s target for SQLite reads (MCP + UI); LLM-backed actions exempt.
-- LaunchAgents start backend + capture agent at login; immediate ingest +
-  classification catch-up.
+- At login, LaunchAgents start the backend (immediate ingest), the capture
+  agent and the classifier's first run (§8.5). The classifier's startup gate
+  holds every model call until ActivityWatch has answered once and the spool
+  backlog is drained (§5).
 - Localhost only, no auth. Disk usage visible via status tool + UI.
 
 ### 8.5 Stable install
@@ -870,7 +879,8 @@ in the live folder and starts the backend at login from it:
 ~/Library/LaunchAgents/io.github.thewisepup.computer-history.backup.plist
 ~/Library/LaunchAgents/io.github.thewisepup.computer-history.watchdog.plist
 ~/Library/LaunchAgents/io.github.thewisepup.computer-history.activitywatch.plist
-~/Library/Logs/computer-history/backend.log, backup.log, watchdog.log, activitywatch.log
+~/Library/LaunchAgents/io.github.thewisepup.computer-history.classify.plist   # M5
+~/Library/Logs/computer-history/backend.log, backup.log, watchdog.log, activitywatch.log, classify.log
 ~/Library/Logs/computer-history-dev/computer-history.jsonl   # dev runs log here, apart from stable
 ```
 
@@ -1031,6 +1041,11 @@ in the live folder and starts the backend at login from it:
   `RunAtLoad`, `StartInterval` 60s, no `KeepAlive`. Its stdout goes to
   `/dev/null` and only its stderr (notifications posted, errors, config
   problems) to `watchdog.log`, so a run a minute doesn't grow the log.
+- **Classifier LaunchAgent** (M5): `current/venv/bin/computer-history
+  classify --once`, `RunAtLoad` and `StartInterval` 3600, no `KeepAlive`.
+  launchd fires a missed interval on wake, which is the wake trigger for the
+  startup gate (§5); a crash or hang costs one hour's run and never touches
+  ingest. The lock file beside the database keeps one run at a time.
 - **ActivityWatch LaunchAgent:** `/usr/bin/open -g -b
   net.activitywatch.ActivityWatch` once at load, so ActivityWatch starts with
   the login session. `open` returns at once, so it is neither kept alive nor

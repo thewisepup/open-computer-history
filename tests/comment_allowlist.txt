@@ -1,0 +1,20 @@
+computer_history/host/live.py: EIO, EALREADY: a boot-out still in progress
+computer_history/logs/units.py: Ctrl-C or SIGINT
+computer_history/logs/units.py: it refused to finish and rolled back
+computer_history/sources/backfill.py: the last chunk's commit set the stream's first progress
+computer_history/sources/backfill.py: the range starts after some of the stream's history
+computer_history/sources/backfill.py: the stream already had progress with a settled-until time
+computer_history/sources/backfill.py: the stream already had progress with no settled-until time
+computer_history/sources/capture_spool/coverage.py: aw-afk shows the user active since the last record
+computer_history/sources/capture_spool/coverage.py: silent, but aw-afk does not show the user active
+computer_history/sources/capture_spool/record.py: the Mac's own moments: no app or text, yet a signal
+computer_history/stable/launch_agents.py: run at load, restarted by launchd when it exits
+computer_history/stable/launch_agents.py: run at load, then at its daily time
+computer_history/stable/launch_agents.py: run at load, then once a minute
+computer_history/stable/launch_agents.py: run once at load
+computer_history/stable/update_log.py: only read: older versions wrote it
+computer_history/store/screenshots.py: These expressions match the screenshot status index's columns exactly.
+computer_history/synthetic/captures.py: asleep or idle
+computer_history/synthetic/captures.py: no Accessibility permission
+computer_history/synthetic/timeline.py: an app is in front, whether or not the user is there
+tests/unit/test_cli.py: A read-only WAL reader can leave an empty -wal file that the next writer removes.

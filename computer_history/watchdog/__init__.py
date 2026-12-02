@@ -6,21 +6,14 @@ run.py          one run under a lock: thresholds, check, notify, save the state
     +-- assessment.py  gather the spool, database, ActivityWatch and ingest health; judge all three
     |   +-- checks.py  judge the capture agent, ActivityWatch and the backend
     +-- alerts.py      which findings notify: a problem at most hourly, a clear once
-    +-- state.py       the state file and lock beside the database
+    +-- state.py       the state file beside the database and the lock a run holds
 """
 
 from computer_history.watchdog.assessment import Assessment, assess
 from computer_history.watchdog.checks import Check, Finding, Reason, Verdict
 from computer_history.watchdog.reopening import REOPEN_LIMIT, recent_reopens
 from computer_history.watchdog.run import WatchdogRun, WatchPaths, watch_once
-from computer_history.watchdog.state import (
-    WatchdogState,
-    read_state_or_fresh,
-    running_since,
-    stopped,
-    watchdog_lock_path,
-    watchdog_state_path,
-)
+from computer_history.watchdog.state import WatchdogFile, WatchdogState, running_since, stopped
 from computer_history.watchdog.thresholds import read_thresholds
 
 __all__ = [
@@ -31,15 +24,13 @@ __all__ = [
     "Reason",
     "Verdict",
     "WatchPaths",
+    "WatchdogFile",
     "WatchdogRun",
     "WatchdogState",
     "assess",
-    "read_state_or_fresh",
     "read_thresholds",
     "recent_reopens",
     "running_since",
     "stopped",
     "watch_once",
-    "watchdog_lock_path",
-    "watchdog_state_path",
 ]

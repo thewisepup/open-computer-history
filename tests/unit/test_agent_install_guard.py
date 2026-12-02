@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from dataclasses import replace
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from cli_output import RunCli
-from fake_host import NOT_A_CHECKOUT, OFFLINE, FakeHost, gate_runs
+from fake_host import NOT_A_CHECKOUT, OFFLINE, FakeHost, gate_runs, lay_out_agent
 
 from computer_history.host import CheckOutcome, CheckRun, GitState
 from computer_history.stable import Layout, stable_layout, version_name
@@ -17,6 +18,7 @@ OLDER = "b" * 40
 HEAD = "c" * 40
 NEWER = "d" * 40
 GUARD = "check-agent-install"
+INSTALL_AGENT = "install-agent"
 HEAD_NAME, NEWER_NAME, OLDER_NAME = (version_name(c) for c in (HEAD, NEWER, OLDER))
 AT_HEAD = GitState(branch="main", clean=True, head=HEAD, origin_main=HEAD)
 
@@ -369,6 +371,97 @@ def test_the_install_script_asks_the_guard_first_and_stops_when_it_refuses(
     assert done.returncode == 1
     assert asked.read_text().splitlines() == [GUARD, *argv]
     assert not built.exists()
+
+
+def install_script_checkout(tmp_path: Path, command_body: str) -> tuple[Path, Path]:
+    """A checkout holding the install script, a fake build and a fake computer-history command
+    that logs each call to the returned file."""
+    checkout = tmp_path / "repo"
+    script = checkout / "capture-agent" / "scripts" / "install.sh"
+    script.parent.mkdir(parents=True)
+    shutil.copy(INSTALL_SCRIPT, script)
+    calls = tmp_path / "calls"
+    fake_command(script.parent / "build.sh", f"echo build >> {calls}")
+    bin_folder = checkout / ".venv" / "bin"
+    fake_command(checkout / "scripts" / "venv-python", f"echo {bin_folder / 'python'}")
+    fake_command(bin_folder / "computer-history", f'echo "$*" >> {calls}; {command_body}')
+    fake_command(tmp_path / "path" / "open", f'echo "open $*" >> {calls}')
+    return script, calls
+
+
+def test_the_install_script_builds_then_hands_the_app_to_install_agent(
+    home: Path, tmp_path: Path
+) -> None:
+    script, calls = install_script_checkout(tmp_path, "exit 0")
+    env = os.environ | {"PATH": f"{tmp_path / 'path'}{os.pathsep}{os.environ['PATH']}"}
+
+    done = subprocess.run(["/bin/sh", str(script)], capture_output=True, text=True, env=env)
+
+    assert done.returncode == 0, done.stderr
+    built = script.parents[1] / ".build" / "ComputerHistoryAgent.app"
+    app = home / "Applications" / "ComputerHistoryAgent.app"
+    assert calls.read_text().splitlines()[:3] == [GUARD, "build", f"{INSTALL_AGENT} {built}"]
+    assert calls.read_text().splitlines()[3].endswith(f"{app} --args request-screen-recording")
+
+
+def test_the_install_script_stops_when_the_agent_does_not_start(home: Path, tmp_path: Path) -> None:
+    script, calls = install_script_checkout(
+        tmp_path, f'[ "$1" = {INSTALL_AGENT} ] && exit 1; exit 0'
+    )
+    env = os.environ | {"PATH": f"{tmp_path / 'path'}{os.pathsep}{os.environ['PATH']}"}
+
+    done = subprocess.run(["/bin/sh", str(script)], capture_output=True, text=True, env=env)
+
+    assert done.returncode == 1
+    assert [line.split()[0] for line in calls.read_text().splitlines()] == [
+        GUARD,
+        "build",
+        INSTALL_AGENT,
+    ]
+
+
+def test_install_agent_puts_the_built_app_at_the_fixed_path_once_it_runs(
+    run: RunCli, live: Path, checkout: Path, tmp_path: Path
+) -> None:
+    app = tmp_path / "build" / "ComputerHistoryAgent.app"
+    lay_out_agent(app, HEAD)
+    host = FakeHost()
+
+    code, out, err = run(checkout, INSTALL_AGENT, str(app), host=host)
+
+    assert code == 0, err
+    fixed = stable_layout().capture_agent_app
+    assert out[1:] == [f"Running from {fixed}"]
+    assert host.calls == [("install_agent", str(app))]
+    assert fixed.is_dir()
+
+
+def test_install_agent_that_does_not_start_exits_1_with_the_reason(
+    run: RunCli, live: Path, checkout: Path, tmp_path: Path
+) -> None:
+    app = tmp_path / "build" / "ComputerHistoryAgent.app"
+    lay_out_agent(app, HEAD)
+    host = FakeHost(agent_register_error="the capture agent is registered but did not start")
+
+    code, _, err = run(checkout, INSTALL_AGENT, str(app), host=host)
+
+    assert code == 1
+    assert err == "install-agent failed: the capture agent is registered but did not start\n"
+
+
+def test_install_agent_refuses_the_installed_app_itself(
+    run: RunCli, live: Path, checkout: Path
+) -> None:
+    fixed = stable_layout().capture_agent_app
+    lay_out_agent(fixed, HEAD)
+    host = FakeHost()
+
+    code, _, err = run(checkout, INSTALL_AGENT, str(fixed), host=host)
+
+    assert code == 1
+    assert err == f"install-agent failed: {fixed} is the installed app; pass a build\n"
+    assert host.calls == []
+    assert fixed.is_dir()
 
 
 def fake_command(path: Path, body: str) -> None:

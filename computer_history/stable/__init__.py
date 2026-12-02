@@ -1,7 +1,7 @@
 """The stable install: versions built from CI-gated commits, run by launchd at login.
 
-    install.py        install (a current version, the PATH link, the LaunchAgents,
-        |             the stopgap retired) and uninstall (all of it, never the data)
+    install.py        install (a current version, the PATH link, the LaunchAgents)
+        |             and uninstall (all of it, never the data)
         |
     install_lock.py   the one lock on the live folder that install, uninstall,
         |             update, rollback and a stable restore hold while they run
@@ -86,7 +86,6 @@ from computer_history.stable.launch_agents import (
     LOAD_ATTEMPTS,
     RESTART_THROTTLE_SECONDS,
     STABLE_AGENTS,
-    STOPGAP_LABEL,
     WATCHDOG,
     AgentStatus,
     LaunchAgent,
@@ -147,7 +146,6 @@ __all__ = [
     "RESTART_THROTTLE_SECONDS",
     "SET_ASIDE_FOLDER_NAME",
     "STABLE_AGENTS",
-    "STOPGAP_LABEL",
     "TAKEN_AT_STAMP",
     "WATCHDOG",
     "AgentCheck",

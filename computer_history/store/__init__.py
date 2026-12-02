@@ -4,7 +4,7 @@ open_store           -> connect / connect_readonly, migrate
 insert_observations  -> observations + signals + ingest progress, one transaction
 rebuild_signals      -> signals re-projected from stored observations
 status, screenshots  -> read queries
-backup, contents, introspection -> copies, digests, query plans and pages
+backup, contents -> copies and digests
 paths, spool_hold    -> database location, live-folder refusal, the spool hold file
 """
 
@@ -27,12 +27,6 @@ from computer_history.store.db import (
     stored_schema_version,
     supported_version,
     transaction,
-)
-from computer_history.store.introspection import (
-    SqliteBuild,
-    page_counts,
-    scanned_tables,
-    sqlite_build,
 )
 from computer_history.store.observations import InsertResult, Observation, insert_observations
 from computer_history.store.opening import OpenedStore, Purpose, StoreState, open_store
@@ -124,7 +118,6 @@ __all__ = [
     "SourceCoverage",
     "SourceSummary",
     "SpoolHold",
-    "SqliteBuild",
     "StoreState",
     "UnclaimedSource",
     "backup_database",
@@ -145,7 +138,6 @@ __all__ = [
     "migrate",
     "newest_screenshot",
     "open_store",
-    "page_counts",
     "payload_values",
     "rebuild_signals",
     "refuse_live",
@@ -155,13 +147,11 @@ __all__ = [
     "resolve_dev_db_path",
     "restore_database",
     "running_code",
-    "scanned_tables",
     "schema_version",
     "screenshot_totals",
     "sidecars",
     "source_summary",
     "spool_hold_path",
-    "sqlite_build",
     "status_reads",
     "stored_schema_version",
     "supported_version",

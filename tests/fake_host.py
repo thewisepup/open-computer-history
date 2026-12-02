@@ -28,8 +28,6 @@ from computer_history.stable import (
     BACKEND,
     PACKAGES_FILE_NAME,
     RELEASE_GATE,
-    STOPGAP_LABEL,
-    Layout,
 )
 
 FAKE_PYTHON = "python3.12"
@@ -48,13 +46,6 @@ def gate_runs(**outcomes: CheckOutcome | None) -> list[CheckRun]:
 
 def installed_package(venv: Path) -> Path:
     return venv / "lib" / FAKE_PYTHON / "site-packages" / "computer_history"
-
-
-def write_stopgap_plist(layout: Layout) -> Path:
-    plist = layout.launch_agents / f"{STOPGAP_LABEL}.plist"
-    plist.parent.mkdir(parents=True, exist_ok=True)
-    plist.write_bytes(plistlib.dumps({"Label": STOPGAP_LABEL}))
-    return plist
 
 
 def agent_built_from(app: Path) -> str | None:

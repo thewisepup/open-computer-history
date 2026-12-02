@@ -121,7 +121,7 @@ def test_update_backs_up_switches_and_keeps_the_old_version_once_the_first_cycle
     assert restarted(host) == {BACKEND.label}
     assert host.notifications == []
     assert out[1:] == [
-        "Release gate: lint, unit, data, poc, secrets, macos-capture-agent-tests,"
+        "Release gate: lint, unit, data, secrets, macos-capture-agent-tests,"
         " macos-capture-agent-e2e",
         f"Updated to version {new} (commit {NEWER}) from {old}",
         f"  backup        {backup} (schema v{SUPPORTED})",

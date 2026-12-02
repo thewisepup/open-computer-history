@@ -12,7 +12,7 @@ from typing import TextIO
 
 import computer_history
 from computer_history.cli import formatting
-from computer_history.cli.agent_guard import cmd_check_agent_install
+from computer_history.cli.agent_guard import cmd_check_agent_install, cmd_install_agent
 from computer_history.cli.backfill import cmd_backfill
 from computer_history.cli.backup import backup_arg, cmd_backup, cmd_restore
 from computer_history.cli.dev import add_dev_commands, cmd_dev
@@ -224,6 +224,10 @@ def _check_agent_install_arguments(sub: argparse.ArgumentParser) -> None:
     )
 
 
+def _install_agent_arguments(sub: argparse.ArgumentParser) -> None:
+    sub.add_argument("app", type=Path, help="the built ComputerHistoryAgent.app")
+
+
 SINCE_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
 
@@ -356,6 +360,16 @@ COMMANDS: dict[str, Command] = {
             reads_install=True,
         ),
         Command(
+            "install-agent",
+            "Put a built capture agent app at its fixed path, register it and wait until it"
+            " runs, registering it again if it does not start (run by the agent's install"
+            " script).",
+            cmd_install_agent,
+            _install_agent_arguments,
+            reads_install=True,
+            locks_install=True,
+        ),
+        Command(
             "watchdog",
             "Check once that the capture agent, ActivityWatch and the backend are recording, post"
             " a notification for a problem or a cleared one, and reopen ActivityWatch if it is"
@@ -368,7 +382,7 @@ COMMANDS: dict[str, Command] = {
         Command(
             "dev",
             "Developer tools: build-db makes a database of synthetic history, snapshot copies the"
-            " live database into the dev folder, perf runs the performance gate.",
+            " live database into the dev folder.",
             cmd_dev,
             add_dev_commands,
         ),

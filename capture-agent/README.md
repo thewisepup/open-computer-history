@@ -28,8 +28,9 @@ scripts/test.sh        # swift test, with the Swift Testing paths Command Line T
 scripts/e2e.sh         # the end-to-end check: a scripted session through the spool into a temp database
 scripts/build.sh       # build, wrap in .build/ComputerHistoryAgent.app with install-app.sh in
                        # Contents/Resources, sign, verify
-scripts/install.sh     # refuse unless the guard allows it, build, then run the built app's
-                       # install-app.sh (--force: install anyway)
+scripts/install.sh     # refuse unless the guard allows it, build, hand the app to
+                       # computer-history install-agent (which runs its install-app.sh), then
+                       # ask for Screen Recording (--force: install anyway)
 scripts/install-app.sh [--no-screen-recording-request] <built app> <installed app>
                        # replace the installed app, register the login item, retry until it runs,
                        # then ask for Screen Recording and open its settings pane unless granted;
@@ -51,7 +52,11 @@ commit, and the stable backend is at that commit or newer; it lists every
 unmet condition with its fix, and a refusal stops the script before the build
 or the old agent's unregistering. `scripts/install.sh --force` installs anyway
 and lists what it skipped. The conditions are in
-`computer_history/cli/README.md` under check-agent-install.
+`computer_history/cli/README.md` under check-agent-install. After the build it
+hands the app to `computer-history install-agent` (same README, install-agent),
+which runs the built app's `install-app.sh` under the install lock the way
+`update` does, then asks for Screen Recording itself, since `install-agent`
+keeps the script's output to itself.
 
 With Xcode installed, plain `swift test` works too. Under Command Line Tools
 alone it cannot find the `Testing` module, so use `scripts/test.sh`. CI runs
@@ -445,8 +450,9 @@ the queue to empty before it ends, with or without a crash.
 
 ### Screen Recording permission
 
-`scripts/install-app.sh` asks for the grant once per install, from
-`install.sh` or `update` (not when an agent fallback puts the old app back):
+`scripts/install-app.sh` asks for the grant once per install from `update`
+(not when an agent fallback puts the old app back), and `install.sh` asks the
+same way after `install-agent` returns:
 it launches the installed app through `open -n -W ... --args request-screen-recording`, so
 macOS asks on behalf of the agent rather than the terminal. That command calls
 `CGRequestScreenCaptureAccess` and, unless that reports the grant held, opens

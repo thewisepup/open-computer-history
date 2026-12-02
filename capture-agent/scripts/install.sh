@@ -2,7 +2,17 @@
 set -eu
 cd "$(dirname "$0")/.."
 python="$(../scripts/venv-python)"
-"$(dirname "$python")/computer-history" check-agent-install "$@"
+command="$(dirname "$python")/computer-history"
+"$command" check-agent-install "$@"
+app="$HOME/Applications/ComputerHistoryAgent.app"
+
+request_screen_recording() {
+  out="$(mktemp)"
+  open -n -W --stdout "$out" --stderr "$out" "$app" --args request-screen-recording || true
+  cat "$out"
+  rm -f "$out"
+}
+
 scripts/build.sh
-built=.build/ComputerHistoryAgent.app
-exec /bin/sh "$built/Contents/Resources/install-app.sh" "$built" "$HOME/Applications/ComputerHistoryAgent.app"
+"$command" install-agent "$PWD/.build/ComputerHistoryAgent.app"
+request_screen_recording

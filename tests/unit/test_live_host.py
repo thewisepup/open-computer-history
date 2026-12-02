@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import plistlib
 import subprocess
@@ -800,6 +801,23 @@ def test_the_swap_time_is_when_the_install_script_registered_the_agent_else_when
     )
 
     assert at == swapped_at
+
+
+def test_what_a_successful_install_script_reports_on_stderr_is_logged_as_a_warning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    app = agent_app(tmp_path / "version", tmp_path / "log")
+    retry = "retry 1: the agent did not start, registered again (could not kickstart x: denied)"
+    commands_answer_each(monkeypatch, {"/bin/sh": (0, "Running from x\n", f"{retry}\n")})
+
+    with caplog.at_level(logging.WARNING, logger=live.__name__):
+        LiveHost(now=lambda: REGISTERED).install_agent(
+            app, tmp_path / "fixed.app", script_from=app, request_screen_recording=True
+        )
+
+    (record,) = caplog.records
+    assert record.getMessage() == "capture agent install script warned"
+    assert record.__dict__["line"] == retry
 
 
 @has_plistbuddy

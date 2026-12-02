@@ -48,7 +48,7 @@ ditto "$built" "$app"
 echo "Registering at $(date -u -r $(( $(date -u +%s) + 1 )) +%Y-%m-%dT%H:%M:%SZ)"
 "$agent" install
 
-for _ in 1 2 3; do
+for attempt in 1 2 3; do
   if running; then
     echo "Running from $app"
     if [ "$request" = yes ]; then
@@ -56,8 +56,10 @@ for _ in 1 2 3; do
     fi
     exit 0
   fi
+  [ "$attempt" -lt 3 ] || break
   # Forces the failed launch that makes macOS replace the old binary's launch constraint.
-  launchctl kickstart "$job" >/dev/null 2>&1 || true
+  kicked="$(launchctl kickstart "$job" 2>&1)" || kicked="could not kickstart $label: $kicked"
+  echo "retry $attempt: the agent did not start, registered again${kicked:+ ($kicked)}" >&2
   sleep 1
   "$agent" uninstall >/dev/null
   "$agent" install >/dev/null

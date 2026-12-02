@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from computer_history.cli.formatting import plural
+from computer_history.host import HostError
 from computer_history.stable import (
     GuardFailed,
     Unmet,
@@ -52,6 +53,23 @@ def cmd_check_agent_install(args: argparse.Namespace) -> int:
     for unmet in verdict.unmet:
         print(_line(unmet), file=sys.stderr)
     return 1
+
+
+def cmd_install_agent(args: argparse.Namespace) -> int:
+    fixed = stable_layout().capture_agent_app
+    if args.app.resolve() == fixed.resolve():
+        print(
+            f"install-agent failed: {args.app} is the installed app; pass a build", file=sys.stderr
+        )
+        return 1
+    try:
+        app = args.app.absolute()
+        args.host.install_agent(app, fixed, script_from=app, request_screen_recording=False)
+    except HostError as exc:
+        print(f"install-agent failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"Running from {fixed}")
+    return 0
 
 
 def _checkout(code: Path) -> Path:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -27,6 +28,7 @@ from computer_history.host.contract import (
 )
 
 Answer = TypeVar("Answer")
+log = logging.getLogger(__name__)
 REPO = "thewisepup/open-computer-history"
 GITHUB_API = f"https://api.github.com/repos/{REPO}"
 REPO_GIT_URL = f"https://github.com/{REPO}"
@@ -206,6 +208,8 @@ class LiveHost:
             if done.returncode == AGENT_NOT_UNREGISTERED_EXIT:
                 raise AgentNotUnregistered(failure)
             raise HostError(failure)
+        for line in done.stderr.splitlines():
+            log.warning("capture agent install script warned", extra={"line": line})
         return _registered_at(done.stdout) or self._now()
 
     def job(self, label: str) -> JobState:

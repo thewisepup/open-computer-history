@@ -22,7 +22,8 @@ automation suggestions.
 - Corrections and project/work-type management in v1, via MCP write tools and
   the UI. (PRD Later's "manual corrections" = corrections-as-rules.)
 - One hard-coded OpenRouter model.
-- Full rewrite as a Python package; POC deleted once replaced (M6).
+- Full rewrite as a Python package; the POC was deleted on 2026-12-01,
+  before M6 replaces it.
 
 **Principles (kept from the POC):**
 
@@ -645,8 +646,8 @@ in the live folder and starts the backend at login from it:
 ~/Library/Logs/computer-history-dev/computer-history.jsonl   # dev runs log here, apart from stable
 ```
 
-- **One at a time:** `install`, `uninstall`, `update`, `rollback` and a stable
-  `restore` hold an exclusive `flock` on the live folder itself while they
+- **One at a time:** `install`, `uninstall`, `update`, `rollback`,
+  `install-agent` and a stable `restore` hold an exclusive `flock` on the live folder itself while they
   run; a second one exits 1 at once, saying another is running.
 
 - **Release gate:** `stable/gate.py`'s `RELEASE_GATE` names the checks a
@@ -663,7 +664,9 @@ in the live folder and starts the backend at login from it:
   commits. Every unmet condition is listed with its fix; GitHub out of reach
   refuses; `--force` passes and lists what it skipped. It reads git (through
   the host adapter's `git_state`), GitHub and the `current` pointer, nothing
-  else.
+  else. After the build the script runs `computer-history install-agent` on
+  the built app, which puts it in place through the host adapter's
+  `install_agent`, the call `update` swaps the agent with.
 - **Install** with no current version builds the newest passing commit with
   `uv` (`uv venv`, `uv pip install git+...@<commit>`, a smoke run of
   `computer-history --help`, `uv pip freeze`), writes the marker last and
@@ -674,9 +677,7 @@ in the live folder and starts the backend at login from it:
   changes. With a current version it skips GitHub and uv and only repairs:
   the PATH link, the
   backend plist (reloaded: boot out, wait until launchd lets go of it, then
-  bootstrap, retried while launchd answers busy), and the stopgap
-  `io.github.thewisepup.computer-history.backend` job, booted out and its plist
-  deleted before the backend loads, so two backends never ingest at once.
+  bootstrap, retried while launchd answers busy).
 - **Backend LaunchAgent:** `current/venv/bin/computer-history ingest --watch`,
   `RunAtLoad`, `KeepAlive`, `ThrottleInterval` 30s. Through `current`, a
   pointer switch plus a restart moves it to another version.
@@ -816,14 +817,17 @@ in the live folder and starts the backend at login from it:
   the build into a version folder, and the install over
   `~/Applications/ComputerHistoryAgent.app` by running the
   `Contents/Resources/install-app.sh` of the app the caller names (the newest;
-  refused when it carries none), the script `scripts/install.sh` runs too:
+  refused when it carries none), the script `scripts/install.sh` runs too,
+  through `install-agent`:
   the old app's `uninstall` (its failure exits 3, which raises
   `AgentNotUnregistered`, everything left as it was), `ditto`, `install` (the
   time it prints first, rounded up to the second, is returned as the swap
   time, or the time it ended when it printed none), then up to three tries of
   waiting for launchd to show it running, each retry a `launchctl kickstart`,
-  `uninstall` and `install`, then the Screen Recording request unless skipped;
-  any other failure raises `HostError` with the exit status and output), ActivityWatch's app
+  `uninstall` and `install` with a line on stderr (each stderr line of a
+  successful run is logged as a warning), then the Screen Recording request
+  unless skipped; any other failure raises `HostError` with the exit status
+  and output), ActivityWatch's app
   (`pgrep -x -U <uid> aw-qt`, and the same `open` the login agent runs) and
   user notifications. Nothing else in the install or the watchdog reaches
   macOS or the network.

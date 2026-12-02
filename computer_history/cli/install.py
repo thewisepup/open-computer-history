@@ -9,7 +9,6 @@ from computer_history.host import COMMAND_NAME
 from computer_history.stable import (
     EVERY_MINUTE_SECONDS,
     RESTART_THROTTLE_SECONDS,
-    STOPGAP_LABEL,
     InstallFailed,
     LaunchAgent,
     Schedule,
@@ -34,8 +33,6 @@ def cmd_install(args: argparse.Namespace) -> int:
         print(f"Installed version {report.version} (commit {report.built})")
     print(f"  current       {layout.current} -> {layout.versions / report.version}")
     print(f"  PATH link     {layout.link} -> {layout.command(layout.current)}")
-    if report.retired_stopgap:
-        print(f"  stopgap       {STOPGAP_LABEL} booted out and removed")
     for agent in report.loaded:
         print(f"  LaunchAgent   {agent.label} loaded: {_runs(agent)}")
     if not report.link_on_path:

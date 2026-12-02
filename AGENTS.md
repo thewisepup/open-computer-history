@@ -34,8 +34,6 @@ summaries.
   record format.
 - `fixtures/spool/records.jsonl` — example spool records, the contract the
   Swift encoder and the Python spool adapter are both tested against.
-- `history.py`, `history_mcp.py` — the frozen proof of concept serving REST +
-  MCP until M5 deletes it; `README.md` is its API reference.
 - `formal/` — a TLA+ model of the spool handoff (agent -> spool -> ingest).
   `formal/check.sh` is run by hand only, and agents never run it on their own.
   When a diff touches the handoff files listed in
@@ -44,7 +42,6 @@ summaries.
 - `scripts/mutate.sh` — mutation testing of `computer_history/` with a kill
   matrix of which tests catch which bugs; `.claude/skills/mutation-audit`
   says when to run it and which tests to keep.
-- `.scratch/<effort>/` — wayfinder maps and ticket decisions per milestone.
 - `CODING_STANDARDS.md` — the review checklist the standards reviewer
   enforces.
 
@@ -93,7 +90,7 @@ Tests sit in three folders, and the folder decides which stage runs a test
 | Folder | Holds | Run locally |
 |---|---|---|
 | `tests/unit/` | the product on hand-built inputs: temp SQLite, fake ActivityWatch, fake spool, property tests | `pytest -n 4 tests/unit` |
-| `tests/data/` | the `synthetic` package: datasets built through the real ingest and checked against their manifest, its renderers, cache and coverage rules (H8), and the `dev build-db` and `dev perf` commands | `pytest -n 4 --dist worksteal tests/data` |
+| `tests/data/` | the `synthetic` package: datasets built through the real ingest and checked against their manifest, its renderers, cache and coverage rules (H8), and the `dev build-db` command | `pytest -n 4 --dist worksteal tests/data` |
 | `tests/e2e/` | the real Swift agent through the real CLI; skipped unless `CAPTURE_AGENT_BINARY` is set | `capture-agent/scripts/e2e.sh` |
 
 Bare `pytest` runs every folder; shared fakes and helpers sit in `tests/`.
@@ -108,8 +105,8 @@ after every pull in the main checkout.
 
 Several agents in several worktrees share one laptop, so local test runs stay
 small: `pytest -n 4`, never `-n auto` (one worker per core in each worktree
-at once freezes the machine), and run `tests/data/`, `dev perf`
-and `scripts/mutate.sh` only when the task needs them, leaving the rest to CI.
+at once freezes the machine), and run `tests/data/` and `scripts/mutate.sh`
+only when the task needs them, leaving the rest to CI.
 Never run TLC (`formal/check.sh`) unless Brandon asks for that run. CI keeps
 `-n auto` on its own runners.
 `setproctitle` stays out of every venv (`tests/unit/test_no_setproctitle.py`
@@ -171,34 +168,28 @@ quote only what the debugging needs.
 ## Synthetic datasets
 
 `computer_history/synthetic/` builds datasets of invented history through the
-real ingest path, each with a manifest of true answers, and runs the
-performance gate on them. Its `__init__.py` maps the modules;
-`computer_history/cli/README.md` shows the commands:
+real ingest path, each with a manifest of true answers. Its `__init__.py`
+maps the modules; `computer_history/cli/README.md` shows the command:
 
 ```bash
 computer-history dev build-db --persona developer --scenario messy --tier week --seed 1 --out /tmp/dev
-computer-history dev perf                      # the gate against the committed baseline
-computer-history dev perf --update-baselines   # a deliberate change of cost
 ```
 
-A new stream, table, timeline field or public store function lands with its
+A new stream, table or timeline field lands with its
 synthetic coverage in the same change: `tests/data/test_synthetic_coverage.py`
 goes red until it does, and each failure names the registry to extend or the
 exemption list to add a reason to.
 
-What to test and what the gate does, by change:
+What to test, by change:
 
-| Change | Correctness | Performance | What the gate does |
-|---|---|---|---|
-| New source | A renderer, its manifest facts and assertions against them | Nothing new | `ingest` costs more: `--update-baselines`, say why in the PR |
-| New timeline field | A default, rendered somewhere, its truth in the manifest | Nothing new | Moves only if the rendered data does |
-| New store read | Its answer matches the manifest | An `Operation` that runs it | Records a baseline, then guards it |
-| Changed operation | Existing tests still pass, plus cases for new behaviour | A new case only for a new code path | Up: justify in the PR; down: lock it in with `--update-baselines` |
-| Schema change | Facts for new tables, or a reasoned exemption | Operations for new reads | Every cached dataset rebuilds; plans, pages and costs rechecked |
-| Refactor | Nothing new | Nothing new | Must pass unchanged |
-
-Why a Mac's update differs from CI's, and what to do when CI fails on VM steps
-alone: the CLI README's `dev perf` section.
+| Change | Synthetic tests |
+|---|---|
+| New source | A renderer, its manifest facts and assertions against them |
+| New timeline field | A default, rendered somewhere, its truth in the manifest |
+| New store read | Its answer matches the manifest |
+| Changed behaviour | Existing tests still pass, plus cases for new behaviour |
+| Schema change | Facts for new tables, or a reasoned exemption; every cached dataset rebuilds |
+| Refactor | Nothing new; existing tests pass unchanged |
 
 ## Agent skills
 

@@ -33,10 +33,8 @@ from computer_history.sources import (
 from computer_history.sources.activitywatch import ActivityWatch, AWError
 from computer_history.sources.activitywatch import client as aw_client
 from computer_history.sources.capture_spool import (
-    CAPTURE_KIND,
     MAX_WINDOW_TEXT_LENGTH,
     MOMENT_KINDS,
-    SCREENSHOT_KIND,
     SCREENSHOT_SOURCE,
     SPOOL_ENV_VAR,
     SPOOL_VERSION,
@@ -44,6 +42,7 @@ from computer_history.sources.capture_spool import (
     WINDOW_TEXT_SOURCE,
     CaptureSpool,
     InvalidRecord,
+    RecordKind,
     finished_files,
     parse_record,
     resolve_spool_path,
@@ -56,10 +55,10 @@ FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "spool" / "records.
 FIXTURE_LINES = [
     line
     for line in FIXTURE.read_text(encoding="utf-8").splitlines()
-    if json.loads(line)["kind"] != SCREENSHOT_KIND
+    if json.loads(line)["kind"] != RecordKind.SCREENSHOT
 ]
 FIXTURE_SIGNALS = sum(
-    json.loads(line)["kind"] in (CAPTURE_KIND, *MOMENT_KINDS) for line in FIXTURE_LINES
+    json.loads(line)["kind"] in (RecordKind.CAPTURE, *MOMENT_KINDS) for line in FIXTURE_LINES
 )
 T0 = datetime(2026, 11, 18, 9, 0, tzinfo=UTC)
 WINDOW_BUCKET = "aw-watcher-window_test-host.local"

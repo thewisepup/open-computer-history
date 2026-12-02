@@ -18,12 +18,12 @@ from computer_history.cli import formatting as cli_formatting
 from computer_history.cli import status as cli_status
 from computer_history.sources.capture_spool import (
     AGENT_ALIVE_WITHIN,
-    SCREENSHOT_KIND,
     SCREENSHOT_SOURCE,
     SPOOL_ENV_VAR,
     WINDOW_TEXT_SOURCE,
     KeptScreenshot,
     MissingPermission,
+    RecordKind,
     screenshot_health,
 )
 from computer_history.store import (
@@ -38,7 +38,7 @@ FIXTURE_LINES = FIXTURE.read_text(encoding="utf-8").splitlines()
 BY_STATUS = {
     data["status"]: data
     for line in FIXTURE_LINES
-    if (data := json.loads(line))["kind"] == SCREENSHOT_KIND
+    if (data := json.loads(line))["kind"] == RecordKind.SCREENSHOT
 }
 NOW = datetime(2026, 11, 18, 18, 0, tzinfo=UTC)
 DAY_START = datetime(2026, 11, 18, 8, 0, tzinfo=UTC)

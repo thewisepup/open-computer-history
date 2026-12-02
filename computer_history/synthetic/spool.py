@@ -15,14 +15,13 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from computer_history.sources.capture_spool import (
-    CAPTURE_KIND,
     KEPT_STATUS,
-    SCREENSHOT_KIND,
     SCREENSHOT_SOURCE,
     SPOOL_VERSION,
     WINDOW_TEXT_RECORD_FIELDS,
     WINDOW_TEXT_SOURCE,
     CaptureSpool,
+    RecordKind,
 )
 from computer_history.synthetic.captures import Capture, agent_captures
 from computer_history.synthetic.renderer import Feed
@@ -111,7 +110,9 @@ class SpoolRenderer:
         self, timeline: Timeline, captures: list[Capture], rng: random.Random
     ) -> dict[tuple[str, str] | None, str]:
         windows = list(
-            dict.fromkeys(_window(capture) for capture in captures if capture.kind == CAPTURE_KIND)
+            dict.fromkeys(
+                _window(capture) for capture in captures if capture.kind is RecordKind.CAPTURE
+            )
         )
         days = math.ceil((timeline.end - timeline.start) / timedelta(days=1))
         wanted = min(len(windows), self.hostile_windows_per_day * days * len(HOSTILE_TEXTS))
@@ -130,7 +131,7 @@ def _record_id(rng: random.Random) -> str:
 
 def _full_text(capture: Capture, hostile: str | None) -> str:
     stretch = capture.stretch
-    if capture.kind != CAPTURE_KIND or stretch is None:
+    if capture.kind is not RecordKind.CAPTURE or stretch is None:
         return ""
     return stretch.text if hostile is None else f"{stretch.text}\n{hostile}"
 
@@ -164,7 +165,7 @@ def _screenshot_line(
             "version": SPOOL_VERSION,
             "id": record_id,
             "captured_at": _iso(shot.capture.at),
-            "kind": SCREENSHOT_KIND,
+            "kind": RecordKind.SCREENSHOT.value,
             "capture_id": capture_id,
             "status": shot.status,
             "app_name": stretch.app,
@@ -180,14 +181,14 @@ def _screenshot_line(
 
 def _line(capture: Capture, record_id: str, full: str) -> str:
     stretch = capture.stretch
-    if capture.kind != CAPTURE_KIND:
+    if capture.kind is not RecordKind.CAPTURE:
         return _encode(
             {
                 **dict.fromkeys(WINDOW_TEXT_RECORD_FIELDS),
                 "version": SPOOL_VERSION,
                 "id": record_id,
                 "captured_at": _iso(capture.at),
-                "kind": capture.kind,
+                "kind": capture.kind.value,
                 "trigger": capture.trigger,
                 "app_name": None if stretch is None else stretch.app,
                 "bundle_id": None if stretch is None else BUNDLE_IDS.get(stretch.app),
@@ -198,7 +199,7 @@ def _line(capture: Capture, record_id: str, full: str) -> str:
         "version": SPOOL_VERSION,
         "id": record_id,
         "captured_at": _iso(capture.at),
-        "kind": CAPTURE_KIND,
+        "kind": RecordKind.CAPTURE.value,
         "trigger": capture.trigger,
         "app_name": stretch.app,
         "bundle_id": BUNDLE_IDS.get(stretch.app),

@@ -5,15 +5,7 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import NamedTuple
 
-from computer_history.sources.capture_spool import (
-    CAPTURE_KIND,
-    EXCLUDED_KIND,
-    HEARTBEAT_SECONDS,
-    PAUSED_KIND,
-    RESUMED_KIND,
-    SLEPT_KIND,
-    WOKE_KIND,
-)
+from computer_history.sources.capture_spool import HEARTBEAT_SECONDS, RecordKind
 from computer_history.synthetic.spans import merge
 from computer_history.synthetic.timeline import (
     AGENT_FAULTS,
@@ -48,7 +40,7 @@ class Capture(NamedTuple):
     at: datetime
     trigger: str | None
     stretch: Stretch | None
-    kind: str = CAPTURE_KIND
+    kind: RecordKind = RecordKind.CAPTURE
 
 
 def agent_captures(timeline: Timeline) -> list[Capture]:
@@ -94,7 +86,7 @@ def agent_captures(timeline: Timeline) -> list[Capture]:
             due = max(due, start)
             if due >= end or mode is Mode.BLIND:
                 break
-            kind = EXCLUDED_KIND if excluded else CAPTURE_KIND
+            kind = RecordKind.EXCLUDED if excluded else RecordKind.CAPTURE
             captures.append(Capture(due, trigger, stretch, kind))
             pending, last, heartbeat_due = None, due, due + HEARTBEAT
     records = [*captures, *_sleep_records(timeline), *_pause_records(timeline)]
@@ -107,14 +99,14 @@ def _sleep_records(timeline: Timeline) -> Iterator[Capture]:
     for start, end in merge((s.start, s.end) for s in timeline.stretches if not s.active):
         if any(f.start <= start < f.end for f in (*paused, *down)):
             continue
-        yield Capture(start, None, None, SLEPT_KIND)
+        yield Capture(start, None, None, RecordKind.SLEPT)
         if end < timeline.end and not any(f.start <= end and start < f.end for f in down):
-            yield Capture(end, None, None, WOKE_KIND)
+            yield Capture(end, None, None, RecordKind.WOKE)
 
 
 def _pause_records(timeline: Timeline) -> Iterator[Capture]:
     for fault in timeline.faults_of(FaultKind.PAUSED):
-        for moment, kind in ((fault.start, PAUSED_KIND), (fault.end, RESUMED_KIND)):
+        for moment, kind in ((fault.start, RecordKind.PAUSED), (fault.end, RecordKind.RESUMED)):
             if moment == timeline.end:
                 continue
             if not _agent_awake_at(timeline, moment):

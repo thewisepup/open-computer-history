@@ -23,7 +23,7 @@ from computer_history.host import (
     JobState,
 )
 from computer_history.sources import HealthFile, IngestHealth
-from computer_history.sources.capture_spool import CAPTURE_KIND
+from computer_history.sources.capture_spool import RecordKind
 from computer_history.stable import (
     BACKEND,
     PACKAGES_FILE_NAME,
@@ -101,13 +101,15 @@ def stays_silent(_: FakeHost) -> None:
 AgentStart = Callable[["FakeHost"], None]
 
 
-def write_record(spool: Path, kind: str, at: datetime) -> None:
+def write_record(spool: Path, kind: RecordKind, at: datetime) -> None:
     spool.mkdir(parents=True, exist_ok=True)
     with (spool / "open.part").open("a", encoding="utf-8") as file:
         file.write(spool_line(None, at, kind) + "\n")
 
 
-def records(spool: Path, at: Callable[[], datetime], kind: str = CAPTURE_KIND) -> AgentStart:
+def records(
+    spool: Path, at: Callable[[], datetime], kind: RecordKind = RecordKind.CAPTURE
+) -> AgentStart:
     def start(_: FakeHost) -> None:
         write_record(spool, kind, at())
 

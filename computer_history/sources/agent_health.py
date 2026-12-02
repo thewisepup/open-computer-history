@@ -20,15 +20,13 @@ from computer_history.sources.activitywatch import (
 )
 from computer_history.sources.capture_spool import (
     APP_TOLERANCE,
-    CAPTURE_KIND,
     CAPTURE_TOLERANCE,
-    PAUSED_KIND,
-    SLEPT_KIND,
     WINDOW_TEXT_SOURCE,
     AppAgreement,
     Coverage,
     DayCounts,
     Liveness,
+    RecordKind,
     Span,
     SpoolBacklog,
     SpoolError,
@@ -107,7 +105,7 @@ def capture_health(
     before = newest_stored(conn, until=read_from)
     earlier = None if before is None else StoredRecord(*before)
     afk_from = min(read_from, newest.at)
-    if earlier is not None and earlier.kind == SLEPT_KIND:
+    if earlier is not None and earlier.kind is RecordKind.SLEPT:
         afk_from = min(afk_from, earlier.at)
     afk = _afk_spans(conn, client, buckets, afk_from, now)
     active = [(s.start, s.end) for s in afk if not s.afk]
@@ -142,11 +140,11 @@ def capture_health(
 
 
 def _last_capture(
-    conn: sqlite3.Connection, now: datetime, unstored: tuple[datetime, str] | None
+    conn: sqlite3.Connection, now: datetime, unstored: tuple[datetime, RecordKind] | None
 ) -> datetime | None:
-    stored = newest_stored(conn, until=now, kind=CAPTURE_KIND)
+    stored = newest_stored(conn, until=now, kind=RecordKind.CAPTURE)
     times = [] if stored is None else [stored[0]]
-    if unstored is not None and unstored[1] == CAPTURE_KIND:
+    if unstored is not None and unstored[1] is RecordKind.CAPTURE:
         times.append(unstored[0])
     return max(times, default=None)
 
@@ -207,11 +205,11 @@ def active_spans(
 @dataclass(frozen=True)
 class NewestRecord:
     at: datetime
-    kind: str | None
+    kind: RecordKind | None
 
     @property
     def paused(self) -> bool:
-        return self.kind == PAUSED_KIND
+        return self.kind is RecordKind.PAUSED
 
 
 def newest_record(
@@ -276,7 +274,7 @@ def _backlog(spool_folder: Path) -> tuple[SpoolBacklog | None, str | None]:
 
 
 def _newest(
-    stored: tuple[datetime, str | None] | None, unstored: tuple[datetime, str] | None
+    stored: tuple[datetime, RecordKind | None] | None, unstored: tuple[datetime, RecordKind] | None
 ) -> NewestRecord | None:
     found = [record for record in (stored, unstored) if record is not None]
     if not found:

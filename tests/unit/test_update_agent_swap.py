@@ -41,12 +41,7 @@ from stable_updates import (
 
 from computer_history.cli import formatting as cli_formatting
 from computer_history.cli import update as cli_update
-from computer_history.sources.capture_spool import (
-    CAPTURE_KIND,
-    PAUSED_KIND,
-    SPOOL_ENV_VAR,
-    default_spool_path,
-)
+from computer_history.sources.capture_spool import SPOOL_ENV_VAR, RecordKind, default_spool_path
 from computer_history.sources.capture_spool.spool import OPEN_FILE
 from computer_history.stable import (
     AGENT_ACTIVE_SECONDS,
@@ -305,7 +300,7 @@ def test_paused_capture_skips_the_wait_and_says_not_verified(
     run: RunCli, layout: Layout, clock: Clock, aw: FakeAW
 ) -> None:
     active(aw)
-    write_record(spool(layout), PAUSED_KIND, START - timedelta(seconds=1))
+    write_record(spool(layout), RecordKind.PAUSED, START - timedelta(seconds=1))
     host = agent_update(layout, stays_silent)
 
     code, out, err = run(stable_code(layout), "update", host=host)
@@ -321,7 +316,7 @@ def test_a_paused_record_from_the_new_agent_verifies_it(
     run: RunCli, layout: Layout, clock: Clock, aw: FakeAW
 ) -> None:
     active(aw)
-    host = agent_update(layout, records(spool(layout), clock.now, PAUSED_KIND))
+    host = agent_update(layout, records(spool(layout), clock.now, RecordKind.PAUSED))
 
     code, out, err = run(stable_code(layout), "update", host=host)
 
@@ -489,7 +484,7 @@ def test_a_silent_agent_while_active_falls_back_to_the_old_app_and_keeps_the_new
     run: RunCli, layout: Layout, clock: Clock, aw: FakeAW
 ) -> None:
     active(aw)
-    write_record(spool(layout), CAPTURE_KIND, START - timedelta(seconds=1))
+    write_record(spool(layout), RecordKind.CAPTURE, START - timedelta(seconds=1))
     host = agent_update(layout, stays_silent)
 
     code, out, err = run(stable_code(layout), "update", host=host)

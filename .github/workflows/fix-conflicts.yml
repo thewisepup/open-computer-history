@@ -394,7 +394,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.find.outputs.pr != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Runs no AI and none of the repository's code.
+    # Runs no AI and none of the pull request's code.
     permissions:
       contents: read
       pull-requests: write
@@ -405,6 +405,7 @@ jobs:
       PR: ${{ needs.find.outputs.pr }}
       HEAD_BRANCH: ${{ needs.find.outputs.head }}
       BASE_BRANCH: ${{ needs.find.outputs.base }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -424,10 +425,10 @@ jobs:
           name: check-opus
           path: ${{ runner.temp }}/check-opus
 
-      - name: Check and push
-        id: land
+      - name: Check the result
+        id: check
         env:
-          SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           pkg="$RUNNER_TEMP/check-sonnet"
           if [ -f "$RUNNER_TEMP/check-opus/status" ]; then pkg="$RUNNER_TEMP/check-opus"; fi
@@ -471,11 +472,62 @@ jobs:
           cc="$RUNNER_TEMP/resolution.patch"
           git diff-tree --cc --no-commit-id -p "$result" > "$cc"
           if grep -qE '^\+\+(<<<<<<<|>>>>>>>)( |$)' "$cc"; then finish needs-you unresolved; fi
-          if git diff-tree --cc --no-commit-id --name-only "$result" | grep -qE '^\.(github|githooks|claude)/'; then
-            finish needs-you protected
+
+          t="$RUNNER_TEMP/judge"
+          mkdir -p "$t"
+          git show "origin/$DEFAULT_BRANCH:scripts/merge-resolution" > "$t/merge-resolution" || finish needs-you judge
+          gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name' > "$t/labels" || finish needs-you labels
+          judged=()
+          if git show "origin/$DEFAULT_BRANCH:scripts/merge-risk" > "$t/merge-risk" \
+            && python3 -I "$t/merge-risk" judge --base "origin/$BASE_BRANCH" --head "$result" > "$t/judged"; then
+            judged=(--judged "$t/judged")
           fi
-          if { [ -n "$SECRET" ] && grep -qF -- "$SECRET" "$cc"; } || grep -qE 'sk-ant-|gh[opsu]_[A-Za-z0-9]{20}|github_pat_' "$cc"; then
+          python3 -I "$t/merge-resolution" --merge "$result" --base-name "$BASE_BRANCH" "${judged[@]}" \
+            --labels-file "$t/labels" --account "$t/account.md" > "$t/out" || finish needs-you judge
+          cat "$t/out"
+          grep -qx 'paths=ok' "$t/out" || finish needs-you unsafe
+          grep -qx 'secret=no' "$t/out" || finish needs-you secret
+          grep -qx 'protected=no' "$t/out" || finish needs-you protected
+          one_way=yes
+          if grep -qx 'one_way=no' "$t/out"; then one_way=no; fi
+          cat "$t/account.md"
+          {
+            echo "one_way=$one_way"
+            echo "result=$result"
+            echo "ready=yes"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Label and push
+        id: push
+        if: ${{ !cancelled() && steps.check.outputs.ready == 'yes' }}
+        env:
+          SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ steps.check.outputs.result }}
+          ONE_WAY: ${{ steps.check.outputs.one_way }}
+        run: |
+          finish() {
+            echo "outcome=$1" >> "$GITHUB_OUTPUT"
+            echo "why=$2" >> "$GITHUB_OUTPUT"
+            echo "$1 ${2:-}"
+            exit 0
+          }
+          if [ -n "$SECRET" ] && git diff-tree --cc --no-commit-id -p "$RESULT" | grep -qF -- "$SECRET"; then
             finish needs-you secret
+          fi
+
+          if [ "$ONE_WAY" != no ]; then
+            gh label create door:one-way --repo "$REPO" --color B60205 \
+              --description "Hard to reverse: waits for Brandon's one-way-ok" 2>/dev/null || true
+            gh api -X POST "repos/$REPO/issues/$PR/labels" -f 'labels[]=door:one-way' > /dev/null || finish needs-you labels
+            labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name') || finish needs-you labels
+            if grep -qx one-way-ok <<<"$labels"; then
+              gh api -X DELETE "repos/$REPO/issues/$PR/labels/one-way-ok" > /dev/null || finish needs-you labels
+              echo "removed=true" >> "$GITHUB_OUTPUT"
+              labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name') || finish needs-you labels
+            fi
+            grep -qx door:one-way <<<"$labels" || finish needs-you labels
+            ! grep -qx one-way-ok <<<"$labels" || finish needs-you labels
           fi
 
           # The Claude app's token, as the Claude action gets it (src/github/token.ts).
@@ -489,32 +541,24 @@ jobs:
           echo "::add-mask::$app"
           trap 'curl -q -sS -o /dev/null -X DELETE -H "Accept: application/vnd.github+json" -H "Authorization: Bearer $app" https://api.github.com/installation/token || true' EXIT
 
-          # Before the push, so the merge can't land before anyone reads it.
-          auto=$(GH_TOKEN="$app" gh pr view "$PR" --repo "$REPO" --json autoMergeRequest --jq '.autoMergeRequest != null') \
-            || finish needs-you automerge
-          if [ "$auto" = true ]; then
-            GH_TOKEN="$app" gh pr merge "$PR" --repo "$REPO" --disable-auto || finish needs-you automerge
-            echo "auto=off" >> "$GITHUB_OUTPUT"
-          fi
-
           auth=$(printf 'x-access-token:%s' "$app" | base64 -w0)
           echo "::add-mask::$auth"
           # No + and no --force: a branch that moved meanwhile rejects the push.
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
-            push -q origin "$result:refs/heads/$HEAD_BRANCH" || finish needs-you rejected
+            push -q origin "$RESULT:refs/heads/$HEAD_BRANCH" || finish needs-you rejected
           finish pushed ""
 
       - name: Comment
         id: comment
-        if: ${{ !cancelled() && steps.land.outputs.outcome != 'clean' }}
+        if: ${{ !cancelled() && steps.check.outputs.outcome != 'clean' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          PKG: ${{ steps.land.outputs.pkg }}
-          OUTCOME: ${{ steps.land.outputs.outcome }}
-          WHY: ${{ steps.land.outputs.why }}
-          FILES: ${{ steps.land.outputs.files }}
-          MODEL: ${{ steps.land.outputs.model }}
-          AUTO: ${{ steps.land.outputs.auto }}
+          PKG: ${{ steps.check.outputs.pkg }}
+          OUTCOME: ${{ steps.push.outputs.outcome || steps.check.outputs.outcome }}
+          WHY: ${{ steps.push.outputs.why || steps.check.outputs.why }}
+          FILES: ${{ steps.check.outputs.files }}
+          MODEL: ${{ steps.check.outputs.model }}
+          REMOVED: ${{ steps.push.outputs.removed }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           files=${FILES// /\`, \`}
@@ -535,11 +579,13 @@ jobs:
             {
               echo "Merged \`$BASE_BRANCH\` into this branch and resolved conflicts in \`$files\` ($MODEL). Ruff and \`tests/unit\` passed in the fixer's run before the push; CI is checking the rest."
               echo
-              if [ "$AUTO" = off ]; then
-                echo "**Needs your review:** Claude wrote this merge commit, so auto-merge was turned off. Read the merge commit's diff, then merge by hand or turn auto-merge back on. [Workflow run]($RUN_URL)."
-              else
-                echo "**Needs your review:** Claude wrote this merge commit. Read its diff before merging. [Workflow run]($RUN_URL)."
+              cat "$RUNNER_TEMP/judge/account.md"
+              if [ "$REMOVED" = true ]; then
+                echo
+                echo "Removed \`one-way-ok\`: it approved the code before this merge, so this needs your read again."
               fi
+              echo
+              echo "[Workflow run]($RUN_URL)."
             } > "$RUNNER_TEMP/comment.md"
             gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/comment.md"
             exit 0
@@ -551,24 +597,29 @@ jobs:
             unresolved) why="the fixer left conflicts unresolved in \`$files\`." ;;
             checks-*) why="the conflicts in \`$files\` were resolved, but \`$check\` failed afterwards. Its last lines:" ;;
             secret) why="the resolution of \`$files\` looked like it held a secret, so it was dropped." ;;
-            protected) why="resolving \`$files\` meant writing new content under \`.github/\`, \`.githooks/\` or \`.claude/\`, which needs a person." ;;
+            protected) why="resolving \`$files\` meant writing new content under \`.github/\`, \`.githooks/\` or \`.claude/\`, which the fixer never writes." ;;
+            unsafe) why="a file name in the resolution holds a control character, so the fixer didn't push." ;;
             moved) why="the branch or \`$BASE_BRANCH\` moved while the fixer ran." ;;
             shape) why="the fixer's result wasn't a merge of this branch and \`$BASE_BRANCH\`." ;;
             crashed) why="a step of the fixer's checks failed unexpectedly while handling \`$files\`." ;;
             token) why="the fixer couldn't get the Claude app's token to push." ;;
-            automerge) why="the fixer couldn't turn off auto-merge, so it didn't push." ;;
+            judge) why="the fixer couldn't check its resolution with \`$DEFAULT_BRANCH\`'s \`scripts/merge-resolution\`, so it didn't push." ;;
+            labels) why="the fixer couldn't set the door labels, so it didn't push." ;;
             rejected) why="the push was rejected, most likely because someone pushed to the branch meanwhile." ;;
             *) why="the conflict fixer stopped without resolving \`$files\`." ;;
           esac
           {
-            echo "**Needs you:** $why"
+            echo "**The conflict fixer stopped:** $why"
             echo
             if [ "$WHY" = report ] && [ -f "$PKG/report.md" ]; then quote "$PKG/report.md"; echo; fi
             if [ "${WHY#checks-}" != "$WHY" ] && [ -f "$PKG/checks.log" ]; then quote "$PKG/checks.log"; echo; fi
-            if [ "$AUTO" = off ]; then echo "Auto-merge was turned off."; fi
             echo "Nothing was pushed. See the [workflow run]($RUN_URL)."
             echo
-            echo "Labelled \`no-autofix\` so later pushes skip this PR. To try again: \`gh workflow run fix-conflicts.yml -f pr=$PR\`."
+            if [ "$BASE_BRANCH" = "$DEFAULT_BRANCH" ]; then
+              echo "Labelled \`no-autofix\`, so the hourly conflict routine (\`docs/agents/conflict-routine.md\`) takes it from here: it has a shell, reads what both sides set out to do, runs the checks and pushes, and asks you only when both goals can't be met. To rerun this fixer instead: \`gh workflow run fix-conflicts.yml -f pr=$PR\`."
+            else
+              echo "Labelled \`no-autofix\` so later pushes skip this PR. The hourly conflict routine only takes pull requests based on \`$DEFAULT_BRANCH\`. To try again: \`gh workflow run fix-conflicts.yml -f pr=$PR\`."
+            fi
           } > "$RUNNER_TEMP/comment.md"
           gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/comment.md"
           gh pr edit "$PR" --repo "$REPO" --add-label no-autofix || true
@@ -576,7 +627,7 @@ jobs:
 
       # Runs after the outcome is posted.
       - name: Delete the artifacts
-        if: ${{ always() && (steps.land.outputs.outcome == 'clean' || steps.comment.outcome == 'success' || steps.comment.outcome == 'failure') }}
+        if: ${{ always() && (steps.check.outputs.outcome == 'clean' || steps.comment.outcome == 'success' || steps.comment.outcome == 'failure') }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

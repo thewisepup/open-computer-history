@@ -20,17 +20,16 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          sparse-checkout: scripts/ci-changes
+          sparse-checkout: |
+            scripts/ci-changes
+            scripts/pr-files
           sparse-checkout-cone-mode: false
       - id: reach
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          pr="repos/$GITHUB_REPOSITORY/pulls/$PR"
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] \
-            || ! changed="$(gh api "$pr" --jq .changed_files)" || [ "$changed" -gt 3000 ] \
-            || ! files="$(gh api --paginate "$pr/files" --jq '.[] | .filename, (.previous_filename // empty)')"; then
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! files="$(sh scripts/pr-files "$PR")"; then
             files=""
           fi
           printf '%s\n' "$files" | python3 scripts/ci-changes | tee -a "$GITHUB_OUTPUT"
@@ -89,16 +88,9 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with:
-          python-version: "3.12"
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          enable-cache: false
-      - run: uv pip install --system -e '.[test,dev]'
-      - run: python -m unittest -q
+      - run: echo "Placeholder for the deleted POC suite; docs/agents/checks.md says when it goes."
 
   typecheck:
     needs: changes
@@ -114,68 +106,6 @@ jobs:
           enable-cache: false
       - run: uv pip install --system -e '.[test,dev]'
       - run: python -m pyright --pythonpath "$(command -v python)"
-
-  perf:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    env:
-      COMPUTER_HISTORY_DATASET_CACHE: /home/runner/.cache/computer-history/datasets
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        id: python
-        with:
-          python-version: "3.12"
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          enable-cache: false
-      - run: uv pip install --system -e .
-      - id: runner
-        run: |
-          echo "image=$ImageOS" >> "$GITHUB_OUTPUT"
-          echo "sqlite=$(python -c 'import sqlite3; print(sqlite3.sqlite_version)')" >> "$GITHUB_OUTPUT"
-          echo "baseline=$(python -c 'from computer_history.synthetic import BASELINE; print(BASELINE.name)')" >> "$GITHUB_OUTPUT"
-      - id: datasets
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ env.COMPUTER_HISTORY_DATASET_CACHE }}
-          key: datasets-${{ steps.runner.outputs.image }}-py${{ steps.python.outputs.python-version }}-sqlite${{ steps.runner.outputs.sqlite }}-${{ hashFiles('computer_history/**/*.py', 'computer_history/**/*.sql') }}
-      - name: Performance gate
-        run: |
-          set -o pipefail
-          computer-history dev perf --counters perf-counters.json | tee perf-gate.txt
-          if grep -q "is not the baseline's" perf-gate.txt; then
-            echo "::error title=Performance gate::VM steps went unchecked: this runner's SQLite is not the baseline's"
-            exit 1
-          fi
-        env:
-          TMPDIR: /dev/shm
-      - if: failure()
-        env:
-          SQLITE: ${{ steps.runner.outputs.sqlite }}
-          BASELINE: computer_history/synthetic/perf_baselines/${{ steps.runner.outputs.baseline }}
-          COUNTERS: gh run download ${{ github.run_id }} -n perf-counters -D /tmp/perf
-        run: |
-          if [ "$(basename "$BASELINE")" != "sqlite-$SQLITE.json" ]; then
-            echo "::notice title=Performance gate::The runner's SQLite changed to $SQLITE and no longer matches $BASELINE: rename or refresh that file as the dev perf section of computer_history/cli/README.md says."
-          else
-            echo "::notice title=Performance gate::If the change of cost is intended and only VM steps fail, take this run's counters ($COUNTERS) as $BASELINE, as the dev perf section of computer_history/cli/README.md says."
-          fi
-      - if: "!cancelled() && steps.datasets.outputs.cache-hit != 'true' && hashFiles('perf-counters.json') != ''"
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ env.COMPUTER_HISTORY_DATASET_CACHE }}
-          key: ${{ steps.datasets.outputs.cache-primary-key }}
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: perf-counters
-          path: |
-            perf-counters.json
-            perf-gate.txt
-          if-no-files-found: ignore
 
   macos-capture-agent-tests:
     needs: changes

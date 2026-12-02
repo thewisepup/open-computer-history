@@ -8,7 +8,7 @@ import Testing
     try writer.start()
     try writer.append(fixtureRecords[0])
     try writer.append(fixtureRecords[4])
-    #expect(try spool.names() == [SpoolWriter.lockFileName, SpoolWriter.openFileName])
+    #expect(try spool.names() == [SpoolWriter.lockFileName, SpoolWriter.lastFinishedFileName, SpoolWriter.openFileName])
     #expect(try spool.lines(SpoolWriter.openFileName) == [line(fixtureRecords[0]), line(fixtureRecords[4]), ""])
 }
 
@@ -64,7 +64,7 @@ import Testing
 @Test func startCreatesTheSpoolFolder() throws {
     let spool = TempSpool()
     #expect(try spool.writer().start() == nil)
-    #expect(try spool.names() == [SpoolWriter.lockFileName])
+    #expect(try spool.names() == [SpoolWriter.lockFileName, SpoolWriter.lastFinishedFileName])
 }
 
 @Test func startFinishesALeftoverOpenFileAfterTheFilesAlreadyFinished() throws {
@@ -83,6 +83,32 @@ import Testing
     #expect(try restarted.start()?.lastPathComponent == "20261118T090500.001Z.jsonl")
     #expect(try spool.finishedNames() == ["20261118T090500.000Z.jsonl", "20261118T090500.001Z.jsonl"])
     #expect(try spool.lines("20261118T090500.001Z.jsonl") == [line(fixtureRecords[1]), ""])
+}
+
+@Test func aRestartNeverReusesTheNameOfAFileTheBackendRemoved() throws {
+    let spool = TempSpool()
+    do {
+        let earlier = spool.writer()
+        try earlier.start()
+        spool.clock.set("2026-11-18T09:01:00.000Z")
+        try earlier.append(fixtureRecords[0])
+        try earlier.finish()
+        try earlier.append(fixtureRecords[1])
+    }
+    try FileManager.default.removeItem(at: spool.directory.appendingPathComponent("20261118T090100.000Z.jsonl"))
+
+    spool.clock.set("2026-11-18T09:00:30.000Z")
+    #expect(try spool.writer().start()?.lastPathComponent == "20261118T090100.001Z.jsonl")
+}
+
+@Test func anUnreadableLastFinishedFileFallsBackToTheFinishedNames() throws {
+    let spool = TempSpool()
+    try FileManager.default.createDirectory(at: spool.directory, withIntermediateDirectories: true)
+    try Data("garbage".utf8).write(to: spool.directory.appendingPathComponent(SpoolWriter.lastFinishedFileName))
+    try Data().write(to: spool.directory.appendingPathComponent("20261118T090500.000Z.jsonl"))
+    let writer = spool.writer()
+    try writer.append(fixtureRecords[0])
+    #expect(try writer.finish()?.lastPathComponent == "20261118T090500.001Z.jsonl")
 }
 
 @Test func startDropsTheTornLastLineOfALeftoverFile() throws {
@@ -128,6 +154,7 @@ import Testing
     try writer.append(fixtureRecords[0])
     #expect(try spool.mode(nil) == 0o700)
     #expect(try spool.mode(SpoolWriter.lockFileName) == 0o600)
+    #expect(try spool.mode(SpoolWriter.lastFinishedFileName) == 0o600)
     #expect(try spool.mode(SpoolWriter.openFileName) == 0o600)
     let finished = try #require(try writer.finish())
     #expect(try spool.mode(finished.lastPathComponent) == 0o600)

@@ -76,7 +76,7 @@ def notices(
             case AlertState.CLOSED:
                 due = finding.verdict is Verdict.PROBLEM
             case AlertState.OPEN_NOTIFIED:
-                if finding.verdict is Verdict.OK:
+                if finding.verdict.clears:
                     found.append(Notice(check, True, CLEARED[check]))
                 due = finding.verdict is Verdict.PROBLEM and now - notified[check] >= ALERT_REPEAT
             case _:

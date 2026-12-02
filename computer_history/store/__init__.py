@@ -1,20 +1,20 @@
 """The SQLite store, the only package that knows SQL.
 
 open_store           -> connect / connect_readonly, migrate
-insert_observations  -> observations + signals + ingest progress, one transaction
+insert_observations  -> observations + longest lengths + signals + ingest progress, one transaction
 rebuild_signals      -> signals re-projected from stored observations
 status, screenshots  -> read queries
-backup, contents, introspection -> copies, digests, query plans and pages
-paths, spool_hold    -> database location, live-folder refusal, the spool hold file
+backup, contents -> copies and digests
+paths, spool_hold    -> database location, live-folder refusal, atomic swaps, the spool hold file
 """
 
 from computer_history.store.backup import (
     DatabaseCopy,
     DatabaseExists,
     DatabaseInUse,
-    IntegrityCheckFailed,
     backup_database,
     restore_database,
+    snapshot_database,
 )
 from computer_history.store.contents import content_digest
 from computer_history.store.db import (
@@ -27,12 +27,6 @@ from computer_history.store.db import (
     stored_schema_version,
     supported_version,
     transaction,
-)
-from computer_history.store.introspection import (
-    SqliteBuild,
-    page_counts,
-    scanned_tables,
-    sqlite_build,
 )
 from computer_history.store.observations import InsertResult, Observation, insert_observations
 from computer_history.store.opening import OpenedStore, Purpose, StoreState, open_store
@@ -59,6 +53,7 @@ from computer_history.store.paths import (
     resolve_dev_db_path,
     running_code,
     sidecars,
+    swap_directory,
 )
 from computer_history.store.progress import Progress, ProgressUpdate, get_progress
 from computer_history.store.screenshots import (
@@ -70,6 +65,7 @@ from computer_history.store.screenshots import (
 from computer_history.store.signals import (
     Projector,
     RebuildAborted,
+    RebuildDatabaseError,
     RebuildResult,
     Signal,
     UnclaimedSource,
@@ -107,7 +103,6 @@ __all__ = [
     "DatabaseInUse",
     "Gap",
     "InsertResult",
-    "IntegrityCheckFailed",
     "LiveDatabaseRefused",
     "Migration",
     "Observation",
@@ -118,13 +113,13 @@ __all__ = [
     "Projector",
     "Purpose",
     "RebuildAborted",
+    "RebuildDatabaseError",
     "RebuildResult",
     "RunningCode",
     "Signal",
     "SourceCoverage",
     "SourceSummary",
     "SpoolHold",
-    "SqliteBuild",
     "StoreState",
     "UnclaimedSource",
     "backup_database",
@@ -145,7 +140,6 @@ __all__ = [
     "migrate",
     "newest_screenshot",
     "open_store",
-    "page_counts",
     "payload_values",
     "rebuild_signals",
     "refuse_live",
@@ -155,16 +149,16 @@ __all__ = [
     "resolve_dev_db_path",
     "restore_database",
     "running_code",
-    "scanned_tables",
     "schema_version",
     "screenshot_totals",
     "sidecars",
+    "snapshot_database",
     "source_summary",
     "spool_hold_path",
-    "sqlite_build",
     "status_reads",
     "stored_schema_version",
     "supported_version",
+    "swap_directory",
     "table_counts",
     "to_utc",
     "transaction",

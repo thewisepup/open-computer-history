@@ -1,0 +1,10 @@
+#!/bin/sh
+# Print a pull request's changed paths and renamed files' old paths; fail if the API can't list all.
+set -eu
+pr="repos/$GITHUB_REPOSITORY/pulls/$1"
+changed="$(gh api "$pr" --jq .changed_files)"
+if [ "$changed" -gt 3000 ]; then
+  echo "pr-files: $changed changed files, more than the API lists" >&2
+  exit 1
+fi
+gh api --paginate "$pr/files" --jq '.[] | .filename, (.previous_filename // empty)'

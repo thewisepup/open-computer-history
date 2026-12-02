@@ -1,0 +1,43 @@
+name: PR body
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+concurrency:
+  group: pr-body-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  pr-body:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            docs/agents/pull-requests.md
+            formal/handoff-paths.txt
+            scripts/check-pr-body
+            scripts/merge-risk
+            scripts/pr-files
+            scripts/script_import.py
+          sparse-checkout-cone-mode: false
+      - name: Check the description against docs/agents/pull-requests.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' > "$RUNNER_TEMP/body"
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name' > "$RUNNER_TEMP/labels"
+          paths=()
+          if sh scripts/pr-files "$PR" > "$RUNNER_TEMP/paths"; then
+            paths=(--paths-file "$RUNNER_TEMP/paths")
+          fi
+          python3 scripts/check-pr-body "${paths[@]}" --labels-file "$RUNNER_TEMP/labels" < "$RUNNER_TEMP/body"

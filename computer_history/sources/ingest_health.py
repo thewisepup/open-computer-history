@@ -11,6 +11,7 @@ from enum import Enum, auto
 from pathlib import Path
 
 from computer_history.host import ALERT_REPEAT
+from computer_history.logs import fields
 from computer_history.sources.commit import FailureKind
 from computer_history.sources.runner import CycleSummary
 from computer_history.store import replace_atomically, to_utc
@@ -175,7 +176,7 @@ class FailureStreak:
         try:
             self.health = file.read()
         except HealthUnreadable as exc:
-            log.warning("ingest health unreadable, starting afresh", extra={"error": str(exc)})
+            log.warning("ingest health unreadable, starting afresh", extra=fields(error=str(exc)))
             self.health = None
 
     @property
@@ -215,7 +216,7 @@ class FailureStreak:
         try:
             self._file.write(self.health)
         except OSError as exc:
-            log.warning("ingest health not saved", extra={"error": str(exc)})
+            log.warning("ingest health not saved", extra=fields(error=str(exc)))
         return recovery
 
     def _send(self, alert: StreakAlert) -> None:

@@ -33,7 +33,13 @@ from computer_history.synthetic.seeds import part_random
 from computer_history.text import extract_domain
 
 TARGET_EVENTS = 5000
-TARGET_MIX = {WINDOW_SOURCE: 0.53, WEB_SOURCE: 0.36, WINDOW_TEXT_SOURCE: 0.12, AFK_SOURCE: 0.01}
+TARGET_MIX = {
+    WINDOW_SOURCE: 0.26,
+    WEB_SOURCE: 0.17,
+    WINDOW_TEXT_SOURCE: 0.28,
+    SCREENSHOT_SOURCE: 0.28,
+    AFK_SOURCE: 0.01,
+}
 ACTIVITYWATCH = (WINDOW_SOURCE, WEB_SOURCE, AFK_SOURCE)
 SEEDS = range(1, 6)
 MONDAY = date(2026, 1, 5)
@@ -86,10 +92,6 @@ def test_the_developer_day_splits_activitywatch_events_in_the_target_mix() -> No
         assert abs(shares[stream] - targets[stream]) <= 0.05, (shares, targets)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the agent captures on every focus change, so captured text tracks window events",
-)
 def test_the_developer_day_makes_the_target_mix_across_every_source() -> None:
     counts = rendered_counts(developer_day(1))
     events = sum(counts.values())

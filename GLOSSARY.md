@@ -127,7 +127,7 @@ Putting a backup in the database's place, the current database set aside (never 
 _Avoid_: Revert, recover, rollback (for this meaning)
 
 **Watchdog**:
-The stable install's every-minute check that the capture agent, ActivityWatch and the backend are recording, which notifies Brandon of a problem and reopens ActivityWatch when it is down. It calls the backend a problem only when it has gone silent; failing cycles are the failure streak's to report.
+The stable install's every-minute check that the capture agent, ActivityWatch and the backend are recording, which notifies Brandon of a problem and reopens ActivityWatch when it is down. It calls the backend a problem only when it has gone silent; failing cycles make it failing, which the failure streak notifies of.
 _Avoid_: Monitor, health check, supervisor
 
 **Finding**:
@@ -135,12 +135,16 @@ What one watchdog run, or `status` by the same rules, concluded about one subjec
 _Avoid_: Result, alert, status
 
 **Verdict**:
-A finding's conclusion: ok (clears a notified problem), problem (notifies, at most once an hour), or cannot tell (neither).
+A finding's conclusion: ok (clears a notified problem), problem (notifies, at most once an hour), failing (the backend runs but its cycles fail: clears a notified problem, never notifies), or cannot tell (neither).
 _Avoid_: Health, state, level
 
 **Threshold**:
 How long a watchdog subject may stay silent before its silence is a problem, set per subject in the agent's config file.
 _Avoid_: Timeout, limit, baseline
+
+**Watchdog state**:
+`watchdog.json` beside the database, which each watchdog run rewrites while it holds the lock beside it: the run's findings, which problems it notified and when, its ActivityWatch reopens, and when it has watched since. `status` reads the stable install's copy and never writes one. An unreadable file starts the next run afresh.
+_Avoid_: Watchdog log, watchdog cache
 
 **Dev snapshot**:
 A copy of the live database taken into dev's database by `dev snapshot`, read-only and while the stable backend keeps writing; the one read of live data dev is allowed. It never includes the spool or screenshots.
@@ -227,7 +231,7 @@ A project the AI named that the user has not yet confirmed. Proposed projects ar
 _Avoid_: Draft, suggested project
 
 **Merge**:
-Folding one project into another so its name forever resolves to the survivor.
+Folding one project into another, or one work type into another, so its name forever resolves to the survivor and every block moves to it, corrected blocks included.
 _Avoid_: Combine, dedupe
 
 **Work type**:
@@ -235,7 +239,7 @@ The kind of labor being done, from a closed vocabulary only the user owns. The A
 _Avoid_: Category, activity type, task type
 
 **Work-type suggestion**:
-A candidate work type, with a description, that the AI offers from real activity. Nothing is stored until the user adds it.
+A candidate work type, with a definition, that the AI offers from real activity, or a proposal to widen an existing type to cover activity none fits. Nothing is stored until the user adds it.
 _Avoid_: Proposed work type (work types have no proposed status), seed list
 
 **Tag**:
@@ -254,12 +258,24 @@ _Avoid_: Chunk, group, page
 The summary of one classification window's signals that the classifier reads.
 _Avoid_: Context, prompt
 
+**Window label**:
+The model's validated answer for one classification window: project, work type, confidence, summary and tags. It is stored on the window's ledger row, and blocks are assembled from window labels.
+_Avoid_: Prediction, result, classification
+
+**Classified frontier**:
+How far classification has got, kept as a ledger with one row per classification window: its outcome (labelled, AFK, empty, unobserved, failed or capped), the sources missing when it was decided, and its window label. A window with no row is still to do; redoing time means deleting its rows.
+_Avoid_: Watermark, cursor, progress (that word is ingest's)
+
+**Startup gate**:
+The wait after a start or wake before any model call: until ActivityWatch has answered once and the spool backlog is drained, or 30 awake minutes have passed without ActivityWatch, after which windows are classified and marked as missing it.
+_Avoid_: Warm-up, cooldown, grace period
+
 **Block**:
 A continuous stretch of time carrying exactly one project and one work type.
 _Avoid_: Session, segment, entry, span
 
 **Unassigned**:
-A block with no project, because the classifier was not confident enough.
+A block with no project, because the classifier was not confident enough, said no project fits, or proposed a name that broke the rules.
 _Avoid_: Unknown, uncategorized, other
 
 **Evidence**:
@@ -279,7 +295,7 @@ The classifier labelling again the uncorrected blocks of the last two weeks afte
 _Avoid_: Reclassify, refresh
 
 **Bootstrap re-label**:
-The one-time re-label of every uncorrected block when the user adds their first work type.
+The one-time re-label of every uncorrected block, over all history, queued when the user adds their first work type and started at the next classification run.
 _Avoid_: Backfill
 
 **Spend cap**:
@@ -321,7 +337,7 @@ One concrete automation proposed in a weekly review, with its evidence, the work
 _Avoid_: Recommendation, idea, tip
 
 **Nudge**:
-The reminder, shown in status and reviews, that no work types exist yet. It is the whole of onboarding.
+The reminder, shown in status and reviews, that no work types exist yet, or that more than a fifth of the last week fits none. It is the whole of onboarding.
 _Avoid_: Onboarding prompt, wizard
 
 ### Synthetic datasets
@@ -365,11 +381,3 @@ _Avoid_: Exporter, writer
 **Manifest**:
 The true answers for a dataset, computed from its timeline and never its database: time per app and domain, AFK, unobserved time, explained gaps and counts.
 _Avoid_: Snapshot, golden file, expected output
-
-**Cost counter**:
-One deterministic measure of the SQLite work an operation does: statements run, VM steps, full scans or database pages.
-_Avoid_: Metric, timing, benchmark
-
-**Baseline**:
-The committed cost counters per operation and dataset that the performance gate compares against (`computer_history/cli/README.md`, `dev perf`). It changes only on purpose, with the reason in the pull request.
-_Avoid_: Budget, threshold

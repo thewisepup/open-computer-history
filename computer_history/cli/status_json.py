@@ -261,6 +261,7 @@ def _install(install: InstallDetails, profile: Profile) -> JSONObject:
         "current": _plain(install.current),
         "previous": _plain(install.previous),
         "agent": _plain(install.agent),
+        "agent_record_error": install.agent_record_error,
         "agent_fallback": _plain(install.agent_fallback),
         "last_update": _plain(install.last_update),
         "update_log_error": install.update_log_error,
@@ -277,10 +278,8 @@ def _launch_agents(statuses: list[AgentStatus] | None, error: str | None) -> JSO
                 "installed": status.installed,
                 "loaded": status.loaded,
                 "pid": None if status.state is None else status.state.pid,
-                "lingering": status.lingering,
             }
             for status in statuses
-            if status.shown
         ]
     return {"error": error, "agents": agents}
 

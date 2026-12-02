@@ -8,13 +8,17 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
 
+from computer_history.logs import fields
 from computer_history.sources.activitywatch.client import AWApi, AWError
-from computer_history.sources.activitywatch.discovery import AWSource, discover_sources
+from computer_history.sources.activitywatch.discovery import AFK_SOURCE, AWSource, discover_sources
 from computer_history.store import Observation, to_utc
 
 log = logging.getLogger(__name__)
 
 STABILITY_MARGIN_SECONDS = 120
+AFK_TIMEOUT_SECONDS = 180
+AFK_POLL_SECONDS = 5
+AFK_STABILITY_MARGIN_SECONDS = AFK_TIMEOUT_SECONDS + 2 * AFK_POLL_SECONDS
 CLIP_GUARD = timedelta(seconds=1)
 MAX_LOGGED_ID = 64
 _END_CLIP_TOLERANCE = timedelta(milliseconds=1)
@@ -49,11 +53,11 @@ def _parse_event(raw: Any, bucket_id: str) -> _Event | None:
         raw_id = cast("dict[str, Any]", raw).get("id") if isinstance(raw, dict) else None
         log.warning(
             "malformed event skipped",
-            extra={"bucket": bucket_id, "event_id": _loggable(raw_id), "error": type(exc).__name__},
+            extra=fields(bucket=bucket_id, event_id=_loggable(raw_id), error=type(exc).__name__),
         )
         log.debug(
             "malformed event detail",
-            extra={"bucket": bucket_id, "raw_id": repr(raw_id), "error": repr(exc)},
+            extra=fields(bucket=bucket_id, raw_id=repr(raw_id), error=repr(exc)),
         )
         return None
     return _Event(raw, event_id, start, end)
@@ -83,7 +87,8 @@ def _pull_bucket(
     end_dt = None if end is None else to_utc(end)
     if start_dt is not None and end_dt is not None and end_dt <= start_dt:
         raise ValueError(f"empty pull range: [{start_dt.isoformat()}, {end_dt.isoformat()})")
-    settled_before = now - timedelta(seconds=STABILITY_MARGIN_SECONDS)
+    margin = AFK_STABILITY_MARGIN_SECONDS if source == AFK_SOURCE else STABILITY_MARGIN_SECONDS
+    settled_before = now - timedelta(seconds=margin)
 
     newest_raw = client.get_events(bucket_id, limit=1)
     newest = _parse_event(newest_raw[0], bucket_id) if newest_raw else None
@@ -119,12 +124,12 @@ def _pull_bucket(
             held.append(event)
             log.debug(
                 "event held back: still growing",
-                extra={
-                    "bucket": bucket_id,
-                    "event_id": event.id,
-                    "ends": event.end.isoformat(),
-                    "title": _shown(event.raw),
-                },
+                extra=fields(
+                    bucket=bucket_id,
+                    event_id=event.id,
+                    ends=event.end.isoformat(),
+                    title=_shown(event.raw),
+                ),
             )
         else:
             observations.append(_observation(source, bucket_id, event))
@@ -186,7 +191,7 @@ def _refetch(client: AWApi, bucket_id: str, clipped: _Event) -> _Event | None:
     raw = client.get_event(bucket_id, clipped.id)
     if raw is None:
         log.warning(
-            "event vanished during the pull", extra={"bucket": bucket_id, "event_id": clipped.id}
+            "event vanished during the pull", extra=fields(bucket=bucket_id, event_id=clipped.id)
         )
         return None
     event = _parse_event(raw, bucket_id)

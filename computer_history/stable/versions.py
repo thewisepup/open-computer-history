@@ -108,16 +108,23 @@ def _marker(folder: Path) -> Path:
     return folder / INSTALL_MARKER_NAME
 
 
-def supported_schema(layout: Layout, name: str) -> int | None:
-    """The newest schema version a version folder's code migrates to, or None if it can't tell."""
-    found = sorted((layout.versions / name / VENV_FOLDER_NAME).glob(PACKAGE_MIGRATIONS))
+class SchemaSupportUnknown(Exception):
+    """A version folder's code does not say which schema version it opens; the message says why."""
+
+
+def supported_schema(layout: Layout, name: str) -> int:
+    """The newest schema version a version folder's code migrates to."""
+    venv = layout.versions / name / VENV_FOLDER_NAME
+    found = sorted(venv.glob(PACKAGE_MIGRATIONS))
     if not found:
-        return None
+        raise SchemaSupportUnknown(f"no computer_history package found in {venv}")
     try:
         migrations = load_migrations(found[-1])
-    except (OSError, RuntimeError):
-        return None
-    return migrations[-1].version if migrations else None
+    except (OSError, RuntimeError) as exc:
+        raise SchemaSupportUnknown(str(exc)) from exc
+    if not migrations:
+        raise SchemaSupportUnknown("it holds no migrations")
+    return migrations[-1].version
 
 
 def replace_symlink(link: Path, target: Path) -> None:

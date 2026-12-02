@@ -1,6 +1,6 @@
 ---
 name: verify-computer-history
-description: Drive the real computer-history CLI (ingest, status, backfill, rebuild-signals, backup, restore, logs, watchdog) against an isolated run with a seeded fake ActivityWatch and its own database and spool, and capture transcripts as proof. Use when asked to prove, demo or verify a CLI change end to end in the real app, beyond pytest, and when reproducing a bug in one of those commands, checking what a migration does to a fresh database, or seeing what a command really prints.
+description: Drive the real computer-history CLI (ingest, status, backfill, rebuild-signals, backup, restore, logs, watchdog, dev build-db) against an isolated run with a seeded fake ActivityWatch and its own database and spool, and capture transcripts as proof. Use when asked to prove, demo or verify a CLI change end to end in the real app, beyond pytest, and when reproducing a bug in one of those commands, checking what a migration does to a fresh database, or seeing what a command really prints.
 ---
 
 # Verify computer-history
@@ -176,8 +176,5 @@ this way.
 
 - The Swift capture agent: `capture-agent/scripts/e2e.sh` drives a scripted
   agent session into a temp spool and ingests it (needs `swift`).
-- The frozen POC (`history.py` REST + `history_mcp.py`): see `README.md`;
-  out of scope until M5 deletes it.
-- Not in this map: `install`, `uninstall`, `update`, `rollback`,
-  `check-agent-install` and `dev snapshot` act on or read the live install,
-  so a run never drives them; `dev build-db` and `dev perf` are covered by `tests/data/`.
+- Not in this map: the commands listed under "Not driven by agents" in
+  [`features/README.md`](features/README.md), each with its reason.

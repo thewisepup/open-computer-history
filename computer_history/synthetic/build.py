@@ -7,8 +7,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from computer_history.failures import CommandFailed
 from computer_history.sources import plan_all_backfills, poll, run_backfill
-from computer_history.sources.activitywatch import STABILITY_MARGIN_SECONDS
+from computer_history.sources.activitywatch import (
+    AFK_STABILITY_MARGIN_SECONDS,
+    STABILITY_MARGIN_SECONDS,
+)
 from computer_history.store import DATABASE_NAME, connect, content_digest, sidecars
 from computer_history.synthetic.activitywatch import ActivityWatchRenderer
 from computer_history.synthetic.generate import DatasetInputs, generate_timeline
@@ -19,11 +23,11 @@ from computer_history.synthetic.spool import INGEST_FOLDER, SpoolRenderer
 from computer_history.synthetic.timeline import Timeline
 
 RENDERERS: tuple[Renderer, ...] = (ActivityWatchRenderer(), SpoolRenderer())
-SETTLE_AFTER = timedelta(seconds=STABILITY_MARGIN_SECONDS + 60)
+SETTLE_AFTER = timedelta(seconds=max(STABILITY_MARGIN_SECONDS, AFK_STABILITY_MARGIN_SECONDS) + 60)
 MANIFEST_NAME = "manifest.json"
 
 
-class BuildFailed(RuntimeError):
+class BuildFailed(CommandFailed, RuntimeError):
     pass
 
 

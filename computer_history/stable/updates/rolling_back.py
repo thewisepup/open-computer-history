@@ -6,19 +6,25 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
+from computer_history.failures import CommandFailed
 from computer_history.host import Host, HostError
 from computer_history.stable.backups import pre_update_backup_of
-from computer_history.stable.capture_agent import installed_agent
+from computer_history.stable.capture_agent import InstalledAgent, installed_agent
 from computer_history.stable.launch_agents import BACKEND, load_agent
 from computer_history.stable.layout import NOTHING_CHANGED, Layout
 from computer_history.stable.update_log import UpdateAction, UpdateLogEntry, append_or_note
 from computer_history.stable.updates.phases import Phases, RollbackPhase, rollback_phases
-from computer_history.stable.versions import point, pointed, supported_schema
+from computer_history.stable.versions import (
+    SchemaSupportUnknown,
+    point,
+    pointed,
+    supported_schema,
+)
 from computer_history.store import stored_schema_version
 from computer_history.transitions import IllegalTransition
 
 
-class RollbackFailed(Exception):
+class RollbackFailed(CommandFailed):
     pass
 
 
@@ -87,15 +93,22 @@ def _rollback(
     append_or_note(layout.update_log, entry, problems)
     phases.advance(RollbackPhase.FINISHED)
     agent = installed_agent(layout)
-    built_from = None if agent is None else agent.built_from
+    built_from = None
+    if isinstance(agent, InstalledAgent):
+        built_from = agent.built_from
+    elif agent is not None:
+        problems.append(f"{agent.error}, so the installed agent's build is unknown")
     return RollbackReport(previous.name, current.name, built_from, tuple(problems))
 
 
 def _check_schema(layout: Layout, target: str, problems: list[str]) -> None:
-    supported = supported_schema(layout, target)
-    if supported is None:
-        problems.append(f"could not tell which schema version {target} opens; check status")
-        return
+    try:
+        supported = supported_schema(layout, target)
+    except SchemaSupportUnknown as exc:
+        raise RollbackFailed(
+            f"could not tell which schema version {target} opens ({exc}), so it might not open"
+            f" the database ({NOTHING_CHANGED})"
+        ) from exc
     try:
         stored = stored_schema_version(layout.database) if layout.database.is_file() else 0
     except (OSError, sqlite3.Error) as exc:

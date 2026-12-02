@@ -11,6 +11,18 @@ SCREENSHOT_STATUS_INDEX = "observations_screenshot_status"
 _FROM = "FROM observations WHERE source = 'screenshot'"
 _STATUS = "json_extract(payload, '$.status')"
 _IMAGE_BYTES = "json_extract(payload, '$.image_bytes')"
+_TOTALS_SINCE = f"""
+WITH RECURSIVE statuses (status) AS (
+  SELECT MIN({_STATUS}) {_FROM}
+  UNION ALL
+  SELECT (SELECT MIN({_STATUS}) {_FROM} AND {_STATUS} > statuses.status)
+  FROM statuses WHERE status IS NOT NULL
+)
+SELECT statuses.status, COUNT(*), SUM({_IMAGE_BYTES})
+FROM statuses CROSS JOIN observations
+  ON source = 'screenshot' AND {_STATUS} IS statuses.status AND started_at >= ?
+GROUP BY 1
+"""
 
 
 class StatusTotal(NamedTuple):
@@ -28,11 +40,12 @@ def screenshot_totals(
     conn: sqlite3.Connection, *, since: datetime | None = None
 ) -> dict[str, StatusTotal]:
     """Screenshot records and their summed image bytes by status, from a time on if given."""
-    later, params = ("", ()) if since is None else (" AND started_at >= ?", (utc_iso(since),))
-    rows = conn.execute(
-        f"SELECT {_STATUS}, COUNT(*), SUM({_IMAGE_BYTES}) {_FROM}{later} GROUP BY {_STATUS}",
-        params,
-    )
+    if since is None:
+        rows = conn.execute(
+            f"SELECT {_STATUS}, COUNT(*), SUM({_IMAGE_BYTES}) {_FROM} GROUP BY {_STATUS}"
+        )
+    else:
+        rows = conn.execute(_TOTALS_SINCE, (utc_iso(since),))
     return {status: StatusTotal(count, summed or 0) for status, count, summed in rows}
 
 

@@ -28,13 +28,13 @@ private func expectTransitions<S: StateMachine>(_ legal: [(S, S.Event, S)], refu
 
 @Test func theSpoolWriterTakesTheSpoolOpensFinishesAndMarksATornTail() {
     let file = FileHandle.nullDevice
-    let spool = SpoolWriterState.Spool(lockFile: 3, lastFinished: SpoolTime(milliseconds: 5))
-    let later = SpoolWriterState.Spool(lockFile: 3, lastFinished: SpoolTime(milliseconds: 9))
+    let spool = SpoolWriterState.Spool(lockFile: 3, lastFinishedFile: 7, lastFinished: SpoolTime(milliseconds: 5))
+    let later = SpoolWriterState.Spool(lockFile: 3, lastFinishedFile: 7, lastFinished: SpoolTime(milliseconds: 9))
     let clean = SpoolWriterState.open(spool, file, tail: .clean)
     let unknown = SpoolWriterState.open(spool, file, tail: .unknown)
     expectTransitions(
         [
-            (.notStarted, .started(lockFile: 3, lastFinished: SpoolTime(milliseconds: 5)), .idle(spool)),
+            (.notStarted, .started(lockFile: 3, lastFinishedFile: 7, lastFinished: SpoolTime(milliseconds: 5)), .idle(spool)),
             (.idle(spool), .opened(file, leftover: false), clean),
             (.idle(spool), .opened(file, leftover: true), unknown),
             (clean, .writeFailed, unknown),
@@ -50,12 +50,12 @@ private func expectTransitions<S: StateMachine>(_ legal: [(S, S.Event, S)], refu
             (.notStarted, .tailRepaired),
             (.notStarted, .finished(SpoolTime(milliseconds: 9))),
             (.notStarted, .openFileGone),
-            (.idle(spool), .started(lockFile: 4, lastFinished: SpoolTime(milliseconds: 0))),
+            (.idle(spool), .started(lockFile: 4, lastFinishedFile: 8, lastFinished: SpoolTime(milliseconds: 0))),
             (.idle(spool), .writeFailed),
             (.idle(spool), .tailRepaired),
             (.idle(spool), .finished(SpoolTime(milliseconds: 9))),
             (.idle(spool), .openFileGone),
-            (clean, .started(lockFile: 4, lastFinished: SpoolTime(milliseconds: 0))),
+            (clean, .started(lockFile: 4, lastFinishedFile: 8, lastFinished: SpoolTime(milliseconds: 0))),
             (clean, .opened(file, leftover: false)),
         ]
     )

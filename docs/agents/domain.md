@@ -1,7 +1,7 @@
 # Domain docs
 
-Domain terms live in `GLOSSARY.md` at the repo root; there is no `CONTEXT.md`
-and no `docs/adr/` yet. When a skill asks for `CONTEXT.md`, read
+Domain terms live in `GLOSSARY.md` at the repo root; there is no `CONTEXT.md`.
+Decisions that are hard to reverse live in `docs/adr/`. When a skill asks for `CONTEXT.md`, read
 `GLOSSARY.md` instead.
 
 - When your output names a domain concept (an issue title, a test name, an

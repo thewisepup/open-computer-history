@@ -34,8 +34,8 @@ still win over the defaults, but dev refuses, with exit code 1, any of them
 inside the live folder, including through a symlink or in another letter case.
 The screenshots sit beside the database, so the database's refusal covers them.
 The capture agent writes into the live folder, so a dev `ingest` with no flags
-reads ActivityWatch and an empty dev spool. `dev build-db` and `dev perf`
-open neither the database nor the spool, so they are never refused;
+reads ActivityWatch and an empty dev spool. `dev build-db` opens neither
+the database nor the spool, so it is never refused;
 `dev snapshot` is the one command that reads live data from dev.
 
 Every command's first line names the profile, the version (stable) or the
@@ -68,22 +68,21 @@ computer-history uninstall           # LaunchAgents, versions and the link; neve
 `install` builds the newest `main` commit that passed the release gate
 (`RELEASE_GATE` in `computer_history/stable/gate.py`) into
 `versions/<short commit>/`, points `current` at it, links
-`~/.local/bin/computer-history`, removes the stopgap backend LaunchAgent and
+`~/.local/bin/computer-history` and
 loads the backend, daily backup, watchdog and ActivityWatch LaunchAgents. Run
 again with a current version, it skips GitHub and `uv` and only repairs the
-link, the plists and the stopgap. Real output through the CLI with the test
+link and the plists. Real output through the CLI with the test
 suite's fake host adapter, in a temporary home (live folder shortened to
 `.../ComputerHistory`):
 
 ```
 $ .venv/bin/computer-history install
 Profile dev (branch 106-install-stable at f3eb7a0), stable install ~/Library/Application Support/ComputerHistory
-Release gate: lint, unit, data, poc, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
+Release gate: lint, unit, data, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
   skipped 5e26ac9: unit failure
 Installed version 572c48b (commit 572c48b111111111111111111111111111111111)
   current       .../ComputerHistory/current -> .../ComputerHistory/versions/572c48b
   PATH link     ~/.local/bin/computer-history -> .../ComputerHistory/current/venv/bin/computer-history
-  stopgap       io.github.thewisepup.computer-history.backend booted out and removed
   LaunchAgent   io.github.thewisepup.computer-history.ingest loaded: computer-history ingest --watch, restarted by launchd at most every 30s
   LaunchAgent   io.github.thewisepup.computer-history.backup loaded: computer-history backup, daily at 03:00 and at login
   LaunchAgent   io.github.thewisepup.computer-history.watchdog loaded: computer-history watchdog, every 60s
@@ -143,7 +142,7 @@ Real output through the CLI with the test suite's fake host adapter:
 ```
 $ computer-history update
 Profile stable (version 572c48b), stable install .../ComputerHistory
-Release gate: lint, unit, data, poc, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
+Release gate: lint, unit, data, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
   skipped 9f0e1d2: unit failure
 Updated to version 8d23e3a (commit 8d23e3a222222222222222222222222222222222) from 572c48b
   backup        .../ComputerHistory/backups/pre-update/history-2026-11-20T191952-572c48b.db (schema v5)
@@ -153,7 +152,7 @@ Updated to version 8d23e3a (commit 8d23e3a222222222222222222222222222222222) fro
   agent         updated and verified: the new capture agent records
 $ computer-history update
 Profile stable (version 8d23e3a), stable install .../ComputerHistory
-Release gate: lint, unit, data, poc, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
+Release gate: lint, unit, data, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
 Update to version 9f0e1d2 fell back: the backend crashed before its first ingest cycle
   backup        .../ComputerHistory/backups/pre-update/history-2026-11-20T191952-8d23e3a.db (schema v5)
   database      kept as it is (the schema did not change)
@@ -185,7 +184,7 @@ previous version opens, it refuses (illustrative):
 rollback failed: the database is at schema v6, newer than version 572c48b can open (v5); put its pre-update backup back first with `computer-history restore .../backups/pre-update/history-2026-11-20T191952-572c48b.db`, then roll back (nothing was changed)
 ```
 
-`install`, `uninstall`, `update`, `rollback` and a stable `restore` take turns
+`install`, `uninstall`, `update`, `rollback`, `install-agent` and a stable `restore` take turns
 on one lock on the live folder; a second one exits 1 at once (`update refused:
 another install, uninstall, update, rollback or restore is using
 .../ComputerHistory; run it again once that one has finished`).
@@ -225,6 +224,35 @@ Agent install refused: 3 unmet conditions for HEAD 572c48b (pass --force to inst
 
 With every condition met it prints `Agent install allowed: every condition
 holds for HEAD 572c48b` and exits 0.
+
+## install-agent — putting the hand-built capture agent in place
+
+```bash
+.venv/bin/computer-history install-agent capture-agent/.build/ComputerHistoryAgent.app
+```
+
+The capture agent's install script runs this once the guard allows it and the
+build is done. It is the same host adapter call `update` swaps the agent with,
+running the build's own `Contents/Resources/install-app.sh` without its Screen
+Recording request (the install script asks after): it unregisters the
+installed agent, copies the build to `~/Applications/ComputerHistoryAgent.app`,
+registers it and waits for launchd to show it running. An agent that does not
+start is kickstarted, unregistered and registered again up to twice, each line
+the script reports on stderr logged as a warning, a failed kickstart's error
+included. It holds the install lock, so it never runs beside an `update`.
+Illustrative output:
+
+```
+$ .venv/bin/computer-history install-agent capture-agent/.build/ComputerHistoryAgent.app
+Profile dev (branch main at 572c48b), stable install .../ComputerHistory
+Running from ~/Applications/ComputerHistoryAgent.app
+```
+
+An agent that never starts exits 1 with `install-agent failed: could not
+install the capture agent from ... at ...: its install script exited 1: ...
+The agent is registered but did not start. Check: launchctl print
+gui/501/io.github.thewisepup.computer-history.agent`. Passing the installed
+app itself is refused before anything changes.
 
 ## backup and restore — the daily backup and putting one back
 
@@ -339,15 +367,18 @@ and after every cycle rewrites `ingest-health.json` beside the database, which
 posts a notification (`ingest failing for 5 cycles. Run \`computer-history
 status\`.`), at most hourly, and `ingest recovered.` once a cycle succeeds;
 `COMPUTER_HISTORY_NOTIFY=0` turns notifications off. Real output from a run
-where `ingest_progress` was renamed away for two cycles:
+where another connection held the database locked for two cycles:
 
 ```
-2026-11-20 17:15:32 INFO    sources.cycle_report  cycle ok: aw-afk +0 (1 dup, 1 held); aw-web +0 (0 dup, 0 held); aw-window +0 (3 dup, 1 held); ax-text +0 (0 dup, 0 held); screenshot +0 (0 dup, 0 held)  duration_ms=12
-2026-11-20 17:16:32 ERROR   sources.cycle_report  cycle failed: ingest failed on aw-afk: database error: no such table: ingest_progress  duration_ms=2 retry_s=60 streak=1  exc="sqlite3.OperationalError: no such table: ingest_progress"
-2026-11-20 17:17:32 ERROR   sources.cycle_report  cycle failed: ingest failed on aw-afk: database error: no such table: ingest_progress  duration_ms=1 retry_s=60 streak=2
-2026-11-20 17:18:32 INFO    sources.cycle_report  cycle ok: aw-afk +0 (1 dup, 1 held); aw-web +0 (0 dup, 0 held); aw-window +0 (3 dup, 1 held); ax-text +0 (0 dup, 0 held); screenshot +0 (0 dup, 0 held)  duration_ms=20
-2026-11-20 17:18:32 INFO    sources.cycle_report  ingest recovered  failed_cycles=2 failing_since=2026-11-21T01:16:32.792900+00:00
+2026-12-01 15:44:44 INFO    sources.cycle_report  cycle ok: aw-afk +0 (1 dup, 1 held); aw-web +0 (0 dup, 0 held); aw-window +0 (3 dup, 1 held); ax-text +0 (0 dup, 0 held); screenshot +0 (0 dup, 0 held)  duration_ms=12
+2026-12-01 15:45:49 ERROR   sources.cycle_report  cycle failed: ingest failed on aw-afk: database error: database is locked  duration_ms=5199 retry_s=55 streak=1  exc="sqlite3.OperationalError: database is locked"
+2026-12-01 15:46:49 ERROR   sources.cycle_report  cycle failed: ingest failed on aw-afk: database error: database is locked  duration_ms=5218 retry_s=55 streak=2
+2026-12-01 15:47:44 INFO    sources.cycle_report  cycle ok: aw-afk +0 (1 dup, 1 held); aw-web +0 (0 dup, 0 held); aw-window +0 (3 dup, 1 held); ax-text +0 (0 dup, 0 held); screenshot +0 (0 dup, 0 held)  duration_ms=14
+2026-12-01 15:47:44 INFO    sources.cycle_report  ingest recovered  failed_cycles=2 failing_since=2026-12-01T23:45:44.563538+00:00
 ```
+
+Any other database error (a missing table, a full disk) stops `--watch`
+with that error rather than retrying.
 
 While `update` holds spool deletion (`spool-deletion-held` beside the
 database), every ingest keeps the spool files it stores, and a one-shot run
@@ -417,11 +448,11 @@ Stable install:
   last update   updated 1f2e3d4 -> 572c48b, 2026-11-20 17:22 (2h 5m ago)
 
 Stable install's LaunchAgents:
-  backend          loaded, running (pid 4242)  io.github.thewisepup.computer-history.ingest
-  backup           loaded, not running  io.github.thewisepup.computer-history.backup
-  watchdog         loaded, not running  io.github.thewisepup.computer-history.watchdog
-  activitywatch    loaded, not running  io.github.thewisepup.computer-history.activitywatch
-  capture agent    loaded, running (pid 812)  io.github.thewisepup.computer-history.agent
+  backend        loaded, running (pid 4242)  io.github.thewisepup.computer-history.ingest
+  backup         loaded, not running  io.github.thewisepup.computer-history.backup
+  watchdog       loaded, not running  io.github.thewisepup.computer-history.watchdog
+  activitywatch  loaded, not running  io.github.thewisepup.computer-history.activitywatch
+  capture agent  loaded, running (pid 812)  io.github.thewisepup.computer-history.agent
 
 Stable watchdog:
   last run       2026-11-20 19:27 (30s ago)
@@ -437,21 +468,21 @@ three `Stable` sections describe the stable install whichever profile runs.
 in the same words as `Stable watchdog`. Gaps are unobserved time, never assumed
 idle; where aw-afk has no data the stretch *cannot be judged*.
 `docs/DESIGN.md` §8.7 has how each line is judged. While ingest
-cycles fail, status opens with a banner (real output, one cycle into a
-renamed `ingest_progress`, renamed back before status ran):
+cycles fail, status opens with a banner (real output, two cycles into a
+database another connection held locked; the capture agent had sent nothing):
 
 ```
-!! ingest is FAILING since 2026-11-23 16:14 (1 cycles): aw-afk: no such table: ingest_progress
+!! ingest is FAILING since 2026-12-01 15:45 (2 cycles): aw-afk: database is locked
 
-Database:      .../history.db (4.0 KB + 265.6 KB WAL, schema v5)
-ActivityWatch: http://127.0.0.1:50660/api/0 (sources: aw-afk, aw-web, aw-window)
-Ingest:        FAILING since 2026-11-23 16:14 (1 cycles), last cycle 2026-11-23 16:14 (1s ago)
-  last success  2026-11-23 16:13 (1m 1s ago)
+Database:      .../history.db (96.0 KB + 4.1 KB WAL, schema v5)
+ActivityWatch: http://127.0.0.1:54054/api/0 (sources: aw-afk, aw-web, aw-window)
+Ingest:        FAILING since 2026-12-01 15:45 (2 cycles), last cycle 2026-12-01 15:46 (8s ago)
+  last success  2026-12-01 15:44 (2m 8s ago)
 
 Watchdog checks (run now, nothing notified):
-  capture agent  ok: recording, last seen 2026-11-23 16:13 (1m 1s ago)
-  ActivityWatch  cannot tell: no AFK or window bucket for this host
-  backend        ok: running, but its cycles fail (ingest alerts on that), last seen 2026-11-23 16:14 (1s ago) (aw-afk: no such table: ingest_progress)
+  capture agent  cannot tell: nothing recorded yet
+  ActivityWatch  ok: recording, last seen 2026-12-01 15:46 (0s ahead of now)
+  backend        FAILING: running, but its cycles fail (ingest alerts on that), last seen 2026-12-01 15:46 (8s ago) (aw-afk: database is locked)
 ```
 
 Before the agent has stored anything, or with no screenshot records, its
@@ -466,7 +497,7 @@ Screenshots: none stored yet (no screenshot records)
 `status --json` prints the same report as one JSON object on stdout (the
 profile line moves to stderr), with the same exit code. Times are UTC ISO
 8601, sizes and durations raw numbers, enum values lowercase names
-(`ok`/`problem`/`unknown`), and every coverage gap carries `"state":
+(`ok`/`problem`/`failing`/`unknown`), and every coverage gap carries `"state":
 "unobserved"`. Sections the database cannot answer yet (`sources`,
 `coverage_gaps`, `capture_agent`, `screenshots`, `rows`) are `null`, and a
 database not created yet reads `"state": "missing", "created": false`. Real
@@ -647,82 +678,6 @@ refuses while another process has the target open. It copies the database
 only, so screenshot paths in the copy point at files dev doesn't have, and it
 never migrates: `ingest` does.
 
-## dev perf — the performance gate
-
-```bash
-computer-history dev perf                      # day and month, against the committed baseline
-computer-history dev perf --update-baselines   # record a deliberate change of cost
-computer-history dev perf --dataset day --dataset year   # a nightly dataset (also: heavy-year)
-computer-history dev perf --counters costs.json          # also write what an update would write
-computer-history dev perf --baseline /tmp/sqlite-<version>.json   # another file; its name gives its SQLite
-```
-
-Real output, on a Mac whose SQLite is not CI's:
-
-```
-SQLite 3.54.1, 54 compile options:
-  ATOMIC_INTRINSICS=1 COMPILER=clang-21.0.0 DEFAULT_AUTOVACUUM ...
-Baseline: .../computer_history/synthetic/perf_baselines/sqlite-3.45.1.json
-  SQLite 3.54.1 is not the baseline's 3.45.1: compared statements, full scans and pages but not VM steps, which CI's perf job checks
-
-operation        dataset      statements      VM steps    pages
-ingest           day              13,558       466,079    4,210
-rebuild-signals  day               5,192       332,768    4,210
-status-reads     day                  15       102,448        -
-...
-expected to fail, status-reads on month: 340,382 VM steps, over the 45,986 the day dataset allows
-...
-
-Performance gate passed.
-```
-
-Runs each operation (`ingest` into an empty database, `rebuild-signals`, the
-store reads `status` makes, and the capture agent's health) on the developer
-persona's `messy` datasets from the dataset cache, once untimed and once with
-SQLite's work counted: statements run, VM instructions, full table scans in
-the query plans of the reads it ran, and the pages of a database it writes.
-It compares those with the committed baseline (`BASELINE` in
-`computer_history/synthetic/baseline.py`), counted on the SQLite CI's `perf`
-job runs and named for it, and exits 1 on any difference: statements,
-scans and pages exactly, VM steps past 2%, cheaper ones too, so an improvement
-is locked in by rerunning with `--update-baselines` and saying why in the pull
-request. A scan fails unless its statement is on the gate's short allowlist
-(the row counts and source totals `status` prints, and rebuild's pass over
-every observation). The scaling check fails when a windowed read on month
-costs more than twice its day cost, or another operation grows half again
-faster than the events; the two known failures are tracked in #84. Each
-failure names the operation, counter, before and after, and the statements
-that changed most:
-
-```
-ingest on day: statements 8,861 -> 12,535 (+41.5%), worse than the baseline
-  statements that changed most:
-    0 -> 3,674 runs, 0 -> 29,392 VM steps: SELECT id FROM observations WHERE id = ?
-```
-
-VM steps differ between SQLite versions (by up to 11% between two recent
-ones), while statements, scans and pages match exactly. So on another SQLite
-the gate leaves VM steps out and says so in one line, and `--update-baselines`
-rewrites everything but them, taking this machine's VM steps only for an entry
-or statement the baseline lacks. If CI's `perf` job then fails on VM steps
-alone, take its counters, the file an update on CI would write:
-
-```bash
-gh run download <run-id> -n perf-counters -D /tmp/perf
-cp /tmp/perf/perf-counters.json <the committed baseline>
-```
-
-CI's `perf` job fails when its own SQLite is not the baseline's, since it
-would otherwise skip VM steps unseen. After a runner image upgrade, rename
-the baseline to `sqlite-<the runner's version>.json` along with `BASELINE`,
-push, and if VM steps then fail, take that run's counters as above.
-
-The scaling check needs `day` beside a larger dataset and says so when it is
-missing. A dataset with no entry reports `no baseline yet` until it is recorded
-with `--update-baselines`. The nightly run measures day, year and heavy-year
-on `ubuntu-24.04` in about two hours; heavy-year peaks near 12 GB of memory,
-and at 17 GB it is built afresh each night rather than cached.
-
 ## logs — what the commands did
 
 ```bash
@@ -742,17 +697,21 @@ carries `ts` (UTC), `level`, `logger`, `msg`, `run` (an id per invocation),
 fields; nested ones (`streams`, `failures`) are in the JSON. Real output:
 
 ```
-2026-11-20 17:16:32 ERROR   sources.cycle_report [ingest --watch d5f6018a]  cycle failed: ingest failed on aw-afk: database error: no such table: ingest_progress  duration_ms=2 retry_s=60 streak=1
+2026-12-01 15:45:49 ERROR   sources.cycle_report [ingest --watch 59eb34fe]  cycle failed: ingest failed on aw-afk: database error: database is locked  duration_ms=5199 retry_s=55 streak=1
   | Traceback (most recent call last):
-  |   File ".../computer_history/sources/runner.py", line 85, in poll
+  |   File ".../computer_history/sources/runner.py", line 88, in poll
   |     _poll_stream(conn, source, stream, project, outcomes, now=at)
   ...
-  | sqlite3.OperationalError: no such table: ingest_progress
+  | sqlite3.OperationalError: database is locked
 ```
 
-A command that crashes logs `command crashed` as CRITICAL with its traceback
-and exits 1. With no records yet, `logs` says `no log records yet in
-<folder>`.
+A command that fails for a reason it knows prints `<command> failed:
+<reason>` on stderr, with no traceback, and exits 1 (`update failed: ...`,
+`dev snapshot failed: ...`). A command that crashes logs `command crashed`
+as CRITICAL with its traceback and exits 1. With no records yet, `logs` says `no log records yet in
+<folder>`. Lines that are not a JSON record with a time are skipped, and
+`logs` counts them on stderr (`skipped 3 log lines that are not a JSON
+record with a time`).
 
 ## When the database can't be used
 

@@ -15,9 +15,11 @@ public protocol SpoolAppender: AnyObject, Sendable {
 public final class SpoolWriter: SpoolAppender, @unchecked Sendable {
     public static let openFileName = "open.part"
     public static let lockFileName = "agent.lock"
+    public static let lastFinishedFileName = "last-finished"
     public static let finishedSuffix = ".jsonl"
     static let folderMode: mode_t = 0o700
     static let fileMode: mode_t = 0o600
+    static let lastFinishedReadLimit = 64
 
     public struct InUse: Error, CustomStringConvertible {
         public let directory: URL
@@ -41,10 +43,10 @@ public final class SpoolWriter: SpoolAppender, @unchecked Sendable {
         case .notStarted:
             break
         case .idle(let spool):
-            close(spool.lockFile)
+            spool.close()
         case .open(let spool, let file, _):
             try? file.close()
-            close(spool.lockFile)
+            spool.close()
         }
     }
 
@@ -105,11 +107,35 @@ public final class SpoolWriter: SpoolAppender, @unchecked Sendable {
             let stamps = names.compactMap { name in
                 name.hasSuffix(Self.finishedSuffix) ? SpoolTime(fileStamp: name.dropLast(Self.finishedSuffix.count)) : nil
             }
-            handle(.started(lockFile: descriptor, lastFinished: stamps.max() ?? SpoolTime(milliseconds: 0)))
+            let (lastFinishedFile, saved) = try openLastFinished()
+            let lastFinished = max(saved ?? SpoolTime(milliseconds: 0), stamps.max() ?? SpoolTime(milliseconds: 0))
+            handle(.started(lockFile: descriptor, lastFinishedFile: lastFinishedFile, lastFinished: lastFinished))
         } catch {
             close(descriptor)
             throw error
         }
+    }
+
+    private func openLastFinished() throws -> (descriptor: Int32, saved: SpoolTime?) {
+        let path = directory.appendingPathComponent(Self.lastFinishedFileName).path
+        let descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC, Self.fileMode)
+        guard descriptor >= 0 else { throw posixError() }
+        fchmod(descriptor, Self.fileMode)
+        var bytes = [UInt8](repeating: 0, count: Self.lastFinishedReadLimit)
+        let count = pread(descriptor, &bytes, bytes.count, 0)
+        guard count >= 0 else {
+            let error = posixError()
+            close(descriptor)
+            throw error
+        }
+        let firstLine = String(decoding: bytes.prefix(count), as: UTF8.self).split(separator: "\n").first
+        return (descriptor, firstLine.flatMap { SpoolTime(fileStamp: $0) })
+    }
+
+    private func saveLastFinished(_ stamp: SpoolTime, in spool: SpoolWriterState.Spool) throws {
+        let line = Array((stamp.fileStamp + "\n").utf8)
+        let written = pwrite(spool.lastFinishedFile, line, line.count, 0)
+        guard written == line.count else { throw written < 0 ? posixError() : POSIXError(.EIO) }
     }
 
     private func openHandle() throws -> FileHandle {
@@ -145,6 +171,7 @@ public final class SpoolWriter: SpoolAppender, @unchecked Sendable {
         while true {
             let stamp = SpoolTime(milliseconds: max(SpoolTime(now()).milliseconds, tried.milliseconds + 1))
             let finished = directory.appendingPathComponent(stamp.fileStamp + Self.finishedSuffix)
+            try saveLastFinished(stamp, in: spool)
             if renamex_np(openFile.path, finished.path, UInt32(RENAME_EXCL)) == 0 {
                 try? file.close()
                 handle(.finished(stamp))
@@ -171,7 +198,13 @@ public final class SpoolWriter: SpoolAppender, @unchecked Sendable {
 enum SpoolWriterState: StateMachine {
     struct Spool: Equatable {
         let lockFile: Int32
+        let lastFinishedFile: Int32
         let lastFinished: SpoolTime
+
+        func close() {
+            Darwin.close(lastFinishedFile)
+            Darwin.close(lockFile)
+        }
     }
 
     enum Tail: Equatable {
@@ -179,7 +212,7 @@ enum SpoolWriterState: StateMachine {
     }
 
     enum Event {
-        case started(lockFile: Int32, lastFinished: SpoolTime)
+        case started(lockFile: Int32, lastFinishedFile: Int32, lastFinished: SpoolTime)
         case opened(FileHandle, leftover: Bool)
         case writeFailed
         case tailRepaired
@@ -195,8 +228,8 @@ enum SpoolWriterState: StateMachine {
 
     func after(_ event: Event) -> SpoolWriterState? {
         switch (self, event) {
-        case (.notStarted, .started(let lockFile, let lastFinished)):
-            .idle(Spool(lockFile: lockFile, lastFinished: lastFinished))
+        case (.notStarted, .started(let lockFile, let lastFinishedFile, let lastFinished)):
+            .idle(Spool(lockFile: lockFile, lastFinishedFile: lastFinishedFile, lastFinished: lastFinished))
         case (.idle(let spool), .opened(let file, let leftover)):
             .open(spool, file, tail: leftover ? .unknown : .clean)
         case (.open(let spool, let file, _), .writeFailed):
@@ -204,7 +237,7 @@ enum SpoolWriterState: StateMachine {
         case (.open(let spool, let file, _), .tailRepaired):
             .open(spool, file, tail: .clean)
         case (.open(let spool, _, _), .finished(let stamp)):
-            .idle(Spool(lockFile: spool.lockFile, lastFinished: stamp))
+            .idle(Spool(lockFile: spool.lockFile, lastFinishedFile: spool.lastFinishedFile, lastFinished: stamp))
         case (.open(let spool, _, _), .openFileGone):
             .idle(spool)
         case (.notStarted, .opened), (.notStarted, .writeFailed), (.notStarted, .tailRepaired), (.notStarted, .finished),

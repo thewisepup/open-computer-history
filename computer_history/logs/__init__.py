@@ -7,6 +7,7 @@ formatters.py  a record as one JSON line or one text line, control characters es
      |
 query.py       the JSON lines read back across the rotated files, filtered
 units.py       what every unit of work's records share: outcomes, progress cadence
+fields.py      the typed field names a record's extra= may carry
 """
 
 from computer_history.logs.config import (
@@ -17,7 +18,6 @@ from computer_history.logs.config import (
     LOG_FILE_NAME,
     LOG_FOLDER_NAME,
     LOG_LEVEL_ENV_VAR,
-    MAX_LOG_BYTES,
     PACKAGE_LOGGER,
     configure,
     default_log_dir,
@@ -25,6 +25,7 @@ from computer_history.logs.config import (
     resolve_level,
     resolve_log_dir,
 )
+from computer_history.logs.fields import Fields, fields
 from computer_history.logs.formatters import (
     SHOWN_FIELD,
     JsonFormatter,
@@ -32,7 +33,7 @@ from computer_history.logs.formatters import (
     escape,
     text_line,
 )
-from computer_history.logs.query import LEVELS, log_files, read_records
+from computer_history.logs.query import LEVELS, LogRecords, log_files
 from computer_history.logs.rotation import SharedRotatingFileHandler
 from computer_history.logs.units import PROGRESS_RECORDS, Outcome, progress_step
 
@@ -45,20 +46,21 @@ __all__ = [
     "LOG_FILE_NAME",
     "LOG_FOLDER_NAME",
     "LOG_LEVEL_ENV_VAR",
-    "MAX_LOG_BYTES",
     "PACKAGE_LOGGER",
     "PROGRESS_RECORDS",
     "SHOWN_FIELD",
+    "Fields",
     "JsonFormatter",
+    "LogRecords",
     "Outcome",
     "SharedRotatingFileHandler",
     "TextFormatter",
     "configure",
     "default_log_dir",
     "escape",
+    "fields",
     "log_files",
     "progress_step",
-    "read_records",
     "reset",
     "resolve_level",
     "resolve_log_dir",

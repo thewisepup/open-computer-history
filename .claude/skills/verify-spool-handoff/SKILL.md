@@ -19,19 +19,21 @@ the bounds in the configs.
 ## Does your change touch it?
 
 The check is manual only: agents never run `formal/check.sh` on their own.
-If the diff touches any of these files, add a PR `[Gap]` call-out naming them
-and saying the model check has not been run, and leave the run to Brandon.
+If the diff touches a file in `formal/handoff-paths.txt`, add a PR `[Gap]`
+call-out naming them and saying the model check has not been run, and leave
+the run to Brandon. The `pr-body` check fails the pull request until it has
+one. The table maps each of those files to the model actions it implements.
 
 | Code | Model action |
 |---|---|
-| `capture-agent/Sources/CaptureAgent/SpoolWriter.swift`: `startIfNeeded` (lock, folder scan seeding `lastFinished`) | `AgentStarts` |
+| `capture-agent/Sources/CaptureAgent/SpoolWriter.swift`: `startIfNeeded` (lock, `last-finished` and folder scan seeding `lastFinished`) | `AgentStarts` |
 | `SpoolWriter.append`, `dropUnfinishedLine` | `AgentAppends` (torn lines never count as records) |
-| `SpoolWriter.finishLocked` (stamp `max(now, lastFinished+1)`, `renamex_np` with `RENAME_EXCL`) | `AgentFinishes` |
+| `SpoolWriter.finishLocked` (stamp `max(now, lastFinished+1)`, `saveLastFinished`, then `renamex_np` with `RENAME_EXCL`) | `AgentSaves`, then `AgentFinishes` |
 | process crash or kill; launchd restart | `AgentCrashes` |
 | `computer_history/sources/capture_spool/spool.py`: `finished_files` | `IngestLists` |
 | `capture_spool/adapter.py`: `CaptureSpool.pull_after` (one `_listed` deque per stream, `_forget_all_but`, `read_file` and the file identity it returns, each stream keeping only its own records, `FileNotFoundError` -> `_drop`) | `IngestLists`, `IngestReads` |
 | `sources/commit.py`: `commit_pull` (insert, then `after_commit`); `store/observations.py`: `insert_observations` (one transaction, `ON CONFLICT DO NOTHING`) | `IngestCommits`, then `IngestFinishes` |
-| `CaptureSpool._stored_by` (mark the stream stored that file; finish only once every stream stored the same file), `_finish`, `spool.remove_finished` (unlink by name), `spool.set_aside` (`os.link` then unlink) | `IngestFinishes`, `IngestUnlinksAside` |
+| `CaptureSpool._stored_by` (mark the stream stored that file; finish only once every stream stored the same file), `_finish`, `spool.remove_finished` (check the identity read, then unlink by name), `spool.set_aside` (`os.link`, check the link's identity, then unlink) | `IngestFinishes`, `IngestUnlinksAside` (names never repeat, so the identity check always passes and is not modeled) |
 | `sources/runner.py`: `poll`, `watch` (the same `CaptureSpool`, and its `_listed`, across cycles); `cli/ingest.py` (no lock between ingest processes) | `Ingests` constant, `IngestCrashes` |
 
 Changes to record parsing, normalization, coverage, status or ActivityWatch do
@@ -46,9 +48,9 @@ formal/check.sh one_ingest   # one config, by name (an on-request config runs wh
 ```
 
 `two_ingests_steady_clock` runs only on request, because it alone takes about
-4 minutes. It is the only config that shows two ingests running at once lose
-nothing while the clock moves forward; `two_ingests` fails on the known
-finding before it can show that. It matters (`--all`) when a change touches
+4 minutes. Every behaviour it explores, `two_ingests` explores too; it tells a
+two-ingest loss that needs no clock set back apart from one that does. It
+matters (`--all`) when a change touches
 how two ingest processes can interleave: the both-streams gate
 (`CaptureSpool._stored_by`, `_forget_all_but`), removing or setting aside a
 file, listing, `commit_pull`, `insert_observations`, `poll`/`watch`, or
@@ -61,14 +63,14 @@ The first run downloads TLC 1.7.4 and a Temurin 21 JRE, pinned by SHA-256, into
 full output for each config is in `formal/spool/out/<config>.out`
 (gitignored).
 
-Each config has an expected result, listed in `expect()` in `formal/check.sh`.
-The script exits 0 only when every config gives its expected result:
+Each config checks `TypeOK`, `NoLoss` and `NamesNeverRepeat`, and is expected
+to pass. The script exits 0 only when every config passes:
 
-| Config | Situation | Expected |
-|---|---|---|
-| `one_ingest` | 3 records (`r2` a screenshot record), 1 ingest process, agent crashes up to 2, ingest crash 1, clock may be set back | pass |
-| `two_ingests_steady_clock` (on request, `--all`) | 2 records (`r2` a screenshot record), 2 concurrent ingests, clock only moves forward | pass |
-| `two_ingests` | 2 records (`r2` a screenshot record), 2 concurrent ingests, clock may be set back | **fail NoLoss**: the known finding below |
+| Config | Situation |
+|---|---|
+| `one_ingest` | 3 records (`r2` a screenshot record), 1 ingest process, agent crashes up to 2, ingest crash 1, clock may be set back |
+| `two_ingests_steady_clock` (on request, `--all`) | 2 records (`r2` a screenshot record), 2 concurrent ingests, clock only moves forward |
+| `two_ingests` | 2 records (`r2` a screenshot record), 2 concurrent ingests, clock may be set back |
 
 Each ingest reads every file once per stream (`ax-text`, `screenshot`), and
 a stream's read keeps only its own records. A file is removed only by the
@@ -98,63 +100,50 @@ so it reports bug paths only.
 When a config gives an unexpected result:
 
 1. Take the shortest path and replay it on the real code, one action per step.
-   `formal/spool/replay_name_reuse.py` shows how: two `CaptureSpool`
-   instances, a temp store from `connect`, and `commit_pull`, with the agent's
-   rename played by writing the file. If the real code does not lose the
-   record, the model is wrong. Fix the model to match the code before you
-   trust any result.
+   `test_a_later_file_under_a_stored_name_is_left_for_the_next_read` in
+   `tests/unit/test_ax_text.py` shows how: two `CaptureSpool` instances, the
+   test store, and `commit_pull`, with the agent's rename played by writing
+   the file. If the real code does not lose the record, the model is wrong.
+   Fix the model to match the code before you trust any result.
 2. Check each step against the table above. A model step must be one
    indivisible step in the code: one syscall, or one SQLite transaction. If the
    code splits a step, split the action. If the model lets something happen
    that the code rules out, add the guard, and point to the code line that
    rules it out.
-3. Never weaken `NoLoss`, drop a config, or change an expectation to make a
-   result pass. A real violation is a finding: report it with the path in the
-   code's words. Do not change product code unless the user asks.
+3. Never weaken an invariant, drop a config, or mark a config as expected to
+   fail to make a result pass. A real violation is a finding: report it with
+   the path in the code's words. Do not change product code unless the user asks.
 
 ## Update the model for an intended change
 
 Mirror the code change in the matching action, and say in the PR that the
-model changed and has not been rerun. When a config's expected result legitimately changes (for example, a
-fix for the known finding makes `two_ingests` pass), update `expect()` in
-`formal/check.sh` and the table here. If the change adds a new step that can
+model changed and has not been rerun. If the change adds a new step that can
 interleave (a new syscall on the spool, a second transaction), it needs its
 own action.
 
-## Known finding: a reused file name loses a record
+## Fixed finding: a reused file name lost a record
 
-Two ingest processes plus a wall clock set back can delete a finished file
-that neither of them read:
-
-1. The agent finishes a record into `20261118T090100.000Z.jsonl`, appends
-   another record to `open.part`, and crashes.
-2. The wall clock is set back to the old file's millisecond.
-3. Ingest A (say `ingest --watch`) and ingest B (a one-off `ingest`) both list
-   and read that file, for both streams.
-4. A commits it for both streams and unlinks it. The spool folder is now empty.
-5. launchd restarts the agent. `startIfNeeded` finds no finished names, so
-   `lastFinished` is 0. Finishing the leftover `open.part` picks
-   `max(now, 1)`, which is the same name, and `RENAME_EXCL` allows it because
-   the name is free.
-6. B commits what it read earlier (a duplicate), now for both streams of the
-   old file, and then calls
-   `remove_finished` on the name. That deletes the agent's new file, which
-   nobody read. With an unusable line, `set_aside` moves it to `unreadable/`
-   instead.
-
-How likely it is: it needs two ingests at once, a clock set back, and a new
-stamp that equals a just-removed stamp to the millisecond, all within one
-commit's window. The model's few coarse names make this far more likely than
-it is in practice. It is still a real hole in the promise.
-`formal/spool/replay_name_reuse.py` reproduces it on the real Python code.
-Possible fixes (none applied): ingest unlinks only the file it read (for
-example, check the inode or open file before unlinking), the agent never
-reuses a stamp (persist `lastFinished`), or a lock between ingest processes.
+Until the agent saved `last-finished`, two ingests plus a wall clock set back
+could delete a finished file neither of them read: ingest A removed
+`20261118T090100.000Z.jsonl`, the restarted agent found the folder empty,
+finished its leftover `open.part` to that same name, and ingest B, finishing
+its earlier read of the old file, unlinked the new one. Two changes close it:
+the agent writes each name to `last-finished` before the rename and starts
+from it (`NamesNeverRepeat` checks no name repeats), and ingest removes or
+sets aside a file only while it still has the identity it read.
+`aRestartNeverReusesTheNameOfAFileTheBackendRemoved` (Swift) and
+`test_a_later_file_under_a_stored_name_is_left_for_the_next_read` (Python)
+replay it.
 
 ## What is not covered
 
-- Power loss or kernel panic. `append` does not fsync. Only a process crash is
-  modeled, in which the OS keeps written bytes.
+- Power loss or kernel panic. `append` does not fsync, nor does the write to
+  `last-finished`. Only a process crash is modeled, in which the OS keeps
+  written bytes and the short `pwrite` to `last-finished` lands whole.
+- `last-finished` deleted or garbled by something other than the agent. The
+  agent then falls back to the newest finished name, and ingest's identity
+  check catches a reused name unless the reuse falls between its check and
+  its unlink.
 - Torn lines. The model trusts `dropUnfinishedLine` to strip a torn tail
   before every append and rename. A torn line is never an acked record.
 - A read that fails (`OSError` other than missing) is not modeled. In the
@@ -184,15 +173,10 @@ reuses a stamp (persist `lastFinished`), or a lock between ingest processes.
 
 ## Coverage record
 
-Last confirmed that the model describes the code at commit `db73dda`, with every config (`formal/check.sh --all`); `one_ingest` and `two_ingests` were run again at `9743bad`, with the model and these files unchanged. Files:
-`capture-agent/Sources/CaptureAgent/SpoolWriter.swift`,
-`computer_history/sources/capture_spool/adapter.py`,
-`computer_history/sources/capture_spool/spool.py`,
-`computer_history/sources/commit.py`, `computer_history/store/observations.py`,
-`computer_history/sources/runner.py`, `computer_history/cli/ingest.py`.
+Last confirmed that the model describes the code at commit `db73dda`, with every config (`formal/check.sh --all`); `one_ingest` and `two_ingests` were run again at `9743bad`, with the model and the files in `formal/handoff-paths.txt` unchanged.
 
 ```bash
-git diff --stat db73dda -- capture-agent/Sources/CaptureAgent/SpoolWriter.swift computer_history/sources/capture_spool/adapter.py computer_history/sources/capture_spool/spool.py computer_history/sources/commit.py computer_history/store/observations.py computer_history/sources/runner.py computer_history/cli/ingest.py
+git diff --stat db73dda -- $(grep -v '^#' formal/handoff-paths.txt)
 ```
 
 If that shows changes, re-read them against the table above. Move the commit

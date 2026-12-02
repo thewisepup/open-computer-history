@@ -3,10 +3,11 @@ from __future__ import annotations
 import os
 import plistlib
 from pathlib import Path
+from typing import Unpack
 
 import pytest
 from cli_output import RunCli
-from fake_host import FakeHost, gate_runs, installed_package, write_stopgap_plist
+from fake_host import FakeHost, FakeHostOptions, gate_runs, installed_package
 
 from computer_history.cli.profile import NOT_A_CHECKOUT
 from computer_history.host import CheckOutcome, JobState
@@ -14,7 +15,6 @@ from computer_history.stable import (
     BACKEND,
     LOAD_ATTEMPTS,
     STABLE_AGENTS,
-    STOPGAP_LABEL,
     Layout,
     Schedule,
     UnsafeVersionFolder,
@@ -50,8 +50,7 @@ def data_files(layout: Layout) -> dict[Path, bytes]:
 def test_install_builds_the_newest_passing_commit_and_starts_the_backend_from_it(
     run: RunCli, layout: Layout, checkout: Path
 ) -> None:
-    host = FakeHost(checks={OLDER: gate_runs()}, loaded=[STOPGAP_LABEL])
-    stopgap = write_stopgap_plist(layout)
+    host = FakeHost(checks={OLDER: gate_runs()})
     data = data_files(layout)
 
     code, out, err = run(checkout, "install", host=host)
@@ -73,9 +72,6 @@ def test_install_builds_the_newest_passing_commit_and_starts_the_backend_from_it
     assert plist["RunAtLoad"] is True
     assert plist["ThrottleInterval"] > 0
     assert host.jobs[BACKEND.label].pid is not None
-    assert STOPGAP_LABEL not in host.jobs
-    assert not stopgap.exists()
-    assert host.calls.index(("unload", STOPGAP_LABEL)) < host.calls.index(("load", BACKEND.label))
     assert data_files(layout) == data
     assert f"Installed version {version_name(OLDER)} (commit {OLDER})" in out
 
@@ -299,38 +295,13 @@ def test_reinstalling_waits_for_the_running_backend_to_unload_before_loading_it_
     assert backend == ["job", "unload", "job", "job", "job", "job", *["load"] * LOAD_ATTEMPTS]
 
 
-def test_install_boots_out_a_stopgap_whose_plist_was_deleted(
-    run: RunCli, layout: Layout, checkout: Path
-) -> None:
-    host = FakeHost(checks={OLDER: gate_runs()}, loaded=[STOPGAP_LABEL])
-
-    code, out, err = run(checkout, "install", host=host)
-
-    assert code == 0, err
-    assert STOPGAP_LABEL not in host.jobs
-    assert f"  stopgap       {STOPGAP_LABEL} booted out and removed" in out
-
-
-def test_install_waits_for_the_stopgap_to_unload_before_starting_its_own_backend(
-    run: RunCli, layout: Layout, checkout: Path
-) -> None:
-    host = FakeHost(checks={OLDER: gate_runs()}, loaded=[STOPGAP_LABEL], unload_lingers=3)
-
-    code, _, err = run(checkout, "install", host=host)
-
-    assert code == 0, err
-    stopgap_gone = host.calls.index(("unload", STOPGAP_LABEL)) + 4
-    assert host.calls[stopgap_gone] == ("job", STOPGAP_LABEL)
-    assert stopgap_gone < host.calls.index(("load", BACKEND.label))
-
-
 class VersionsWhileLoaded(FakeHost):
     """A host that records, at each lookup finding the backend loaded, whether its versions folder
     exists.
     """
 
-    def __init__(self, layout: Layout, **options: object) -> None:
-        super().__init__(**options)  # type: ignore[arg-type]
+    def __init__(self, layout: Layout, **options: Unpack[FakeHostOptions]) -> None:
+        super().__init__(**options)
         self.layout = layout
         self.versions_kept: list[bool] = []
 

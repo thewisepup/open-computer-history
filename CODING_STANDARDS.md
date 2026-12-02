@@ -25,10 +25,14 @@ Review findings ratchet into rules:
 
 - **C1** **[checked]** Comments are single plain lines: no multi-line blocks, no
   reasoning clauses (`;`, "because", "so that", "to avoid").
-- **C2** Default is no comment. The exceptions: enumerating values
-  (`source TEXT NOT NULL, -- 'aw-window' | 'aw-afk' | 'aw-web'`) and one
-  plain sentence for something a reader truly cannot see in the code.
-  Rationale belongs in commit messages and tickets.
+- **C2** **[checked]** in part. Default is no comment. The exceptions:
+  enumerating values (`source TEXT NOT NULL, -- 'aw-window' | 'aw-afk' | 'aw-web'`)
+  and one plain sentence for something a reader truly cannot see in the code.
+  Rationale belongs in commit messages and tickets. The test fails on any
+  Python comment that is not a tool pragma, a quoted value enumeration, a
+  shebang or encoding line, or a line in `tests/comment_allowlist.txt`; the
+  reviewer still judges whether each allowlisted comment earns its place,
+  and comments in SQL migrations.
 - **C3** **[checked]** Function and class docstrings are at most two sentences.
 - **C4** **[checked]** Docstrings carry no doc references (DESIGN.md, `§`, ticket
   numbers) and no Sphinx/reST markup (`:func:`, double backticks, `::`).
@@ -51,14 +55,15 @@ Review findings ratchet into rules:
 - **S7** A type that summarises other values is named for what it counts
   (`CaptureCounts`), never as the plural of an item type in the same package.
 - **S8** A value that picks behaviour is an Enum member, never a free string
-  compared in branches (`FindingKind`, not `counter == "full scan"`).
+  compared in branches (`FailureKind.SOURCE`, not `kind == "source"`).
 - **S9** Setup and teardown that two modules repeat becomes one context manager
-  beside the owner of the resource (`started` in `synthetic/operations.py`).
+  beside the owner of the resource (`transaction` in `store/db.py`).
 - **S10** A threshold constant is named for what it bounds
-  (`VM_STEP_TOLERANCE`, `WINDOWED_GROWTH`), never as an adjective.
+  (`STABILITY_MARGIN_SECONDS`, `CAPTURE_TOLERANCE`), never as an adjective.
 - **S11** A name joins a package's `__all__` only when code outside its
   module uses it (tests count); a helper only its own module calls stays
-  `_private` (`_within` in `store/paths.py`).
+  `_private` (`_within` in `store/paths.py`). **[checked]** in part: every
+  name in a package `__init__.py`'s `__all__` is imported somewhere else.
 - **S12** A change to what a module handles updates its line in the package's
   flow diagram in the same commit.
 - **S13** **[checked]** in `tests/unit/test_transitions.py`: a `TransitionTable`
@@ -93,18 +98,31 @@ Review findings ratchet into rules:
 - **A10** Folded into A14.
 - **A11** A Bool flag that picks between two counters becomes two methods.
 - **A12** A command's failures reach the CLI as one domain exception the layer
-  below raises (`InstallFailed`, `BackupFailed`, `RestoreFailed`), carrying
-  the message to print; the CLI never catches a tuple of library exceptions
-  (`OSError`, `sqlite3.Error`) itself.
-- **A13** A file or link rewritten in place (a state file, a pointer, the PATH
-  link) goes through the one atomic-write helper, `replace_atomically` in
-  `store/paths.py`, never its own staged write and `os.replace`.
+  below raises, a subclass of `CommandFailed` (`computer_history/failures.py`:
+  `InstallFailed`, `BackupFailed`, `SnapshotFailed`) carrying the message to
+  print and the exit code. `cli/app.py` prints `<command> failed: <message>`
+  for all of them; a handler keeps its own `except` for a domain type only to
+  print something the boundary can't (a refusal, an extra hint). The CLI never catches a library exception (`OSError`,
+  `sqlite3.Error`) itself. **[checked]** in part: no `except` in `cli/`
+  outside `app.py` names a builtin or standard-library exception type, beyond
+  the reasoned exemptions in `CATCHES_A_LIBRARY_ERROR`.
+- **A13** **[checked]** A file or link rewritten in place (a state file, a
+  pointer, the PATH link) goes through the one atomic-write helper,
+  `replace_atomically` in `store/paths.py`, never its own staged write and
+  `os.replace`, and a directory swapped for a staged one goes through
+  `swap_directory`. Checked by
+  `test_files_and_directories_are_swapped_only_through_the_store_helpers` in
+  `tests/unit/test_standards.py` and the crash property test in
+  `tests/unit/test_swap_directory.py`.
 - **A14** No parameter, Protocol or option without a second real caller: a
   value only one caller ever passes is fixed where it is used, and a factory
   parameter every production caller fills with a placeholder is removed and
   set once, where it becomes known. A test alone is not a second caller. The
   exceptions are the I/O edges A4 injects and a deliberate seam that makes a
   test deterministic (a clock, a chunk or batch size).
+- **A15** **[checked]** Only `host/` starts processes (`subprocess`,
+  `os.system` and the like), so `tests/fake_host.py` stands in for every
+  `launchctl`, `codesign` and notification call.
 
 ## Logging
 
@@ -117,12 +135,13 @@ Review findings ratchet into rules:
 - **L2** **[checked]** The message is a string literal naming what happened
   (`"backfill started"`), never an f-string or a concatenation; the data goes in
   `extra=` fields.
-- **L3** Field names are the same everywhere and carry their unit:
-  `duration_ms`, `inserted`, `skipped` (already stored), `held_back`,
-  `rejected`, `failed`, `stream`, `bucket`, `event_id`, `file`, `line`, `error`.
-  A name `LogRecord` already uses (`created`, `filename`, `module`, `name`)
-  cannot be a field. `%s` arguments only repeat fields as a human summary (the
-  watch cycle's line).
+- **L3** **[checked]** Field names are the same everywhere and carry their
+  unit: the names, their types and their units are the `Fields` TypedDict in
+  `computer_history/logs/fields.py`, every `extra=` is `fields(...)` (a test),
+  and pyright rejects an unknown key or a wrongly typed value. A name
+  `LogRecord` already uses (`created`, `filename`, `module`, `name`) cannot be
+  a field. `%s` arguments only repeat fields as a human summary (the watch
+  cycle's line).
 - **L4** The run id and the command come from the context `configure` sets on
   every record; never pass them by hand.
 - **L5** The level says who has to act: CRITICAL, the command itself crashed;
@@ -155,14 +174,14 @@ Review findings ratchet into rules:
   per concern (`lifecycle`, `capture`, `spool`, `screenshots`, `ocr`), real
   levels, and captured text only as the `private:` detail, never in the public
   message.
-- **L13** A field whose values are a closed set is an Enum shared by every unit
-  of work that writes it (`Outcome` for `outcome`), never free strings repeated
-  in each module.
+- **L13** **[checked]** in part: a field whose values are a closed set is an
+  Enum shared by every unit of work that writes it (`Outcome` for `outcome`),
+  never free strings repeated in each module. `Fields` types `outcome` as
+  `Outcome`, so a raw string fails pyright; other closed sets are still the
+  reviewer's call.
 
 ## Hygiene
 
-- **H1** A rename gets its own commit with minimal content changes, so git's
-  rename detection keeps the file's history.
 - **H2** Re-exports keep callers and tests untouched; tests monkeypatch the
   submodule that owns the name.
 - **H3** A package's `__init__.py` diagram is its module map (H16).
@@ -179,11 +198,11 @@ Review findings ratchet into rules:
   heartbeat, the format version, the record kinds) is imported from `sources/`
   by `synthetic/`, never restated.
 - **H8** **[checked]** in `tests/data/test_synthetic_coverage.py`: a new stream,
-  table, timeline field or public store function on a connection lands with
-  synthetic coverage in the same change (a renderer, generated rows, a
-  rendered or manifest effect, a gate operation that runs it), or with an
+  table or timeline field lands with synthetic coverage in the same change (a
+  renderer, generated rows, a rendered or manifest effect), or with an
   exemption in that test giving the reason.
-- **H9** Each CLI command has one section in `computer_history/cli/README.md`:
+- **H9** **[checked]** in part: each CLI command has one section in
+  `computer_history/cli/README.md` (`dev` subcommands as `## dev <name>`):
   its invocation, one happy-path example and one non-obvious case (an error,
   an empty result, or a flag that changes behaviour). A change to a command
   updates that section in the same commit only when its invocation or examples
@@ -197,7 +216,7 @@ Review findings ratchet into rules:
 - **H12** A change to a domain concept updates its glossary entry in the same
   change.
 - **H13** **[checked]** in `tests/unit/test_standards.py`: `docs/agents/checks.md`
-  names every CI and nightly job.
+  names every CI job.
 - **H14** A narrowing assert repeated on a store read in tests becomes one helper
   beside the test fixtures (`stored_progress` in `tests/db_states.py`).
 - **H15** A constant a lower layer defines is imported, never restated under

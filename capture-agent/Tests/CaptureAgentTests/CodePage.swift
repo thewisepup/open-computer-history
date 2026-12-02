@@ -3,9 +3,12 @@ import CoreText
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+@testable import CaptureAgent
 
-/// An editor window of the given size in points showing Menlo lines of code beside a sidebar, drawn at the pixels the agent asks for: two per point, at most 1440 on the long edge.
+/// An editor window of the given size in points showing Menlo lines of code beside a sidebar, drawn at the pixels the agent asks for on a Retina display.
 struct CodePage {
+    static let retinaPixelScale = 2.0
+
     var size = CGSize(width: 1440, height: 900)
     var fontSize: CGFloat = 13
     var first = 0
@@ -17,7 +20,10 @@ struct CodePage {
     var sidebar: CGFloat { min(260, size.width / 5) }
     var visibleLines: Int { Int((size.height - toolbar - 30) / lineHeight) + 1 }
     var editedLine: Int { min(10, visibleLines - 1) }
-    var pixelScale: CGFloat { min(2, 1440 / max(size.width, size.height)) }
+    var pixelScale: CGFloat {
+        let pixels = captureSize(of: size, pixelScale: Self.retinaPixelScale, longEdge: ScreenshotSettings().longEdge)
+        return CGFloat(max(pixels.width, pixels.height)) / max(size.width, size.height)
+    }
     var bounds: CGRect { CGRect(origin: CGPoint(x: 0, y: 25), size: size) }
 
     static func lines(from first: Int, count: Int) -> [String] {

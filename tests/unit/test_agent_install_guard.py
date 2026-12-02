@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from cli_output import RunCli
-from fake_host import NOT_A_CHECKOUT, OFFLINE, FakeHost, gate_runs
+from fake_host import NOT_A_CHECKOUT, OFFLINE, FakeHost, gate_runs, lay_out_agent
 
 from computer_history.host import CheckOutcome, CheckRun, GitState
 from computer_history.stable import Layout, stable_layout, version_name
@@ -16,12 +18,9 @@ OLDER = "b" * 40
 HEAD = "c" * 40
 NEWER = "d" * 40
 GUARD = "check-agent-install"
+INSTALL_AGENT = "install-agent"
 HEAD_NAME, NEWER_NAME, OLDER_NAME = (version_name(c) for c in (HEAD, NEWER, OLDER))
-
-
-def at_head(**changes: object) -> GitState:
-    state = {"branch": "main", "clean": True, "head": HEAD, "origin_main": HEAD} | changes
-    return GitState(**state)  # type: ignore[arg-type]
+AT_HEAD = GitState(branch="main", clean=True, head=HEAD, origin_main=HEAD)
 
 
 def installed_at(run: RunCli, checkout: Path, commit: str) -> Layout:
@@ -37,7 +36,7 @@ def stable_at_head(run: RunCli, live: Path, checkout: Path) -> Layout:
 def test_the_guard_passes_when_every_condition_is_met(
     run: RunCli, stable_at_head: Layout, checkout: Path
 ) -> None:
-    host = FakeHost(checks={HEAD: gate_runs(), OLDER: gate_runs()}, git=at_head())
+    host = FakeHost(checks={HEAD: gate_runs(), OLDER: gate_runs()}, git=AT_HEAD)
 
     code, out, err = run(checkout, GUARD, host=host)
 
@@ -63,57 +62,57 @@ def refusal(err: str) -> tuple[str, list[str]]:
     ("git", "checks", "condition", "expected"),
     [
         (
-            at_head(branch="feature"),
+            replace(AT_HEAD, branch="feature"),
             {},
             "on main",
             "the checkout is on feature; switch: git switch main",
         ),
         (
-            at_head(branch=None),
+            replace(AT_HEAD, branch=None),
             {},
             "on main",
             "HEAD is detached; switch: git switch main",
         ),
         (
-            at_head(clean=False),
+            replace(AT_HEAD, clean=False),
             {},
             "clean working tree",
             "the working tree has uncommitted changes; commit or stash them",
         ),
         (
-            at_head(origin_main=NEWER),
+            replace(AT_HEAD, origin_main=NEWER),
             {},
             "HEAD is origin/main",
             f"HEAD {HEAD_NAME} is not origin/main {NEWER_NAME}; pull, or push what main"
             " holds locally, until they match: git pull",
         ),
         (
-            at_head(origin_main=None),
+            replace(AT_HEAD, origin_main=None),
             {},
             "HEAD is origin/main",
             "the checkout has no origin/main; fetch it: git fetch origin main",
         ),
         (
-            at_head(),
+            AT_HEAD,
             {"HEAD": gate_runs(**{"macos-capture-agent-e2e": CheckOutcome.RUNNING})},
             "capture-agent checks passed on HEAD",
             "macos-capture-agent-e2e running; wait for CI to finish on it",
         ),
         (
-            at_head(),
+            AT_HEAD,
             {"HEAD": gate_runs(**{"macos-capture-agent-tests": None})},
             "capture-agent checks passed on HEAD",
             "macos-capture-agent-tests missing; a job that never ran won't appear by waiting:"
             " re-run CI on HEAD or check the job name",
         ),
         (
-            at_head(),
+            AT_HEAD,
             {"HEAD": gate_runs(**{"macos-capture-agent-tests": CheckOutcome.FAILURE})},
             "capture-agent checks passed on HEAD",
             "macos-capture-agent-tests failure; fix or re-run the failing jobs in CI",
         ),
         (
-            at_head(),
+            AT_HEAD,
             {"HEAD": gate_runs(**{"macos-capture-agent-e2e": CheckOutcome.CANCELLED})},
             "capture-agent checks passed on HEAD",
             "macos-capture-agent-e2e cancelled; fix or re-run the failing jobs in CI",
@@ -155,7 +154,7 @@ def test_each_unmet_condition_alone_refuses_and_names_itself_with_its_fix(
 def test_checks_outside_the_capture_agent_jobs_do_not_refuse(
     run: RunCli, stable_at_head: Layout, checkout: Path
 ) -> None:
-    host = guard_host(at_head(), HEAD=gate_runs(unit=CheckOutcome.FAILURE, lint=None))
+    host = guard_host(AT_HEAD, HEAD=gate_runs(unit=CheckOutcome.FAILURE, lint=None))
 
     code, _, err = run(checkout, GUARD, host=host)
 
@@ -167,7 +166,7 @@ def test_a_backend_older_than_head_refuses_and_says_to_update(
 ) -> None:
     installed_at(run, checkout, OLDER)
 
-    code, _, err = run(checkout, GUARD, host=guard_host(at_head()))
+    code, _, err = run(checkout, GUARD, host=guard_host(AT_HEAD))
 
     assert code == 1
     assert refusal(err)[1] == [
@@ -179,7 +178,7 @@ def test_a_backend_older_than_head_refuses_and_says_to_update(
 def test_a_backend_newer_than_head_passes(run: RunCli, live: Path, checkout: Path) -> None:
     installed_at(run, checkout, NEWER)
 
-    code, out, err = run(checkout, GUARD, host=guard_host(at_head()))
+    code, out, err = run(checkout, GUARD, host=guard_host(AT_HEAD))
 
     assert code == 0, err
     assert out[1:] == [f"Agent install allowed: every condition holds for HEAD {HEAD_NAME}"]
@@ -192,7 +191,7 @@ def test_newer_is_judged_by_mains_order_not_by_how_the_commits_sort(
     installed_at(run, checkout, sorts_first)
     host = FakeHost(
         checks={sorts_first: gate_runs(), sorts_last: gate_runs()},
-        git=at_head(head=sorts_last, origin_main=sorts_last),
+        git=replace(AT_HEAD, head=sorts_last, origin_main=sorts_last),
     )
 
     code, _, err = run(checkout, GUARD, host=host)
@@ -204,7 +203,7 @@ def test_a_head_missing_from_mains_newest_commits_refuses(
     run: RunCli, stable_at_head: Layout, checkout: Path
 ) -> None:
     stray = "e" * 40
-    host = guard_host(at_head(head=stray, origin_main=stray))
+    host = guard_host(replace(AT_HEAD, head=stray, origin_main=stray))
     host.off_main[stray] = gate_runs()
 
     code, _, err = run(checkout, GUARD, host=host)
@@ -221,7 +220,7 @@ def test_a_head_missing_from_mains_newest_commits_refuses(
 def test_a_backend_at_head_passes_even_when_main_has_moved_far_past_it(
     run: RunCli, stable_at_head: Layout, checkout: Path
 ) -> None:
-    host = FakeHost(checks={NEWER: gate_runs()}, git=at_head())
+    host = FakeHost(checks={NEWER: gate_runs()}, git=AT_HEAD)
     host.off_main[HEAD] = gate_runs()
 
     code, _, err = run(checkout, GUARD, host=host)
@@ -233,7 +232,7 @@ def test_a_backend_at_head_passes_even_when_main_has_moved_far_past_it(
 def test_no_stable_install_refuses_and_says_to_install(
     run: RunCli, live: Path, checkout: Path
 ) -> None:
-    host = guard_host(at_head())
+    host = guard_host(AT_HEAD)
 
     code, _, err = run(checkout, GUARD, host=host)
 
@@ -246,7 +245,7 @@ def test_no_stable_install_refuses_and_says_to_install(
 
 
 def test_every_unmet_condition_is_listed_at_once(run: RunCli, live: Path, checkout: Path) -> None:
-    git = at_head(branch="feature", clean=False, origin_main=NEWER)
+    git = replace(AT_HEAD, branch="feature", clean=False, origin_main=NEWER)
     host = guard_host(git, HEAD=gate_runs(**{"macos-capture-agent-e2e": CheckOutcome.FAILURE}))
 
     code, _, err = run(checkout, GUARD, host=host)
@@ -267,7 +266,7 @@ def test_github_out_of_reach_refuses_with_the_hosts_error(
     run: RunCli, live: Path, checkout: Path
 ) -> None:
     installed_at(run, checkout, OLDER)
-    host = guard_host(at_head())
+    host = guard_host(AT_HEAD)
     host.offline = True
 
     code, _, err = run(checkout, GUARD, host=host)
@@ -283,7 +282,7 @@ def test_github_out_of_reach_refuses_with_the_hosts_error(
 def test_force_passes_and_lists_every_condition_it_skipped(
     run: RunCli, stable_at_head: Layout, checkout: Path
 ) -> None:
-    host = guard_host(at_head(branch="feature", clean=False))
+    host = guard_host(replace(AT_HEAD, branch="feature", clean=False))
     host.offline = True
 
     code, out, err = run(checkout, GUARD, "--force", host=host)
@@ -303,7 +302,7 @@ def test_force_passes_and_lists_every_condition_it_skipped(
 def test_force_with_every_condition_met_just_passes(
     run: RunCli, stable_at_head: Layout, checkout: Path
 ) -> None:
-    code, out, _ = run(checkout, GUARD, "--force", host=guard_host(at_head()))
+    code, out, _ = run(checkout, GUARD, "--force", host=guard_host(AT_HEAD))
 
     assert code == 0
     assert out[1:] == [f"Agent install allowed: every condition holds for HEAD {HEAD_NAME}"]
@@ -328,7 +327,7 @@ def test_a_checkout_git_cannot_read_refuses_unless_forced(
 def test_the_guard_only_reads_and_opens_no_database_or_spool_from_a_dev_checkout(
     run: RunCli, stable_at_head: Layout, checkout: Path, dev: Path
 ) -> None:
-    host = guard_host(at_head(branch="feature"))
+    host = guard_host(replace(AT_HEAD, branch="feature"))
     before = tree(stable_at_head.live.parent.parent.parent)
 
     code, out, _ = run(checkout, GUARD, host=host)
@@ -372,6 +371,97 @@ def test_the_install_script_asks_the_guard_first_and_stops_when_it_refuses(
     assert done.returncode == 1
     assert asked.read_text().splitlines() == [GUARD, *argv]
     assert not built.exists()
+
+
+def install_script_checkout(tmp_path: Path, command_body: str) -> tuple[Path, Path]:
+    """A checkout holding the install script, a fake build and a fake computer-history command
+    that logs each call to the returned file."""
+    checkout = tmp_path / "repo"
+    script = checkout / "capture-agent" / "scripts" / "install.sh"
+    script.parent.mkdir(parents=True)
+    shutil.copy(INSTALL_SCRIPT, script)
+    calls = tmp_path / "calls"
+    fake_command(script.parent / "build.sh", f"echo build >> {calls}")
+    bin_folder = checkout / ".venv" / "bin"
+    fake_command(checkout / "scripts" / "venv-python", f"echo {bin_folder / 'python'}")
+    fake_command(bin_folder / "computer-history", f'echo "$*" >> {calls}; {command_body}')
+    fake_command(tmp_path / "path" / "open", f'echo "open $*" >> {calls}')
+    return script, calls
+
+
+def test_the_install_script_builds_then_hands_the_app_to_install_agent(
+    home: Path, tmp_path: Path
+) -> None:
+    script, calls = install_script_checkout(tmp_path, "exit 0")
+    env = os.environ | {"PATH": f"{tmp_path / 'path'}{os.pathsep}{os.environ['PATH']}"}
+
+    done = subprocess.run(["/bin/sh", str(script)], capture_output=True, text=True, env=env)
+
+    assert done.returncode == 0, done.stderr
+    built = script.parents[1] / ".build" / "ComputerHistoryAgent.app"
+    app = home / "Applications" / "ComputerHistoryAgent.app"
+    assert calls.read_text().splitlines()[:3] == [GUARD, "build", f"{INSTALL_AGENT} {built}"]
+    assert calls.read_text().splitlines()[3].endswith(f"{app} --args request-screen-recording")
+
+
+def test_the_install_script_stops_when_the_agent_does_not_start(home: Path, tmp_path: Path) -> None:
+    script, calls = install_script_checkout(
+        tmp_path, f'[ "$1" = {INSTALL_AGENT} ] && exit 1; exit 0'
+    )
+    env = os.environ | {"PATH": f"{tmp_path / 'path'}{os.pathsep}{os.environ['PATH']}"}
+
+    done = subprocess.run(["/bin/sh", str(script)], capture_output=True, text=True, env=env)
+
+    assert done.returncode == 1
+    assert [line.split()[0] for line in calls.read_text().splitlines()] == [
+        GUARD,
+        "build",
+        INSTALL_AGENT,
+    ]
+
+
+def test_install_agent_puts_the_built_app_at_the_fixed_path_once_it_runs(
+    run: RunCli, live: Path, checkout: Path, tmp_path: Path
+) -> None:
+    app = tmp_path / "build" / "ComputerHistoryAgent.app"
+    lay_out_agent(app, HEAD)
+    host = FakeHost()
+
+    code, out, err = run(checkout, INSTALL_AGENT, str(app), host=host)
+
+    assert code == 0, err
+    fixed = stable_layout().capture_agent_app
+    assert out[1:] == [f"Running from {fixed}"]
+    assert host.calls == [("install_agent", str(app))]
+    assert fixed.is_dir()
+
+
+def test_install_agent_that_does_not_start_exits_1_with_the_reason(
+    run: RunCli, live: Path, checkout: Path, tmp_path: Path
+) -> None:
+    app = tmp_path / "build" / "ComputerHistoryAgent.app"
+    lay_out_agent(app, HEAD)
+    host = FakeHost(agent_register_error="the capture agent is registered but did not start")
+
+    code, _, err = run(checkout, INSTALL_AGENT, str(app), host=host)
+
+    assert code == 1
+    assert err == "install-agent failed: the capture agent is registered but did not start\n"
+
+
+def test_install_agent_refuses_the_installed_app_itself(
+    run: RunCli, live: Path, checkout: Path
+) -> None:
+    fixed = stable_layout().capture_agent_app
+    lay_out_agent(fixed, HEAD)
+    host = FakeHost()
+
+    code, _, err = run(checkout, INSTALL_AGENT, str(fixed), host=host)
+
+    assert code == 1
+    assert err == f"install-agent failed: {fixed} is the installed app; pass a build\n"
+    assert host.calls == []
+    assert fixed.is_dir()
 
 
 def fake_command(path: Path, body: str) -> None:

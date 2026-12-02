@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from enum import Enum
 from typing import NamedTuple
 
-from computer_history.logs import Outcome, progress_step
+from computer_history.logs import Outcome, fields, progress_step
 from computer_history.sources.commit import (
     StrayObservation,
     StreamFailure,
@@ -138,9 +138,9 @@ def _distinct(streams: Sequence[str]) -> list[str]:
 class BackfillProgress(Enum):
     SET = "set"  # the last chunk's commit set the stream's first progress
     KEPT = "kept"  # the stream already had progress with a settled-until time
-    KEPT_UNSETTLED = "kept unsettled"  # the stream already had progress without one
+    KEPT_UNSETTLED = "kept unsettled"  # the stream already had progress with no settled-until time
     NOT_COVERED = "not covered"  # the range starts after some of the stream's history
-    SET_MEANWHILE = "set meanwhile"  # another ingest set the stream's progress first
+    SET_MEANWHILE = "set meanwhile"
 
 
 @dataclass(frozen=True)
@@ -219,37 +219,37 @@ def run_backfill(
     planned = [plan for plan in plans if plan.chunks]
     log.info(
         "backfill started",
-        extra={
-            "streams": [plan.stream for plan in planned],
-            "chunks": total,
-            "start": min((p.chunks[0].start for p in planned), default=began).isoformat(),
-            "end": max((p.chunks[-1].end for p in planned), default=began).isoformat(),
-        },
+        extra=fields(
+            streams=[plan.stream for plan in planned],
+            chunks=total,
+            start=min((p.chunks[0].start for p in planned), default=began).isoformat(),
+            end=max((p.chunks[-1].end for p in planned), default=began).isoformat(),
+        ),
     )
 
     def chunk_done(done: ChunkDone) -> None:
         log.debug(
             "chunk committed",
-            extra={
-                "stream": done.stream,
-                "chunk": done.index + 1,
-                "chunks": done.total,
-                "start": done.chunk.start.isoformat(),
-                "inserted": done.inserted,
-                "skipped": done.skipped,
-                "held_back": done.held_back,
-                "duration_ms": round(done.seconds * 1000),
-            },
+            extra=fields(
+                stream=done.stream,
+                chunk=done.index + 1,
+                chunks=done.total,
+                start=done.chunk.start.isoformat(),
+                inserted=done.inserted,
+                skipped=done.skipped,
+                held_back=done.held_back,
+                duration_ms=round(done.seconds * 1000),
+            ),
         )
         committed = sum(result.chunks_done for result in results)
         if committed % step == 0 and committed < total:
             log.info(
                 "backfill progress",
-                extra={
-                    "chunks_done": committed,
-                    "chunks": total,
-                    "inserted": sum(result.inserted for result in results),
-                },
+                extra=fields(
+                    chunks_done=committed,
+                    chunks=total,
+                    inserted=sum(result.inserted for result in results),
+                ),
             )
         if on_chunk is not None:
             on_chunk(done)
@@ -266,24 +266,24 @@ def run_backfill(
         outcome = Outcome.OK
     except (SourceUnavailable, sqlite3.Error, UnclaimedSource, StrayObservation) as exc:
         outcome = Outcome.FAILED
-        log.exception("backfill failed", extra={"stream": stream})
+        log.exception("backfill failed", extra=fields(stream=stream))
         return BackfillRun(_committed(results), failure_of(stream, exc))
     except KeyboardInterrupt:
         outcome = Outcome.INTERRUPTED
-        log.warning("backfill interrupted", extra={"stream": stream})
+        log.warning("backfill interrupted", extra=fields(stream=stream))
         return BackfillRun(_committed(results), interrupted=True)
     finally:
         log.info(
             "backfill finished",
-            extra={
-                "outcome": outcome.value,
-                "chunks_done": sum(result.chunks_done for result in results),
-                "chunks": total,
-                "inserted": sum(result.inserted for result in results),
-                "skipped": sum(result.skipped for result in results),
-                "held_back": sum(result.held_back for result in results),
-                "duration_ms": round((clock() - began).total_seconds() * 1000),
-                "streams": {
+            extra=fields(
+                outcome=outcome,
+                chunks_done=sum(result.chunks_done for result in results),
+                chunks=total,
+                inserted=sum(result.inserted for result in results),
+                skipped=sum(result.skipped for result in results),
+                held_back=sum(result.held_back for result in results),
+                duration_ms=round((clock() - began).total_seconds() * 1000),
+                streams={
                     result.stream: {
                         "chunks_done": result.chunks_done,
                         "inserted": result.inserted,
@@ -291,7 +291,7 @@ def run_backfill(
                     }
                     for result in results
                 },
-            },
+            ),
         )
     return BackfillRun(tuple(results))
 

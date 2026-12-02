@@ -45,7 +45,7 @@ from computer_history.synthetic.days import live
 from computer_history.synthetic.persona import Rhythm
 from computer_history.synthetic.spans import merge
 from computer_history.synthetic.spool import RenderedSpool, SpoolRenderer
-from computer_history.synthetic.timeline import local_midnight
+from computer_history.synthetic.timeline import local_midnight, stretch_at
 
 DAY = datetime(2026, 1, 5, tzinfo=UTC)
 PR = "https://github.com/acme/ledger/pull/1"
@@ -361,6 +361,14 @@ def test_a_fault_outside_the_range_is_refused(fault: Fault, error: str) -> None:
 def test_a_fault_on_a_stream_its_kind_cannot_reach_is_refused() -> None:
     with pytest.raises(ValueError, match="cannot affect"):
         Fault(at(9, 5), at(9, 6), FaultKind.AW_DOWN, sources=(WINDOW_TEXT_SOURCE,))
+
+
+def test_the_stretch_at_a_moment_is_found_and_one_before_them_all_is_refused() -> None:
+    stretches = OUTAGE_MORNING
+
+    assert stretch_at(stretches, at(9, 15)) == stretches[1]
+    with pytest.raises(ValueError, match="before the first stretch"):
+        stretch_at(stretches, at(8, 59))
 
 
 def test_a_pause_the_agent_cannot_see_is_refused() -> None:

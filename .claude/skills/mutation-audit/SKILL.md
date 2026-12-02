@@ -32,8 +32,7 @@ It installs mutmut (the `mutation` extra) when the venv lacks it, removes the
 
 ## Scope
 
-- Mutated: `computer_history/` only. Not the POC (`history.py`,
-  `history_mcp.py`), not Swift (issue #48).
+- Mutated: `computer_history/` only. Not Swift (issue #48).
 - Not run against mutants, and never pruned, because they check things the
   tool cannot see: `tests/unit/test_standards.py`, `tests/unit/test_spool_fixture.py`,
   the tests of repo scripts outside the package (`test_guard_live_data.py`,

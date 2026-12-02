@@ -27,9 +27,7 @@ from computer_history.stable import (
     AgentOutcome,
     Layout,
     NewestSeen,
-    RollbackFailed,
     UpdateAction,
-    UpdateFailed,
     UpdateReport,
     rollback,
     stable_layout,
@@ -55,10 +53,10 @@ def _reading(database: Path) -> Generator[tuple[sqlite3.Connection | None, str |
 
 def _newest_record(database: Path, spool: Path) -> NewestSeen:
     with _reading(database) as (conn, unread):
-        found = newest_record(conn, spool, now=formatting.utc_now())
+        found, spool_unread = newest_record(conn, spool, now=formatting.utc_now())
     if found is None:
-        return NewestSeen(None, database_unread=unread)
-    return NewestSeen(found.at, found.paused, unread)
+        return NewestSeen(None, database_unread=unread, spool_unread=spool_unread)
+    return NewestSeen(found.at, found.paused, unread, spool_unread)
 
 
 def _active_between(
@@ -85,9 +83,6 @@ def cmd_update(args: argparse.Namespace) -> int:
             sleep=time.sleep,
             monotonic=time.monotonic,
         )
-    except UpdateFailed as exc:
-        print(f"update failed: {exc}", file=sys.stderr)
-        return 1
     except KeyboardInterrupt as exc:
         left = "; ".join(getattr(exc, "__notes__", ())) or NOTHING_CHANGED
         print(f"update interrupted before switching versions ({left})", file=sys.stderr)
@@ -154,11 +149,7 @@ def _agent(agent: AgentCheck, old: str) -> str:
 
 def cmd_rollback(args: argparse.Namespace) -> int:
     layout = stable_layout()
-    try:
-        report = rollback(args.host, layout, now=formatting.utc_now)
-    except RollbackFailed as exc:
-        print(f"rollback failed: {exc}", file=sys.stderr)
-        return 1
+    report = rollback(args.host, layout, now=formatting.utc_now)
     built_from = report.agent_built_from
     agent = "its build unknown" if built_from is None else f"{version_name(built_from)}'s build"
     unreadable = default_spool_path(layout.database) / UNREADABLE_FOLDER

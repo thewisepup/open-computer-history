@@ -25,11 +25,7 @@ from computer_history.store import INSTALL_MARKER_NAME
 from computer_history.transitions import IllegalTransition
 from computer_history.watchdog.alerts import AlertState, Notice, alert_state, record_notice
 from computer_history.watchdog.checks import Check
-from computer_history.watchdog.state import (
-    WatchdogState,
-    read_watchdog_state,
-    write_watchdog_state,
-)
+from computer_history.watchdog.state import WatchdogFile, WatchdogState
 from tests.fake_host import FakeHost
 
 NOW = datetime(2026, 11, 24, 12, tzinfo=UTC)
@@ -142,10 +138,10 @@ def test_a_notified_problem_stays_open_until_its_clear_is_recorded() -> None:
 def test_watchdog_state_loads_with_or_without_the_old_open_list(tmp_path: Path) -> None:
     path = tmp_path / "watchdog.json"
     state = WatchdogState(ran_at=NOW, notified={Check.BACKEND: NOW})
-    write_watchdog_state(path, state)
+    WatchdogFile(path).write(state)
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert saved["open"] == [Check.BACKEND.value]
-    assert read_watchdog_state(path) == state
+    assert WatchdogFile(path).read() == (state, None)
     del saved["open"]
     path.write_text(json.dumps(saved), encoding="utf-8")
-    assert read_watchdog_state(path) == state
+    assert WatchdogFile(path).read() == (state, None)

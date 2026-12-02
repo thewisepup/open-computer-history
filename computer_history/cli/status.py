@@ -72,7 +72,7 @@ from computer_history.store import (
     default_db_path,
     open_store,
 )
-from computer_history.watchdog import REOPEN_LIMIT, Finding, Reason, watchdog_state_path
+from computer_history.watchdog import REOPEN_LIMIT, Finding, Reason, WatchdogFile
 
 MAX_GAPS_SHOWN = 10
 LIVE_CHECKS_TITLE = "Watchdog checks (run now, nothing notified):"
@@ -91,7 +91,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             client,
             args.host,
             layout=stable_layout(),
-            stable_state=watchdog_state_path(default_db_path(Profile.STABLE)),
+            stable_watchdog=WatchdogFile.beside(default_db_path(Profile.STABLE)),
             spool=spool_path,
             now=now,
             hostname=gethostname(),
@@ -180,7 +180,8 @@ def _print_install(install: InstallDetails, profile: Profile, now: datetime) -> 
             print(f"  {name:<13} {version.name}, installed {ago(version.installed_at, now)}")
     agent = install.agent
     if agent is None:
-        print("  agent         built from unknown")
+        unreadable = f" ({install.agent_record_error})" if install.agent_record_error else ""
+        print(f"  agent         built from unknown{unreadable}")
     else:
         built = version_name(agent.built_from)
         print(f"  agent         built from {built}, installed {ago(agent.installed_at, now)}")
@@ -211,19 +212,14 @@ def _print_launch_agents(statuses: list[AgentStatus] | None, error: str | None) 
         return
     width = max(len(status.name) for status in statuses)
     for status in statuses:
-        if not status.shown:
-            continue
         print(f"  {status.name:<{width}}  {_job(status)}  {status.label}")
-        if status.lingering:
-            print(f"  warning: the {status.name} still runs; `computer-history install` retires it")
 
 
 def _job(status: AgentStatus) -> str:
     state = status.state
     if state is None or not state.loaded:
         return "installed, not loaded" if status.installed else "not installed"
-    shown = "loaded, not running" if state.pid is None else f"loaded, running (pid {state.pid})"
-    return shown if status.installed else f"{shown}, plist deleted"
+    return "loaded, not running" if state.pid is None else f"loaded, running (pid {state.pid})"
 
 
 def _print_backups(kept: BackupInventory, overdue: bool, now: datetime) -> None:

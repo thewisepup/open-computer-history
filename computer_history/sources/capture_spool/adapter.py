@@ -11,6 +11,7 @@ from enum import Enum, auto
 from functools import partial
 from pathlib import Path
 
+from computer_history.logs import fields
 from computer_history.sources.capture_spool.normalize import PROJECTORS
 from computer_history.sources.capture_spool.record import (
     STREAM_KINDS,
@@ -138,19 +139,20 @@ class CaptureSpool:
         if read.rejected:
             log.warning(
                 "unusable spool records skipped",
-                extra={
-                    "file": path.name,
-                    "stream": stream,
-                    "rejected": read.rejected,
-                    "line": read.first_problem[0],
-                    "error": read.first_problem[1],
-                },
+                extra=fields(
+                    file=path.name,
+                    stream=stream,
+                    rejected=read.rejected,
+                    line=read.first_problem[0],
+                    error=read.first_problem[1],
+                ),
             )
-        finish: Finish = remove_finished
+        finish: Finish = partial(remove_finished, identity=identity)
         if read.file_unusable:
             kept = "its usable lines are stored" if read.file_usable else "no line is usable"
             finish = partial(
                 _move_aside,
+                identity=identity,
                 error=f"it has {read.file_unusable} unusable line(s),"
                 f" {read.file_kindless} of no readable kind ({kept})",
             )
@@ -216,7 +218,7 @@ class CaptureSpool:
             file.move(FileState.STORED_BY_SOME if file.stored_by else FileState.UNREADABLE)
             log.warning(
                 "spool file unreadable, will retry",
-                extra={"file": path.name, "stream": stream, "error": problem},
+                extra=fields(file=path.name, stream=stream, error=problem),
             )
             self._drop(stream, path)
             return
@@ -274,7 +276,7 @@ def _read_records(lines: list[bytes], now: datetime, stream: str, name: str) -> 
                     first_problem = (number, _problem(exc))
             log.debug(
                 "unusable spool record",
-                extra={"file": name, "stream": stream, "line": number, "error": str(exc)},
+                extra=fields(file=name, stream=stream, line=number, error=str(exc)),
             )
             continue
         usable += 1
@@ -292,10 +294,10 @@ def _problem(exc: UnicodeDecodeError | InvalidRecord) -> str:
     return exc.problem if isinstance(exc, InvalidRecord) else "not UTF-8"
 
 
-def _move_aside(path: Path, *, error: str) -> None:
-    target = set_aside(path)
+def _move_aside(path: Path, *, error: str, identity: FileIdentity | None = None) -> None:
+    target = set_aside(path, identity)
     if target is not None:
         log.warning(
             "spool file set aside",
-            extra={"file": path.name, "target": str(target), "error": error},
+            extra=fields(file=path.name, target=str(target), error=error),
         )

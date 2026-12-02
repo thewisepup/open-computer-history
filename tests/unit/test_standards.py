@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import ast
+import builtins
+import functools
 import io
 import re
+import sys
 import tokenize
 import unicodedata
 from pathlib import Path
 
 import pytest
+
+from scripts.script_import import import_script
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "computer_history"
@@ -111,6 +116,97 @@ def test_comments_are_single_plain_lines(path: Path) -> None:
     assert not problems, (
         f"{_rel(path)}: make each comment one plain line or delete it (C1): {problems}"
     )
+
+
+COMMENT_ALLOWLIST = REPO / "tests" / "comment_allowlist.txt"
+PRAGMA = re.compile(
+    r"#\s*(?:noqa\b|pyright:\s*(?:ignore|basic|standard|strict)\b|type:\s*ignore\b"
+    r"|pragma:\s*no\s+(?:cover|branch)\b)"
+)
+VALUE_ENUMERATION = re.compile(r"""(['"])[^'"]*\1(?:\s*\|\s*(['"])[^'"]*\2)+""")
+ENCODING_COOKIE = re.compile(r"#\s*(?:-\*-\s*)?coding[:=]")
+
+
+def _comments(path: Path) -> list[tuple[int, str]]:
+    source = path.read_text(encoding="utf-8")
+    return [
+        (tok.start[0], tok.string)
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline)
+        if tok.type == tokenize.COMMENT
+    ]
+
+
+def _allowed_without_listing(line: int, comment: str) -> bool:
+    return bool(
+        PRAGMA.match(comment)
+        or VALUE_ENUMERATION.search(comment)
+        or (line == 1 and comment.startswith("#!"))
+        or (line <= 2 and ENCODING_COOKIE.match(comment))
+    )
+
+
+def _comment_text(comment: str) -> str:
+    return comment.removeprefix("#").strip()
+
+
+def _allowlist_lines() -> list[str]:
+    return COMMENT_ALLOWLIST.read_text(encoding="utf-8").splitlines()
+
+
+@functools.cache
+def _allowlist() -> frozenset[tuple[str, str]]:
+    return frozenset(
+        (path, text) for path, _, text in (line.partition(": ") for line in _allowlist_lines())
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "comment", "allowed"),
+    [
+        (1, "#!/usr/bin/env python3", True),
+        (2, "#!/usr/bin/env python3", False),
+        (2, "# -*- coding: utf-8 -*-", True),
+        (3, "# coding: utf-8", False),
+        (5, "# noqa: E501", True),
+        (5, "# type: ignore[arg-type]", True),
+        (5, "# pyright: ignore[reportPrivateUsage]", True),
+        (5, "# pragma: no cover", True),
+        (5, "# 'aw-window' | 'aw-afk' | \"aw-web\"", True),
+        (5, "# 'aw-window'", False),
+        (5, "# type: the kind of record", False),
+        (5, "# pragma: keep this", False),
+        (2, "# the decoding: utf-8", False),
+        (5, "# the database is locked", False),
+    ],
+)
+def test_the_comment_check_lets_through_only_pragmas_enumerations_and_file_headers(
+    line: int, comment: str, allowed: bool
+) -> None:
+    assert _allowed_without_listing(line, comment) is allowed
+
+
+@pytest.mark.parametrize("path", COMMENTED, ids=_ids(COMMENTED))
+def test_every_comment_is_a_pragma_an_enumeration_or_allowlisted(path: Path) -> None:
+    unlisted = [
+        f"{_rel(path)}:{line}: {comment}"
+        for line, comment in _comments(path)
+        if not _allowed_without_listing(line, comment)
+        and (_rel(path), _comment_text(comment)) not in _allowlist()
+    ]
+    assert not unlisted, (
+        f"delete these comments, or list them in {COMMENT_ALLOWLIST.name} (C2):\n"
+        + "\n".join(unlisted)
+    )
+
+
+def test_the_comment_allowlist_is_sorted_and_every_entry_still_matches() -> None:
+    lines = _allowlist_lines()
+    assert lines == sorted(set(lines)), f"{COMMENT_ALLOWLIST.name}: sort it and drop duplicates"
+    present = {
+        (_rel(path), _comment_text(comment)) for path in COMMENTED for _, comment in _comments(path)
+    }
+    stale = [f"{path}: {text}" for path, text in sorted(_allowlist() - present)]
+    assert not stale, f"{COMMENT_ALLOWLIST.name}: remove entries no comment matches: {stale}"
 
 
 @pytest.mark.parametrize("path", SOURCES, ids=_ids(SOURCES))
@@ -333,19 +429,32 @@ TEMPLATE_EVIDENCE = {
 }
 PR_DOC = REPO / "docs" / "agents" / "pull-requests.md"
 PR_TEMPLATE = REPO / ".github" / "pull_request_template.md"
+check_pr_body = import_script("check-pr-body")
 
 
 def test_the_pull_request_template_has_every_section_of_the_shape() -> None:
-    doc = PR_DOC.read_text(encoding="utf-8")
-    shape = re.findall(r"^\d+\. \*\*(.+?)\*\*", doc[doc.index("## The shape") :], re.MULTILINE)
-    template = PR_TEMPLATE.read_text(encoding="utf-8")
-    sections = re.findall(r"^## (.+)$|^<summary>(.+)</summary>$", template, re.MULTILINE)
-    named = [heading or summary for heading, summary in sections]
+    shape = check_pr_body.shape(PR_DOC.read_text(encoding="utf-8"))
+    named = check_pr_body.named(PR_TEMPLATE.read_text(encoding="utf-8"))
 
     assert shape
     assert [s for s in shape if s not in named] == [], "add these sections to the PR template"
     assert [n for n in named if n not in shape and n not in TEMPLATE_EVIDENCE] == [], (
         "add these template sections to docs/agents/pull-requests.md"
+    )
+
+
+def test_the_pull_request_template_has_the_door_line_and_risk_items_of_the_shape() -> None:
+    doc = PR_DOC.read_text(encoding="utf-8")
+    template = PR_TEMPLATE.read_text(encoding="utf-8")
+    door = re.search(r"`(Door: [^`]+)`", doc)
+    risk = doc[doc.index("**Risk**") : doc.index("**Testing**")]
+    items = re.findall(r"^\s+- \*\*(.+?)\*\*:", risk, re.MULTILINE)
+
+    assert door is not None
+    assert f"- {door.group(1)}\n" in template, "copy the doc's Door line into the PR template"
+    assert items
+    assert [i for i in items if f"- {i}:\n" not in template] == [], (
+        "add these Risk items to the PR template"
     )
 
 
@@ -435,6 +544,34 @@ def test_log_messages_are_string_literals(path: Path) -> None:
         or not (isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str))
     ]
     assert not bad, f"{_rel(path)}: log a literal message and put the data in extra=: {bad}"
+
+
+def _untyped_extras(tree: ast.Module) -> list[int]:
+    return [
+        keyword.value.lineno
+        for call in _log_calls(tree, _logger_names(tree))
+        for keyword in call.keywords
+        if keyword.arg == "extra"
+        and not (
+            isinstance(keyword.value, ast.Call)
+            and isinstance(keyword.value.func, ast.Name)
+            and keyword.value.func.id == "fields"
+        )
+    ]
+
+
+def test_the_extra_check_flags_a_dict_and_passes_fields() -> None:
+    tree = ast.parse(
+        "import logging\nlog = logging.getLogger(__name__)\n"
+        "log.info('a', extra={'duraton_ms': 1})\nlog.info('b', extra=fields(duration_ms=1))\n"
+    )
+    assert _untyped_extras(tree) == [3]
+
+
+@pytest.mark.parametrize("path", SOURCES, ids=_ids(SOURCES))
+def test_every_log_extra_is_built_by_fields(path: Path) -> None:
+    bad = _untyped_extras(_tree(path))
+    assert not bad, f"{_rel(path)}: pass extra=fields(...) so pyright checks the keys: {bad}"
 
 
 @pytest.mark.parametrize("path", SOURCES, ids=_ids(SOURCES))
@@ -579,3 +716,367 @@ def test_every_real_clock_exemption_is_still_needed() -> None:
         for owner, _, _ in _real_clock_uses(_tree(path))
     }
     assert sorted(set(NEEDS_THE_REAL_CLOCK) - used) == []
+
+
+ACTIVITYWATCH = sorted((PACKAGE / "sources" / "activitywatch").rglob("*.py"))
+WRITE_VERBS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _keyword(call: ast.Call, name: str) -> ast.expr | None:
+    return next((keyword.value for keyword in call.keywords if keyword.arg == name), None)
+
+
+@pytest.mark.parametrize("path", ACTIVITYWATCH, ids=_ids(ACTIVITYWATCH))
+def test_activitywatch_is_only_read(path: Path) -> None:
+    bad = []
+    for node in ast.walk(_tree(path)):
+        if isinstance(node, ast.Constant) and node.value in WRITE_VERBS:
+            bad.append(f"{_rel(path)}:{node.lineno}: {node.value}")
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+            continue
+        method = _keyword(node, "method")
+        if node.func.id == "Request" and not (
+            isinstance(method, ast.Constant) and method.value == "GET"
+        ):
+            bad.append(f"{_rel(path)}:{node.lineno}: Request() without method='GET'")
+        if node.func.id == "urlopen" and (len(node.args) > 1 or _keyword(node, "data")):
+            bad.append(f"{_rel(path)}:{node.lineno}: urlopen() with a body")
+    assert not bad, f"AGENTS.md 'Read-only toward ActivityWatch': send only GET requests: {bad}"
+
+
+URL_HOST = re.compile(r"\b[a-z][a-z0-9+.-]*://([^/:?#\s{}]+)", re.IGNORECASE)
+ANY_ADDRESS = "0.0.0.0"
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost"}
+OUTBOUND_HOSTS = {
+    ("computer_history/host/live.py", "api.github.com"): "update reads the release gate's checks",
+    ("computer_history/host/live.py", "github.com"): "install and update pip-install from it",
+}
+
+
+def _named_hosts(tree: ast.Module) -> set[tuple[int, str]]:
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            hosts = URL_HOST.findall(node.value) + [ANY_ADDRESS] * (ANY_ADDRESS in node.value)
+            found |= {(node.lineno, host) for host in hosts if host not in LOOPBACK_HOSTS}
+    return found
+
+
+@pytest.mark.parametrize("path", SOURCES, ids=_ids(SOURCES))
+def test_only_loopback_addresses_are_named(path: Path) -> None:
+    hosts = _named_hosts(_tree(path))
+    exempt = {host for file, host in OUTBOUND_HOSTS if file == _rel(path)}
+    bad = sorted(f"{_rel(path)}:{line}: {host}" for line, host in hosts if host not in exempt)
+    assert not bad, (
+        "AGENTS.md 'Everything binds to loopback': use 127.0.0.1, or add an outbound call"
+        f" to OUTBOUND_HOSTS with the reason: {bad}"
+    )
+    stale = sorted(exempt - {host for _, host in hosts})
+    assert not stale, f"{_rel(path)}: remove these from OUTBOUND_HOSTS: {stale}"
+
+
+HOST_ADAPTER = PACKAGE / "host"
+OUTSIDE_THE_HOST_ADAPTER = [path for path in SOURCES if not path.is_relative_to(HOST_ADAPTER)]
+PROCESS_STARTERS = ("subprocess", "os.system", "os.popen", "os.exec", "os.spawn", "os.posix_spawn")
+
+
+def _process_starts(tree: ast.Module) -> list[tuple[int, str]]:
+    names = _imported_names(tree)
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            used = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            used = [f"{node.module}.{alias.name}" for alias in node.names]
+        elif isinstance(node, ast.Attribute):
+            used = [_qualified(node, names) or ""]
+        else:
+            continue
+        found += [(node.lineno, name) for name in used if name.startswith(PROCESS_STARTERS)]
+    return found
+
+
+@pytest.mark.parametrize("path", OUTSIDE_THE_HOST_ADAPTER, ids=_ids(OUTSIDE_THE_HOST_ADAPTER))
+def test_only_the_host_adapter_starts_processes(path: Path) -> None:
+    bad = [f"{_rel(path)}:{line}: {name}" for line, name in _process_starts(_tree(path))]
+    assert not bad, f"A15: start processes through the Host in computer_history/host: {bad}"
+
+
+CLI = PACKAGE / "cli"
+CLI_README = CLI / "README.md"
+
+
+def _subcommands(function: ast.FunctionDef) -> list[tuple[str, int]]:
+    return [
+        (str(call.args[0].value), call.lineno)
+        for call in ast.walk(function)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Attribute)
+        and call.func.attr == "add_parser"
+        and call.args
+        and isinstance(call.args[0], ast.Constant)
+    ]
+
+
+def _cli_commands() -> dict[str, str]:
+    """Each command, or each subcommand of one that has them, with the line defining it."""
+    trees = {path: _tree(path) for path in sorted(CLI.glob("*.py"))}
+    functions = {
+        node.name: (path, node)
+        for path, tree in trees.items()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef)
+    }
+    commands: dict[str, str] = {}
+    for path, tree in trees.items():
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "Command"
+                and isinstance(node.args[0], ast.Constant)
+            ):
+                continue
+            name = str(node.args[0].value)
+            arguments = node.args[3] if len(node.args) > 3 else None
+            if isinstance(arguments, ast.Name) and arguments.id in functions:
+                owner, function = functions[arguments.id]
+                subcommands = {
+                    f"{name} {sub}": f"{_rel(owner)}:{line}" for sub, line in _subcommands(function)
+                }
+                if subcommands:
+                    commands.update(subcommands)
+                    continue
+            commands[name] = f"{_rel(path)}:{node.lineno}"
+    return commands
+
+
+def test_every_command_has_one_readme_section() -> None:
+    from computer_history.cli import COMMANDS
+
+    commands = _cli_commands()
+    readme = CLI_README.read_text(encoding="utf-8")
+    headings = re.findall(r"^## (.+?)(?: — .*)?$", readme, re.MULTILINE)
+    named = [name for heading in headings for name in re.split(r", | and ", heading)]
+
+    assert {name.partition(" ")[0] for name in commands} == set(COMMANDS)
+    bad = [
+        f"{where}: {name!r} has {named.count(name)} sections"
+        for name, where in sorted(commands.items())
+        if named.count(name) != 1
+    ]
+    assert not bad, f"H9: give each command one '## <command>' section in {_rel(CLI_README)}: {bad}"
+
+
+CLI_HANDLERS = [path for path in sorted(CLI.glob("*.py")) if path.name != "app.py"]
+CATCHES_A_LIBRARY_ERROR = {
+    "computer_history/cli/backup.py::backup_arg::ValueError": "argparse's type hook: it turns"
+    " date.fromisoformat's error into the ArgumentTypeError argparse prints",
+    "computer_history/cli/ingest.py::cmd_ingest::KeyboardInterrupt": "Ctrl-C is how ingest"
+    " --watch stops, and it exits 0",
+    "computer_history/cli/logs.py::cmd_logs::BrokenPipeError": "whatever reads stdout (head, a"
+    " pager) closed it early, and nothing failed",
+    "computer_history/cli/profile.py::checkout::OSError": "a .git it cannot read shows as not a"
+    " checkout in the profile line",
+    "computer_history/cli/profile.py::checkout::ValueError": "a .git file that points nowhere"
+    " shows as not a checkout in the profile line",
+    "computer_history/cli/update.py::cmd_update::KeyboardInterrupt": "Ctrl-C during update prints"
+    " what update left in place and exits with its own code",
+}
+
+
+def _library_exception(caught: ast.expr, names: dict[str, str]) -> str | None:
+    if isinstance(caught, ast.Name) and caught.id not in names:
+        builtin = getattr(builtins, caught.id, None)
+        is_exception = isinstance(builtin, type) and issubclass(builtin, BaseException)
+        return caught.id if is_exception else None
+    qualified = _qualified(caught, names)
+    if qualified and qualified.partition(".")[0] in sys.stdlib_module_names:
+        return qualified
+    return None
+
+
+def _library_catches(tree: ast.Module) -> list[tuple[str, int, str]]:
+    """Each builtin or standard-library exception type an except clause names, directly or
+    through a module-level tuple, with the top-level def it is in and its line.
+    """
+    names = _imported_names(tree)
+    tuples = {
+        target.id: node.value.elts
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Tuple)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    found = []
+    for statement in tree.body:
+        owner = getattr(statement, "name", "<module>")
+        for handler in ast.walk(statement):
+            if not isinstance(handler, ast.ExceptHandler):
+                continue
+            if handler.type is None:
+                found.append((owner, handler.lineno, "BaseException"))
+                continue
+            pending = [handler.type]
+            while pending:
+                caught = pending.pop()
+                if isinstance(caught, ast.Tuple):
+                    pending += caught.elts
+                elif isinstance(caught, ast.Name) and caught.id in tuples:
+                    pending += tuples[caught.id]
+                elif name := _library_exception(caught, names):
+                    found.append((owner, handler.lineno, name))
+    return sorted(found, key=lambda catch: (catch[1], catch[2]))
+
+
+def test_the_library_catch_check_sees_every_form() -> None:
+    tree = ast.parse(
+        "import sqlite3 as db\nimport json\nfrom urllib.error import URLError\n"
+        "from computer_history.stable import InstallFailed\n"
+        "FAILURES = (OSError, InstallFailed)\n"
+        "def f():\n    try: pass\n    except (ValueError, db.Error): pass\n"
+        "    except json.JSONDecodeError: pass\n    except URLError: pass\n"
+        "    except FAILURES: pass\n    except InstallFailed: pass\n"
+        "    except DomainError: pass\n    except: pass\n"
+    )
+    assert _library_catches(tree) == [
+        ("f", 8, "ValueError"),
+        ("f", 8, "sqlite3.Error"),
+        ("f", 9, "json.JSONDecodeError"),
+        ("f", 10, "urllib.error.URLError"),
+        ("f", 11, "OSError"),
+        ("f", 14, "BaseException"),
+    ]
+
+
+@pytest.mark.parametrize("path", CLI_HANDLERS, ids=_ids(CLI_HANDLERS))
+def test_cli_handlers_catch_only_domain_exceptions(path: Path) -> None:
+    bad = [
+        f"line {line}: {name} in {owner}"
+        for owner, line, name in _library_catches(_tree(path))
+        if f"{_rel(path)}::{owner}::{name}" not in CATCHES_A_LIBRARY_ERROR
+    ]
+    assert not bad, (
+        f"{_rel(path)}: A12: raise a CommandFailed subclass where the error happens and let"
+        f" cli/app.py print it, or add '{_rel(path)}::<def>::<type>' to CATCHES_A_LIBRARY_ERROR"
+        f" with the reason: {bad}"
+    )
+
+
+def test_every_library_catch_exemption_is_still_needed() -> None:
+    used = {
+        f"{_rel(path)}::{owner}::{name}"
+        for path in CLI_HANDLERS
+        for owner, _, name in _library_catches(_tree(path))
+    }
+    assert sorted(set(CATCHES_A_LIBRARY_ERROR) - used) == []
+
+
+PACKAGE_INITS = sorted(PACKAGE.rglob("__init__.py"))
+
+
+def _used_names(path: Path) -> set[str]:
+    """Names this file imports, or reads as an attribute of a module it imports."""
+    tree = _tree(path)
+    modules = set(_imported_names(tree))
+    used = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            used |= {alias.name for alias in node.names}
+        elif (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id in modules
+        ):
+            used.add(node.attr)
+    return used
+
+
+def _exports(init: Path) -> list[ast.Constant]:
+    return [
+        element
+        for node in _tree(init).body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "__all__" for target in node.targets)
+        and isinstance(node.value, ast.List | ast.Tuple)
+        for element in node.value.elts
+        if isinstance(element, ast.Constant)
+    ]
+
+
+EXPORTING_PACKAGES = [init for init in PACKAGE_INITS if _exports(init)]
+
+
+@functools.cache
+def _used_outside_package_inits() -> frozenset[str]:
+    return frozenset(
+        name for path in COMMENTED if path not in PACKAGE_INITS for name in _used_names(path)
+    )
+
+
+@pytest.mark.parametrize("init", EXPORTING_PACKAGES, ids=_ids(EXPORTING_PACKAGES))
+def test_every_exported_name_is_used_outside_its_module(init: Path) -> None:
+    bad = [
+        f"{_rel(init)}:{element.lineno}: {element.value}"
+        for element in _exports(init)
+        if element.value not in _used_outside_package_inits()
+    ]
+    assert not bad, f"S11: drop these from __all__, nothing outside their module uses them: {bad}"
+
+
+SWAP_HELPERS = PACKAGE / "store" / "paths.py"
+OUTSIDE_THE_SWAP_HELPERS = [path for path in SOURCES if path != SWAP_HELPERS]
+SWAPS_BY_HAND = {
+    "computer_history/store/backup.py": "database files move with their sidecars under the"
+    " SQLite lock that lives there, and the restore crash test in test_backups.py covers them",
+}
+
+
+def _renames(tree: ast.Module) -> list[tuple[int, str]]:
+    """Each call that renames over a path: .rename, os.rename, os.replace and Path.replace."""
+    names = _imported_names(tree)
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        qualified = _qualified(node.func, names)
+        if qualified in ("os.rename", "os.replace"):
+            found.append((node.lineno, qualified))
+        elif isinstance(node.func, ast.Attribute) and (
+            node.func.attr == "rename"
+            or (node.func.attr == "replace" and len(node.args) == 1 and not node.keywords)
+        ):
+            found.append((node.lineno, f".{node.func.attr}"))
+    return found
+
+
+def test_the_rename_check_sees_every_form() -> None:
+    tree = ast.parse(
+        "import os\nfrom os import replace as swap\n"
+        "def f(path, other, moment, text):\n    path.rename(other)\n    os.rename(path, other)\n"
+        "    os.replace(path, other)\n    swap(path, other)\n    path.replace(other)\n"
+        "    text.replace('a', 'b')\n    moment.replace(microsecond=0)\n    os.link(path, other)\n"
+    )
+    assert _renames(tree) == [
+        (4, ".rename"),
+        (5, "os.rename"),
+        (6, "os.replace"),
+        (7, "os.replace"),
+        (8, ".replace"),
+    ]
+
+
+@pytest.mark.parametrize("path", OUTSIDE_THE_SWAP_HELPERS, ids=_ids(OUTSIDE_THE_SWAP_HELPERS))
+def test_files_and_directories_are_swapped_only_through_the_store_helpers(path: Path) -> None:
+    if _rel(path) in SWAPS_BY_HAND:
+        return
+    bad = [f"{_rel(path)}:{line}: {name}" for line, name in _renames(_tree(path))]
+    assert not bad, (
+        "A13: write a file with replace_atomically and swap a directory with swap_directory"
+        f" (store/paths.py), or add the file to SWAPS_BY_HAND with the reason: {bad}"
+    )
+
+
+def test_every_hand_written_swap_exemption_is_still_needed() -> None:
+    used = {_rel(path) for path in OUTSIDE_THE_SWAP_HELPERS if _renames(_tree(path))}
+    assert sorted(set(SWAPS_BY_HAND) - used) == []

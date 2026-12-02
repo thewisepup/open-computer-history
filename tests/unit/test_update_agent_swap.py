@@ -3,16 +3,20 @@ from __future__ import annotations
 import os
 import signal
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Unpack
 
 import pytest
 from cli_output import STATUS, RunCli, section
 from fake_aw import FakeAW
 from fake_host import (
+    AGENT_INSTALL_SCRIPT,
     AgentStart,
     FakeHost,
+    FakeHostOptions,
     agent_built_from,
     completes_a_cycle,
     crashes,
@@ -43,11 +47,14 @@ from computer_history.sources.capture_spool import (
     SPOOL_ENV_VAR,
     default_spool_path,
 )
+from computer_history.sources.capture_spool.spool import OPEN_FILE
 from computer_history.stable import (
     AGENT_ACTIVE_SECONDS,
     AGENT_WAIT_SECONDS,
     BACKEND,
+    InstalledAgent,
     Layout,
+    UnreadableAgentRecord,
     installed_agent,
     record_installed_agent,
     version_name,
@@ -72,6 +79,7 @@ class Clock:
         self.elapsed = 0.0
         self.sleeps = 0
         self.interrupt_on_sleep = interrupt_on_sleep
+        self.on_sleep: Callable[[], None] | None = None
 
     def now(self) -> datetime:
         return self.at
@@ -85,6 +93,8 @@ class Clock:
             os.kill(os.getpid(), signal.SIGTERM)
         self.at += timedelta(seconds=seconds)
         self.elapsed += seconds
+        if self.on_sleep is not None:
+            self.on_sleep()
 
 
 @pytest.fixture(autouse=True)
@@ -125,15 +135,12 @@ def spool(layout: Layout) -> Path:
     return default_spool_path(layout.database)
 
 
-def agent_update(layout: Layout, *starts: AgentStart, **options: object) -> FakeHost:
+def agent_update(
+    layout: Layout, *starts: AgentStart, **options: Unpack[FakeHostOptions]
+) -> FakeHost:
     """main with NEWER passing, its backend completing a cycle and its agent's source changed."""
-    return updating(
-        layout,
-        completes_a_cycle(health(layout)),
-        agent_trees={NEWER: "f" * 40, NEWEST: "f" * 40},
-        agent_starts=starts,
-        **options,
-    )
+    scripted = FakeHostOptions(agent_trees={NEWER: "f" * 40, NEWEST: "f" * 40}, agent_starts=starts)
+    return updating(layout, completes_a_cycle(health(layout)), **(scripted | options))
 
 
 def agent_line(out: list[str]) -> str:
@@ -145,12 +152,20 @@ def installs(host: FakeHost) -> list[str]:
     return [label for call, label in host.calls if call == "install_agent"]
 
 
-def test_an_installed_agent_record_nested_past_the_parser_limit_reads_as_unknown(
-    layout: Layout,
+@pytest.mark.parametrize(
+    ("record", "error"),
+    [(b"[" * 100_000, "RecursionError("), (b"\xff\xfe", "UnicodeDecodeError(")],
+    ids=["nested past the parser limit", "not UTF-8"],
+)
+def test_an_installed_agent_record_the_parser_cannot_take_reads_as_corrupt(
+    layout: Layout, record: bytes, error: str
 ) -> None:
-    layout.installed_agent.write_text("[" * 100_000)
+    layout.installed_agent.write_bytes(record)
 
-    assert installed_agent(layout) is None
+    found = installed_agent(layout)
+
+    assert isinstance(found, UnreadableAgentRecord)
+    assert found.error.startswith(f"{layout.installed_agent} is corrupt ({error}")
 
 
 def test_a_record_from_the_new_agent_verifies_it_and_the_update_line_says_so(
@@ -165,7 +180,7 @@ def test_a_record_from_the_new_agent_verifies_it_and_the_update_line_says_so(
     assert agent_line(out) == "  agent         updated and verified: the new capture agent records"
     assert agent_built_from(layout.capture_agent_app) == NEWER
     found = installed_agent(layout)
-    assert found is not None and found.built_from == NEWER
+    assert isinstance(found, InstalledAgent) and found.built_from == NEWER
     assert installs(host) == [str(layout.agent_app(layout.versions / NEW))]
     assert host.notifications == []
     (entry,) = log_lines(layout)
@@ -198,7 +213,7 @@ def test_a_failed_copy_of_the_installed_app_leaves_it_running_and_the_old_copy_a
     old_folder = layout.versions / OLD
     lay_out_agent(layout.agent_app(old_folder), OLDEST)
     layout.agent_commit(old_folder).write_text(f"{OLDEST}\n")
-    unreadable = layout.capture_agent_app / "Contents" / "Resources" / "locked"
+    unreadable = layout.capture_agent_app / "Contents" / "Frameworks" / "locked"
     unreadable.parent.mkdir(parents=True)
     unreadable.write_text("x")
     unreadable.chmod(0)
@@ -218,9 +233,9 @@ def test_a_failed_copy_of_the_installed_app_leaves_it_running_and_the_old_copy_a
     (updated,) = log_lines(layout)
     assert (updated["action"], updated["agent"]) == ("updated", "not swapped")
     found = installed_agent(layout)
-    assert found is not None and found.built_from == OLDER
+    assert isinstance(found, InstalledAgent) and found.built_from == OLDER
     assert agent_built_from(layout.agent_app(old_folder)) == OLDEST
-    assert not (layout.agent_app(old_folder) / "Contents" / "Resources").exists()
+    assert not (layout.agent_app(old_folder) / "Contents" / "Frameworks").exists()
     assert layout.agent_commit(old_folder).read_text() == f"{OLDEST}\n"
     assert sorted(path.name for path in old_folder.iterdir() if "Agent" in path.name) == [
         layout.agent_app(old_folder).name
@@ -244,7 +259,7 @@ def test_an_installed_agent_that_cannot_be_unregistered_is_left_running_and_not_
     ]
     assert agent_built_from(layout.capture_agent_app) == OLDER
     found = installed_agent(layout)
-    assert found is not None and found.built_from == OLDER
+    assert isinstance(found, InstalledAgent) and found.built_from == OLDER
     assert host.notifications == []
 
 
@@ -272,14 +287,12 @@ def test_the_wait_ends_the_moment_a_record_arrives(
     active(aw)
     host = agent_update(layout, stays_silent)
     later = records(spool(layout), clock.now)
-    sleep = clock.sleep
 
-    def sleep_then_record(seconds: float) -> None:
-        sleep(seconds)
+    def record_on_third_sleep() -> None:
         if clock.sleeps == 3:
             later(host)
 
-    clock.sleep = sleep_then_record  # type: ignore[method-assign]
+    clock.on_sleep = record_on_third_sleep
 
     code, out, err = run(stable_code(layout), "update", host=host)
 
@@ -334,7 +347,7 @@ def test_a_record_written_while_launchd_is_still_checking_the_agent_verifies_it(
     assert code == 0, err
     assert agent_line(out) == "  agent         updated and verified: the new capture agent records"
     found = installed_agent(layout)
-    assert found is not None and found.installed_at == START
+    assert isinstance(found, InstalledAgent) and found.installed_at == START
 
 
 def test_the_check_reads_the_stable_spool_whatever_the_shell_sets(
@@ -416,6 +429,29 @@ def test_a_silent_agent_after_a_schema_migration_is_not_verified_rather_than_put
     assert host.notifications == []
 
 
+def test_a_silent_agent_with_an_unreadable_spool_is_not_verified_rather_than_put_back(
+    run: RunCli, layout: Layout, clock: Clock, aw: FakeAW
+) -> None:
+    active(aw)
+
+    def breaks_the_spool(_: FakeHost) -> None:
+        (default_spool_path(layout.database) / OPEN_FILE).mkdir(parents=True)
+
+    host = agent_update(layout, breaks_the_spool)
+
+    code, out, err = run(stable_code(layout), "update", host=host)
+
+    assert code == 0, err
+    line = agent_line(out)
+    assert line.startswith(
+        f"  agent         installed, not verified: the new capture agent recorded nothing in"
+        f" {AGENT_ACTIVE_SECONDS:g}s while you were active, but the spool could not be read ("
+    )
+    assert line.endswith("), so only the database was checked")
+    assert agent_built_from(layout.capture_agent_app) == NEWER
+    assert host.notifications == []
+
+
 def test_an_unreachable_activitywatch_ends_the_wait_installed_not_verified(
     run: RunCli, layout: Layout, clock: Clock
 ) -> None:
@@ -472,11 +508,12 @@ def test_a_silent_agent_while_active_falls_back_to_the_old_app_and_keeps_the_new
     assert agent_built_from(layout.agent_app(new_folder)) == OLDER
     assert layout.agent_commit(new_folder).read_text() == f"{OLDER}\n"
     found = installed_agent(layout)
-    assert found is not None and found.built_from == OLDER
+    assert isinstance(found, InstalledAgent) and found.built_from == OLDER
     assert installs(host) == [
         str(layout.agent_app(layout.versions / NEW)),
         str(layout.agent_app(layout.versions / OLD)),
     ]
+    assert host.screen_recording_requests == [str(layout.capture_agent_app)]
     assert host.notifications == [
         f"The capture agent from {NEW} fell back to {OLD}'s: {SILENT}. Its build is kept at {kept}."
     ]
@@ -489,6 +526,22 @@ def test_a_silent_agent_while_active_falls_back_to_the_old_app_and_keeps_the_new
     }
     assert (updated["action"], updated["agent"]) == ("updated", "fell back")
     assert AGENT_ACTIVE_SECONDS <= clock.elapsed < AGENT_ACTIVE_SECONDS + 5
+
+
+def test_an_old_agent_built_before_apps_carried_the_install_script_is_put_back_with_the_new_ones(
+    run: RunCli, layout: Layout, clock: Clock, aw: FakeAW
+) -> None:
+    active(aw)
+    (layout.capture_agent_app / AGENT_INSTALL_SCRIPT).unlink()
+    host = agent_update(layout, stays_silent)
+
+    code, out, err = run(stable_code(layout), "update", host=host)
+
+    assert code == AGENT_FELL_BACK_EXIT_CODE, err
+    assert agent_line(out) == f"  agent         fell back to {OLD}'s capture agent: {SILENT}"
+    assert not [line for line in out if "warning" in line]
+    assert agent_built_from(layout.capture_agent_app) == OLDER
+    assert not (layout.capture_agent_app / AGENT_INSTALL_SCRIPT).exists()
 
 
 def test_idle_time_does_not_count_toward_the_wait(

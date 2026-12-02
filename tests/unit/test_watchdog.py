@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import fcntl
 import json
 import plistlib
 import sqlite3
 from collections.abc import Iterable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from cli_output import STATUS, UNREACHABLE_AW, RunCli, section
@@ -24,11 +24,13 @@ from computer_history.stable import ACTIVITYWATCH_AT_LOGIN, WATCHDOG, stable_lay
 from computer_history.store import DATABASE_NAME
 from computer_history.watchdog import (
     REOPEN_LIMIT,
+    Check,
+    Finding,
+    Reason,
+    Verdict,
+    WatchdogFile,
     WatchdogState,
-    read_state_or_fresh,
     read_thresholds,
-    watchdog_lock_path,
-    watchdog_state_path,
 )
 
 COMMIT = "b" * 40
@@ -49,10 +51,17 @@ class WatchedAW(FakeAW):
         super().__init__(buckets)
         self.missing: set[str] = set()
 
-    def get_events(self, bucket_id: str, **query: object) -> list[dict[str, object]]:
+    def get_events(
+        self,
+        bucket_id: str,
+        *,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        limit: int = -1,
+    ) -> list[dict[str, Any]]:
         if bucket_id in self.missing:
             raise AWError(f"ActivityWatch answered 404 for {bucket_id}")
-        return super().get_events(bucket_id, **query)  # type: ignore[arg-type]
+        return super().get_events(bucket_id, start=start, end=end, limit=limit)
 
 
 class Mac:
@@ -333,12 +342,34 @@ def test_a_config_or_state_nested_past_the_parser_limit_is_unreadable_not_a_cras
     state.write_text("[" * 100_000)
 
     thresholds = read_thresholds(config)
-    fresh, problem = read_state_or_fresh(state)
+    fresh, problem = WatchdogFile(state).read()
 
     assert thresholds.silent_after == read_thresholds(tmp_path / "missing.json").silent_after
     [found] = thresholds.problems
     assert found.startswith(f"cannot read {config}: ") and found.endswith("using the defaults")
     assert fresh == WatchdogState() and problem is not None
+
+
+def test_the_state_file_reads_back_what_a_run_wrote_and_starts_fresh_when_missing(
+    tmp_path: Path,
+) -> None:
+    watchdog = WatchdogFile.beside(tmp_path / DATABASE_NAME)
+    assert watchdog.read() == (WatchdogState(), None)
+
+    ran_at = datetime(2026, 11, 17, 10, 0, tzinfo=UTC)
+    found = Finding(Check.CAPTURE_AGENT, Verdict.PROBLEM, Reason.SILENT, ran_at, "quiet")
+    state = WatchdogState(
+        ran_at=ran_at,
+        watching_since=ran_at - timedelta(hours=1),
+        findings=(found,),
+        notified={Check.CAPTURE_AGENT: ran_at},
+        reopened=(ran_at,),
+        logged={"error: x": ran_at},
+        errors=("x",),
+    )
+    watchdog.write(state)
+
+    assert watchdog.read() == (state, None)
 
 
 def test_a_notification_that_fails_to_post_is_tried_again_next_run(mac: Mac) -> None:
@@ -363,7 +394,7 @@ def test_status_shows_the_stable_watchdogs_findings(
     stable = installed_package(stable_layout().link.resolve().parents[1])
     _, out, _ = run(checkout, *STATUS, host=host)
     assert section(out, "Stable watchdog:") == [
-        f"  last run       none yet (no state at {watchdog_state_path(live / DATABASE_NAME)})"
+        f"  last run       none yet (no state at {WatchdogFile.beside(live / DATABASE_NAME).path})"
     ]
 
     mac = on_the_clock(monkeypatch, Mac(live, run, stable, host))
@@ -432,7 +463,7 @@ def test_an_old_or_empty_bucket_beside_a_live_one_is_no_problem(mac: Mac) -> Non
     assert mac.host.notifications == []
 
 
-def test_failing_cycles_are_left_to_ingests_own_alert_and_never_notify_from_the_watchdog(
+def test_failing_cycles_show_the_backend_failing_but_never_notify_from_the_watchdog(
     mac: Mac,
 ) -> None:
     reason = "aw-window: ActivityWatch answered 500"
@@ -441,7 +472,7 @@ def test_failing_cycles_are_left_to_ingests_own_alert_and_never_notify_from_the_
 
     assert mac.notified == []
     assert mac.outputs[-1][4].startswith(
-        "  backend        ok: running, but its cycles fail (ingest alerts on that)"
+        "  backend        FAILING: running, but its cycles fail (ingest alerts on that)"
     )
     assert mac.outputs[-1][4].endswith(f" ({reason})")
 
@@ -495,15 +526,16 @@ def test_a_second_outage_after_a_clear_gets_its_own_notification(mac: Mac) -> No
 
 def test_a_run_that_cannot_take_the_lock_exits_quietly(mac: Mac) -> None:
     mac.run(minutes(0, 2))
-    saved = watchdog_state_path(mac.db).read_bytes()
+    watchdog = WatchdogFile.beside(mac.db)
+    saved = watchdog.path.read_bytes()
 
-    with watchdog_lock_path(mac.db).open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with watchdog.holding() as held:
+        assert held
         mac.minute = 3
         out = mac.watch()
 
     assert out[1:] == [] and mac.errors[-1] == ""
-    assert watchdog_state_path(mac.db).read_bytes() == saved
+    assert watchdog.path.read_bytes() == saved
     assert mac.watch()[1].startswith("Watchdog")
 
 

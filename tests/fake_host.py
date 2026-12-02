@@ -7,6 +7,7 @@ import shutil
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypedDict
 
 from spool_records import spool_line
 
@@ -27,13 +28,12 @@ from computer_history.stable import (
     BACKEND,
     PACKAGES_FILE_NAME,
     RELEASE_GATE,
-    STOPGAP_LABEL,
-    Layout,
 )
 
 FAKE_PYTHON = "python3.12"
 AGENT_TREE = "e" * 40
 AGENT_EXECUTABLE = Path("Contents") / "MacOS" / "ComputerHistoryAgent"
+AGENT_INSTALL_SCRIPT = Path("Contents") / "Resources" / "install-app.sh"
 MIGRATIONS = Path(computer_history.store.__file__).parent / "migrations"
 OFFLINE = "could not list main's newest commits from GitHub: offline"
 NOT_A_CHECKOUT = "could not read the checkout's HEAD: fatal: not a git repository"
@@ -48,13 +48,6 @@ def installed_package(venv: Path) -> Path:
     return venv / "lib" / FAKE_PYTHON / "site-packages" / "computer_history"
 
 
-def write_stopgap_plist(layout: Layout) -> Path:
-    plist = layout.launch_agents / f"{STOPGAP_LABEL}.plist"
-    plist.parent.mkdir(parents=True, exist_ok=True)
-    plist.write_bytes(plistlib.dumps({"Label": STOPGAP_LABEL}))
-    return plist
-
-
 def agent_built_from(app: Path) -> str | None:
     executable = app / AGENT_EXECUTABLE
     if not executable.is_file():
@@ -65,6 +58,8 @@ def agent_built_from(app: Path) -> str | None:
 def lay_out_agent(app: Path, commit: str) -> None:
     (app / AGENT_EXECUTABLE).parent.mkdir(parents=True)
     (app / AGENT_EXECUTABLE).write_text(f"agent built from {commit}\n")
+    (app / AGENT_INSTALL_SCRIPT).parent.mkdir(parents=True)
+    (app / AGENT_INSTALL_SCRIPT).write_text("#!/bin/sh\n")
 
 
 BackendStart = Callable[["FakeHost"], None]
@@ -128,6 +123,32 @@ def fails_to_register(error: str) -> AgentStart:
     return start
 
 
+class FakeHostOptions(TypedDict, total=False):
+    """FakeHost's keyword arguments, for helpers that pass them through."""
+
+    checks: Mapping[str, list[CheckRun]] | None
+    loaded: Iterable[str]
+    offline: bool
+    git: GitState | None
+    build_error: str | None
+    build_blocks_packages: bool
+    job_error: str | None
+    unload_lingers: int
+    busy_loads: int
+    backend_starts: Iterable[BackendStart]
+    activitywatch_running: bool
+    opening_starts_activitywatch: bool
+    notify_error: str | None
+    agent_trees: Mapping[str, str] | None
+    agent_tree_error: str | None
+    agent_toolchain_missing: str | None
+    agent_build_error: str | None
+    agent_build_interrupted: bool
+    agent_register_error: str | None
+    agent_unregister_errors: Iterable[str | None]
+    agent_starts: Iterable[AgentStart]
+
+
 class FakeHost:
     """A scripted host adapter: commits, check runs, git state, builds, launchd jobs and
     notifications. Booted-out jobs can linger loaded for a few lookups, and loads can fail busy.
@@ -184,6 +205,7 @@ class FakeHost:
         self.agent_register_error = agent_register_error
         self.agent_unregister_errors = list(agent_unregister_errors)
         self.agent_starts = list(agent_starts)
+        self.screen_recording_requests: list[str] = []
         self.calls: list[tuple[str, str]] = []
 
     def main_commits(self, limit: int) -> list[str]:
@@ -236,8 +258,12 @@ class FakeHost:
         if self.agent_build_interrupted:
             raise KeyboardInterrupt
 
-    def install_agent(self, app: Path, fixed: Path) -> datetime:
+    def install_agent(
+        self, app: Path, fixed: Path, *, script_from: Path, request_screen_recording: bool
+    ) -> datetime:
         self.calls.append(("install_agent", str(app)))
+        if not (script_from / AGENT_INSTALL_SCRIPT).is_file():
+            raise HostError(f"{script_from} carries no {AGENT_INSTALL_SCRIPT}")
         unregister_error = (
             self.agent_unregister_errors.pop(0) if self.agent_unregister_errors else None
         )
@@ -251,6 +277,8 @@ class FakeHost:
             raise HostError(self.agent_register_error)
         if self.agent_starts:
             self.agent_starts.pop(0)(self)
+        if request_screen_recording:
+            self.screen_recording_requests.append(str(fixed))
         return registered_at
 
     def job(self, label: str) -> JobState:

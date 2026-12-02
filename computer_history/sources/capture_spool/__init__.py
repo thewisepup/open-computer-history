@@ -2,9 +2,11 @@
 
     spool folder (paths.py: --spool-path, $COMPUTER_HISTORY_SPOOL, or beside the database)
           |
-      spool.py       finished *.jsonl files oldest first, removed once stored or set aside
-          |
-      record.py      one line -> a checked v1 record (InvalidRecord otherwise)
+      spool.py      finished *.jsonl files oldest first (never open.part, agent.lock or
+          |          last-finished), read with what tells the file apart, removed or set
+          |          aside into unreadable/ once stored, unless a later file took the name
+      record.py      one line -> a checked record of format v1 (InvalidRecord otherwise);
+          |          the kinds each stream takes, and the Mac's sleep and wake moments
           |
       adapter.py     CaptureSpool: ax-text and screenshot streams over the same files,
                      each file removed only once both streams stored it, its state

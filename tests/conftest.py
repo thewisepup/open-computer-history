@@ -10,7 +10,7 @@ from hypothesis import HealthCheck, settings
 
 from computer_history.cli import app as cli_app
 from computer_history.cli import update as cli_update
-from computer_history.host import NOTIFY_ENV_VAR
+from computer_history.host import GIT_LOCATION_VARS, NOTIFY_ENV_VAR
 from computer_history.logs import LOG_DIR_ENV_VAR, LOG_LEVEL_ENV_VAR
 from computer_history.logs import reset as reset_logging
 from computer_history.store import DB_ENV_VAR, connect
@@ -33,6 +33,21 @@ settings.register_profile(
     database=settings.get_profile("default").database,
 )
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "deterministic"))
+
+LOCAL_XDIST_WORKERS = 4
+
+
+def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
+    """Caps `-n auto` at LOCAL_XDIST_WORKERS unless CI is set."""
+    return None if os.environ.get("CI") else LOCAL_XDIST_WORKERS
+
+
+@pytest.fixture(autouse=True, scope="session")
+def no_git_location_env():
+    with pytest.MonkeyPatch.context() as patch:
+        for name in GIT_LOCATION_VARS:
+            patch.delenv(name, raising=False)
+        yield
 
 
 @pytest.fixture(autouse=True)

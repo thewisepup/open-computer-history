@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from computer_history.store import connect_immutable, supported_version
+from computer_history.store import connect_immutable, supported_version, swap_directory
 from computer_history.synthetic.build import DATABASE_NAME, MANIFEST_NAME, build_dataset
 from computer_history.synthetic.generate import DatasetInputs
 
@@ -80,18 +80,17 @@ def cached_dataset(
     staging = root / f".{key}.{uuid.uuid4().hex}.partial"
     try:
         build(inputs, staging)
-        placed = _place(staging, entry, root / f".{key}.{uuid.uuid4().hex}.damaged")
+        placed = _place(staging, entry)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     return CachedDataset(key, entry, built=placed)
 
 
-def _place(staging: Path, entry: Path, aside: Path) -> bool:
+def _place(staging: Path, entry: Path) -> bool:
     with _locked(entry.parent):
         if _complete(entry):
             return False
-        _discard(entry, aside)
-        staging.rename(entry)
+        swap_directory(staging, entry)
         return True
 
 
@@ -107,17 +106,6 @@ def _locked(folder: Path) -> Generator[None, None, None]:
 
 def _complete(entry: Path) -> bool:
     return (entry / DATABASE_NAME).is_file() and (entry / MANIFEST_NAME).is_file()
-
-
-def _discard(entry: Path, aside: Path) -> None:
-    try:
-        entry.rename(aside)
-    except FileNotFoundError:
-        return
-    if aside.is_dir() and not aside.is_symlink():
-        shutil.rmtree(aside, ignore_errors=True)
-    else:
-        aside.unlink(missing_ok=True)
 
 
 def open_cached(dataset: CachedDataset) -> sqlite3.Connection:

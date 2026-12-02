@@ -46,7 +46,7 @@ def test_an_empty_queue_says_so_and_mentions_nobody() -> None:
     body, comment = run([], INTRO)
 
     assert body.startswith(f"{INTRO}\n\n{waiting_on_you.HEADING}\n")
-    assert listed(body) == ["Nothing waits for your `one-way-ok`."]
+    assert listed(body) == ["Nothing waits for your merge."]
     assert comment == ""
 
 
@@ -68,7 +68,7 @@ def test_the_list_is_rewritten_in_place_and_the_rest_of_the_body_kept() -> None:
     assert second == first
     assert emptied.count(waiting_on_you.HEADING) == 1
     assert emptied.startswith(INTRO)
-    assert listed(emptied) == ["Nothing waits for your `one-way-ok`."]
+    assert listed(emptied) == ["Nothing waits for your merge."]
 
 
 def test_a_new_hold_call_mentions_brandon_once() -> None:
@@ -76,8 +76,7 @@ def test_a_new_hold_call_mentions_brandon_once() -> None:
     again, quiet = run([pr(12, box(call="hold"))], body)
 
     assert comment == (
-        "@thewisepup waiting on your `one-way-ok`:\n"
-        "- #12 (held) — Should the spool keep files a day?\n"
+        "@thewisepup waiting on your merge:\n- #12 (held) — Should the spool keep files a day?\n"
     )
     assert quiet == ""
     assert again == body

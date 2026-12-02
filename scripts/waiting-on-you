@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rewrite the digest issue's "Waiting on you" list and say whom to mention, as digest.yml runs it.
 
-Reads the open one-way pull requests without one-way-ok as JSON, one object per pull request
+Reads the open one-way pull requests as JSON, one object per pull request
 with number, body and since (when it last got door:one-way). Writes the issue's new body, one line
 per pull request: "#n — <Decide> — My call: approve|hold — waiting Nd". Writes a comment that
 mentions Brandon for a hold call or a wait over two days, once each per pull request while it
@@ -98,14 +98,14 @@ def queue(prs: list[dict[str, object]], body: str, now: datetime) -> tuple[str, 
             HEADING,
             "",
             START,
-            *(lines or ["Nothing waits for your `one-way-ok`."]),
+            *(lines or ["Nothing waits for your merge."]),
             END,
             f"<!-- waiting-on-you mentioned={marks} -->",
         ]
     )
     rest = SECTION.sub("\n\n", body).strip()
     new_body = f"{rest}\n\n{section}\n" if rest else f"{section}\n"
-    comment = "\n".join([f"{OWNER} waiting on your `one-way-ok`:", *news]) + "\n" if news else ""
+    comment = "\n".join([f"{OWNER} waiting on your merge:", *news]) + "\n" if news else ""
     return new_body, comment
 
 

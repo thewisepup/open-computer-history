@@ -41,7 +41,7 @@ jobs:
             '[.[] | select(.title == $title)] | sort_by(.state != "OPEN") | .[0] // empty | "\(.number) \(.state)"') || true
           if [ -z "${issue:-}" ]; then
             url=$(gh issue create --repo "$REPO" --title "$TITLE" \
-              --body "Once a day, the \`digest\` job in \`.github/workflows/digest.yml\` comments here every pull request that merged without \`one-way-ok\`, with the decision box line it merged with, and keeps the list below of one-way pull requests waiting for you.")
+              --body "Once a day, the \`digest\` job in \`.github/workflows/digest.yml\` comments here every pull request that auto-merged (merged without \`door:one-way\`), with the decision box line it merged with, and keeps the list below of one-way pull requests waiting for you.")
             issue=${url##*/}
           fi
           [[ "$issue" =~ ^[0-9]+$ ]] || { echo "unexpected issue number: $issue"; exit 1; }
@@ -62,7 +62,7 @@ jobs:
           mapfile -t lines < <(jq -r --arg since "$since" --arg until "$until" '
             .[]
             | select(.pull_request.merged_at > $since and .pull_request.merged_at <= $until)
-            | select([.labels[].name] | index("one-way-ok") | not)
+            | select([.labels[].name] | index("door:one-way") | not)
             | [
                 .number,
                 (.title | gsub("[\t\n\r`]"; " ") | gsub("@"; "@&#8203;")),
@@ -73,12 +73,12 @@ jobs:
               ]
             | "- #\(.[0]) \(.[1]) — `\(.[2])`"' "$RUNNER_TEMP/merged.json" | sort -t'#' -k2 -n)
           if [ "${#lines[@]}" -eq 0 ]; then
-            echo "nothing merged without one-way-ok between $since and $until"
+            echo "nothing merged without door:one-way between $since and $until"
             exit 0
           fi
           gh api -X PATCH "repos/$REPO/issues/$ISSUE" -f state=open > /dev/null
           {
-            echo "Merged between $since and $until without \`one-way-ok\`:"
+            echo "Auto-merged between $since and $until (no \`door:one-way\`):"
             echo
             printf '%s\n' "${lines[@]}"
             echo
@@ -91,7 +91,7 @@ jobs:
           ISSUE: ${{ steps.issue.outputs.number }}
         run: |
           gh api --paginate "repos/$REPO/issues?state=open&labels=door%3Aone-way&per_page=100" \
-            --jq '.[] | select(.pull_request) | select([.labels[].name] | index("one-way-ok") | not)
+            --jq '.[] | select(.pull_request)
               | {number, body, created_at}' | jq -s . > "$RUNNER_TEMP/open.json"
           : > "$RUNNER_TEMP/since"
           for n in $(jq -r '.[].number' "$RUNNER_TEMP/open.json"); do

@@ -43,6 +43,7 @@ class Fields(TypedDict, total=False):
     db: str
     aw_url: str
     commit: str
+    keychain_service: str
     unmet: list[str]
     failures: list[dict[str, object]]
     error: str

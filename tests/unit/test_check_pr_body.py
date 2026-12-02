@@ -73,7 +73,7 @@ ONE_WAY_BOX = """<!-- the template's note -->
 > - **My call:** approve — the tests cover every shape.
 > - **Undo:** revert; nothing is left behind.
 > - \u2705 the unit tests pass
-> - **Approve:** add `one-way-ok`
+> - **Approve:** merge it yourself
 """
 NO_BOX = (
     "the description must open with the decision box or the two-way line, "

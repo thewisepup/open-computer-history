@@ -134,8 +134,9 @@ per keep-after limit while its text is read. All on Brandon's Mac.
 - [ ] Spend cap: $20 a calendar month plus $2 a day, from the cost OpenRouter
       reports per call; a capped run stops cleanly, notifies once, and
       `status` shows spend today and this month.
-- [ ] Projects: new names create `proposed` rows; archived names resolve via
-      merge forwarding.
+- [ ] Projects: new names create `proposed` rows, at most 3 a run; names
+      resolve on the match key; a merged row forwards to its survivor; an
+      archived row gets the label and stays archived.
 - [ ] Work types: selected from active list only; unknown value rejected →
       NULL; confidence < threshold → NULL project.
 - [ ] Block assembly: merge same-label windows, split at any unlabelled
@@ -153,8 +154,10 @@ per keep-after limit while its text is read. All on Brandon's Mac.
 - [ ] Results visible without SQL: a `timeline` command and a classification
       section in `status`.
 - [x] POC (`history.py` / `history_mcp.py` and its tests) deleted on
-      2026-12-01; its `poc` CI job stays as a placeholder
-      (`docs/agents/checks.md`).
+      2026-12-01.
+- [ ] Its `poc` CI job removed too; until then it stays as a placeholder
+      ([#244](https://github.com/thewisepup/computer-history/issues/244),
+      `docs/agents/checks.md`).
 - [ ] A day of multi-source activity → labelled blocks within an hour;
       re-running the same range changes nothing.
 - [ ] Verification: a `verify-classification` skill whose feature map has

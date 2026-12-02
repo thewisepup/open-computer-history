@@ -16,6 +16,17 @@ class HostError(Exception):
     """A call to macOS or the network failed."""
 
 
+def check_keychain_names(service: str, account: str, doing: str) -> None:
+    """Raise a HostError when a Keychain service or account name is empty or holds a quote,
+    backslash or control character."""
+    for name in (service, account):
+        if not name or any(char in '"\\' or not char.isprintable() for char in name):
+            raise HostError(
+                f"could not {doing}: {name!r} is empty or holds a quote, backslash or control"
+                " character"
+            )
+
+
 class JobBusy(HostError):
     """launchd is still busy with the job, as right after a boot-out."""
 
@@ -109,4 +120,18 @@ class Host(Protocol):
 
     def notify(self, message: str) -> None:
         """Post a user notification under the app's one title."""
+        ...
+
+    def keychain_password(self, service: str, account: str) -> str | None:
+        """The generic password stored in the login Keychain under this service and account, or
+        None when there is none."""
+        ...
+
+    def has_keychain_password(self, service: str, account: str) -> bool:
+        """Whether the login Keychain holds a generic password under this service and account,
+        found without reading the password."""
+        ...
+
+    def set_keychain_password(self, service: str, account: str, password: str) -> None:
+        """Store a generic password in the login Keychain, replacing any stored before."""
         ...

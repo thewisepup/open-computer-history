@@ -36,7 +36,7 @@ A one-way door gets the box, with every item in this order:
 > - **Undo:** <what reverting costs, and anything it leaves behind>
 > - ✅ <each thing a test or command run for this change proves>
 > - ❌ <each thing nothing proves: the [Gap]s>
-> - **Approve:** add `one-way-ok`
+> - **Approve:** merge it yourself
 ```
 
 - The header names the trigger. When an escape hatch made it one-way, it
@@ -63,7 +63,7 @@ Illustrative, for #240 (never reuse a spool file name):
 > - **Undo:** revert and update; any file deleted wrongly in between is gone for good.
 > - ✅ 270 Swift tests and 26 end-to-end tests pass; both new tests failed without the fix.
 > - ❌ The TLA+ model of the handoff changed and hasn't been checked (`formal/check.sh`).
-> - **Approve:** add `one-way-ok`
+> - **Approve:** merge it yourself
 ```
 
 ## The shape

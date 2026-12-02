@@ -52,7 +52,9 @@ from computer_history.stable import (
     version_name,
 )
 from computer_history.status import (
+    ApiKeyState,
     CaptureGaps,
+    ClassificationDetails,
     InstallDetails,
     JudgedElsewhere,
     SavedWatchdog,
@@ -93,6 +95,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             layout=stable_layout(),
             stable_watchdog=WatchdogFile.beside(default_db_path(Profile.STABLE)),
             spool=spool_path,
+            profile=args.profile,
             now=now,
             hostname=gethostname(),
             day_start=local_midnight(now),
@@ -104,6 +107,8 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(json.dumps(document, indent=2, ensure_ascii=False))
         return _exit_code(store, report.store)
     code = _print_store(store, report, args.aw_url, spool_path, now)
+    print()
+    _print_classification(report.classification)
     print()
     _print_backups(report.backups, report.backups_overdue, now)
     print()
@@ -168,6 +173,17 @@ def _activitywatch(
         return banner, f"ActivityWatch: {aw_url}"
     names = ", ".join(streams or []) or "none of window/AFK/web"
     return None, f"ActivityWatch: {aw_url} (sources: {names})"
+
+
+def _print_classification(details: ClassificationDetails) -> None:
+    print("Classification:")
+    match details.api_key:
+        case ApiKeyState.UNREADABLE:
+            print(f"  api key       cannot be read: {details.api_key_error}")
+        case ApiKeyState.SET:
+            print(f'  api key       set (Keychain entry "{details.keychain_service}")')
+        case ApiKeyState.UNSET:
+            print("  off: no API key, run `classifier set-key`")
 
 
 def _print_install(install: InstallDetails, profile: Profile, now: datetime) -> None:

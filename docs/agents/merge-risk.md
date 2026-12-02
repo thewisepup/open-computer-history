@@ -44,7 +44,10 @@ the box's header names which one and what was unsure:
 | Door | Blast | What happens |
 |---|---|---|
 | two-way | any | auto-merges on green CI, with a line in the daily digest |
-| one-way | any | waits for Brandon's `one-way-ok` label, listed in the digest's "Waiting on you" |
+| one-way | any | labelled `door:one-way`, auto-merge kept off; Brandon merges it himself, listed in the digest's "Waiting on you" |
+
+Brandon approves a one-way pull request by merging it, with the merge button
+or `gh pr merge`, after reading its decision box. Nothing else approves it.
 
 ## How a pull request is judged
 
@@ -92,39 +95,37 @@ becomes one-way when `main` moved code into a one-way path, when the
 resolution adapts to a one-way change on `main`, when the resolution writes
 lines neither side had, or when `main`'s rule list grew.
 
-## The labels and what holds a pull request
+## The label and what keeps a pull request from auto-merging
 
 - `door:one-way`: added by the `door` check (`docs/agents/checks.md`) when
-  the floor matches, or by the classifier. Automation never removes it.
-- `one-way-ok`: added by Brandon alone, after reading. When he adds it,
-  `door` records a fingerprint of the pull request's own change (the
-  `git patch-id` of its diff against `main`, without context lines) in a
-  comment; when anyone else's account adds it, `door` removes it. On every
-  later run, `door` removes `one-way-ok` when the change no longer matches
-  the newest fingerprint, or none was recorded: a push that changes what the
-  pull request does needs a fresh read. A merge of `main`, even one that
-  touches lines near the change, or a force-push of the same change, keeps
-  it. Only a bot comment that is exactly the record counts, so a comment
-  quoting one (test output in a conflict fixer's comment) doesn't.
-- Agents never add `one-way-ok`. Brandon's global hook,
-  `~/.claude/hooks/guard-main.py`, blocks `gh pr edit --add-label one-way-ok`
-  and the `gh api` call that posts that label. It guards against accidents
-  and is not a security boundary: agents act through Brandon's own `gh`
-  login, so GitHub can't tell whose hand added the label.
+  the floor matches, by the classifier, or after a conflict fix that turned
+  the door one-way. Automation never removes it, so a pull request that was
+  one-way once stays one-way.
+- On a pull request that is one-way or carries the label, `door` turns
+  auto-merge off before it reports, and again whenever anyone turns it on:
+  no agent, routine or fixer can re-arm it. It then posts one comment, kept
+  up to date: "One-way door: auto-merge is off. Brandon merges this himself
+  after reading the decision box", with the rules that matched.
+- `door` passes on a one-way pull request. It fails only when it can't do
+  its job (it can't judge the diff, label, or turn auto-merge off), so a
+  pull request is never merged unjudged.
+- Agents never turn auto-merge on for a pull request labelled
+  `door:one-way`, and never merge one themselves.
 
-While a pull request carries `door:one-way`, `door` fails until it also
-carries `one-way-ok` and its description opens with the decision box, with
+A one-way pull request's description should open with the decision box, with
 a trigger in the header and Decide, Why you should care, If wrong, My call
-and Undo in that order. My call is approve or hold, then a reason. A value
-that is only a placeholder (TBD, N/A, None, a `<hint>`, in bold or backticks
-or not) counts as empty; a sentence that starts with "None of" is real
-content.
+and Undo in that order. My call is approve or hold, then a reason. `door`
+doesn't fail for a gap; it lists what the box is missing in its comment. A
+value that is only a placeholder (TBD, N/A, None, a `<hint>`, in bold or
+backticks or not) counts as empty; a sentence that starts with "None of" is
+real content.
 
 ## Running it yourself
 
 ```bash
 scripts/merge-risk judge                       # origin/main...HEAD, rules from origin/main
 scripts/merge-risk judge --base main --head my-branch
+scripts/merge-risk notice --labels-file labels.txt --body-file body.md   # door's comment, empty if two-way
 ```
 
 Illustrative output for a branch that edits the spool's deleting code and

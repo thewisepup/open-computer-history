@@ -432,6 +432,9 @@ Screenshots:
 Rows:
   ...
 
+Classification:
+  off: no API key, run `classifier set-key`
+
 Backups:
   latest        2026-11-20, taken 2026-11-20 08:14 (11h 13m ago), 18.8 MB
   daily         7 kept (the newest 7), oldest 2026-11-14
@@ -462,7 +465,9 @@ Stable watchdog:
 ```
 
 Read-only: it never creates, migrates or writes, never changes the spool, and
-never notifies. Everything down to `Backups:` is the given database's own; the
+never notifies. Everything down to `Backups:` is the given database's own, and
+`Classification:` checks this profile's Keychain entry for the OpenRouter key
+without reading the key; the
 three `Stable` sections describe the stable install whichever profile runs.
 `Watchdog checks` are the watchdog's findings, judged now by its thresholds,
 in the same words as `Stable watchdog`. Gaps are unobserved time, never assumed
@@ -677,6 +682,30 @@ The target is refused inside the live folder from any profile. `--force`
 refuses while another process has the target open. It copies the database
 only, so screenshot paths in the copy point at files dev doesn't have, and it
 never migrates: `ingest` does.
+
+## classifier set-key — the OpenRouter API key
+
+```bash
+computer-history classifier set-key   # asks for the key; typing is hidden
+computer-history status               # Classification: api key set
+```
+
+```
+$ computer-history classifier set-key
+Profile dev (branch 281-model-client-seam at 1a2b3c4)
+OpenRouter API key (typing is hidden):
+Stored the OpenRouter API key in the Keychain entry "ComputerHistory-dev OpenRouter API key".
+$ computer-history classifier set-key
+Profile dev (branch 281-model-client-seam at 1a2b3c4)
+OpenRouter API key (typing is hidden):
+classifier set-key failed: no key given, nothing stored
+```
+
+The key goes into the login Keychain, never a file, the database or a log:
+dev's entry is `ComputerHistory-dev OpenRouter API key`, stable's
+`ComputerHistory OpenRouter API key`, so each profile can carry its own key
+and spending limit. Running it again replaces the key. With no key,
+classification is off and `status` says so.
 
 ## logs — what the commands did
 

@@ -1,0 +1,14 @@
+# The spool handoff: the files formal/spool/SpoolHandoff.tla models.
+# A pull request that changes one needs a [Gap] call-out naming the spool
+# handoff or TLA+, since formal/check.sh runs by hand only. scripts/check-pr-body
+# enforces it, and .claude/skills/verify-spool-handoff maps each file to its
+# model action. Globs as in docs/agents/merge-risk-paths.txt: "*" stays inside
+# one folder, "**" crosses folders.
+
+capture-agent/Sources/CaptureAgent/SpoolWriter.swift
+computer_history/sources/capture_spool/spool.py
+computer_history/sources/capture_spool/adapter.py
+computer_history/sources/commit.py
+computer_history/store/observations.py
+computer_history/sources/runner.py
+computer_history/cli/ingest.py

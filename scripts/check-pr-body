@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Check a pull request description, read on stdin, against docs/agents/pull-requests.md.
+
+Prints one line per problem and exits 1 when there is any. With --paths-file, it also checks
+the changed files: the spool handoff needs a [Gap] call-out, and a workflow or git hook change
+needs docs/agents/checks.md, unless --labels-file holds checks-doc-unchanged.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import importlib.util
+import re
+import sys
+from pathlib import Path
+from types import ModuleType
+
+REPO = Path(__file__).resolve().parents[1]
+PR_DOC = "docs/agents/pull-requests.md"
+HANDOFF_PATHS = "formal/handoff-paths.txt"
+CHECKS_DOC = "docs/agents/checks.md"
+CHECKS_DOC_LABEL = "checks-doc-unchanged"
+CHECKS_DOC_FOLDERS = (".github/workflows/", ".githooks/")
+WHY = "Why you should care"
+CALL_OUTS = "Call-outs"
+PLAIN_SECTIONS = 5
+SHAPE_ITEM = re.compile(r"^\d+\. \*\*(.+?)\*\*", re.MULTILINE)
+DOOR_LINE = re.compile(r"`(Door: [^`]+)`")
+DOOR_FIELD = re.compile(r"(\w+): ([^(]+?) \(")
+NAMED = re.compile(r"^## (.+?)[ \t]*$|^(?:<details>)?\s*<summary>(.+?)</summary>", re.MULTILINE)
+HEADING = re.compile(r"^## ", re.MULTILINE)
+NOT_PROSE = re.compile(r"<!--.*?-->|<details>.*?</details>|```.*?```|`[^`\n]*`", re.DOTALL)
+PREFIX = re.compile(r"\bM\d+\b|\b[Tt]icket \d+\b")
+HANDOFF_GAP = re.compile(r"\[Gap\].*(spool[- ]handoff|TLA\+)", re.IGNORECASE)
+
+
+def load_merge_risk() -> ModuleType:
+    loader = importlib.machinery.SourceFileLoader("merge_risk", str(REPO / "scripts/merge-risk"))
+    spec = importlib.util.spec_from_loader("merge_risk", loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["merge_risk"] = module
+    loader.exec_module(module)
+    return module
+
+
+def shape(doc: str) -> list[str]:
+    """The section names docs/agents/pull-requests.md requires, in order."""
+    return SHAPE_ITEM.findall(doc[doc.index("## The shape") :])
+
+
+def named(body: str) -> list[str]:
+    """The sections a description names, as `## headings` or collapsed `<summary>` lines."""
+    return [heading or summary for heading, summary in NAMED.findall(body)]
+
+
+def section(body: str, name: str) -> str:
+    heading = re.search(rf"^## {re.escape(name)}[ \t]*$", body, re.MULTILINE)
+    if heading is None:
+        return ""
+    rest = body[heading.end() :]
+    end = HEADING.search(rest)
+    return rest[: end.start()] if end else rest
+
+
+def door_problems(doc: str, why: str) -> list[str]:
+    line = DOOR_LINE.search(doc)
+    assert line is not None, f"{PR_DOC} lost its `Door: ...` line"
+    problems: list[str] = []
+    for field, choices in DOOR_FIELD.findall(line.group(1)):
+        options = [c.strip() for c in choices.split("|")]
+        filled = rf"\b{field}: (?:{'|'.join(map(re.escape, options))})\b(?!\s*\|)"
+        if not re.search(filled, why):
+            problems.append(f"'## {WHY}' has no '{field}: {' | '.join(options)}' with one picked")
+    return problems
+
+
+def handoff_globs(text: str) -> list[re.Pattern[str]]:
+    globs = [line.partition("#")[0].strip() for line in text.splitlines()]
+    return [load_merge_risk().compile_glob(glob) for glob in globs if glob]
+
+
+def path_problems(body: str, paths: list[str], labels: set[str]) -> list[str]:
+    problems: list[str] = []
+    globs = handoff_globs((REPO / HANDOFF_PATHS).read_text(encoding="utf-8"))
+    handoff = [p for p in paths if any(glob.match(p) for glob in globs)]
+    if handoff and not HANDOFF_GAP.search(section(body, CALL_OUTS)):
+        problems.append(
+            f"'## {CALL_OUTS}' needs a [Gap] item naming the spool handoff or TLA+, since these "
+            f"files are in {HANDOFF_PATHS}: {', '.join(handoff)}"
+        )
+    hooks = [p for p in paths if p.startswith(CHECKS_DOC_FOLDERS)]
+    if hooks and CHECKS_DOC not in paths and CHECKS_DOC_LABEL not in labels:
+        problems.append(
+            f"{', '.join(hooks)} changed without {CHECKS_DOC} (H5); update it, "
+            f"or add the {CHECKS_DOC_LABEL} label when nothing it says changed"
+        )
+    return problems
+
+
+def check(body: str, paths: list[str] | None, labels: set[str]) -> list[str]:
+    """What is wrong with the description; paths None skips the changed-file rules."""
+    body = body.replace("\r\n", "\n")
+    doc = (REPO / PR_DOC).read_text(encoding="utf-8")
+    sections = shape(doc)
+    present = named(body)
+    problems = [f"missing section '{name}'" for name in sections if name not in present]
+    problems += door_problems(doc, section(body, WHY))
+    for name in sections[:PLAIN_SECTIONS]:
+        prose = NOT_PROSE.sub("", section(body, name))
+        problems += [
+            f"'## {name}' names a milestone or ticket ({found}); move it to Notes"
+            for found in dict.fromkeys(PREFIX.findall(prose))
+        ]
+    if paths is not None:
+        problems += path_problems(body, paths, labels)
+    return problems
+
+
+def lines(path: Path) -> list[str]:
+    return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
+    parser.add_argument("--paths-file", type=Path, help="the changed paths, one per line")
+    parser.add_argument("--labels-file", type=Path, help="the labels, one per line")
+    args = parser.parse_args()
+
+    paths = lines(args.paths_file) if args.paths_file else None
+    labels = set(lines(args.labels_file)) if args.labels_file else set()
+    if paths is None:
+        print("check-pr-body: no changed paths, so only the shape is checked", file=sys.stderr)
+    problems = check(sys.stdin.read(), paths, labels)
+    for problem in problems:
+        print(problem)
+    if not problems:
+        print("check-pr-body: the description has the shape")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

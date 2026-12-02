@@ -27,6 +27,7 @@ jobs:
             scripts/check-pr-body
             scripts/merge-risk
             scripts/pr-files
+            scripts/script_import.py
           sparse-checkout-cone-mode: false
       - name: Check the description against docs/agents/pull-requests.md
         env:

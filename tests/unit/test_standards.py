@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.scripts import load_script
+from scripts.script_import import import_script
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "computer_history"
@@ -337,7 +337,7 @@ TEMPLATE_EVIDENCE = {
 }
 PR_DOC = REPO / "docs" / "agents" / "pull-requests.md"
 PR_TEMPLATE = REPO / ".github" / "pull_request_template.md"
-check_pr_body = load_script("check-pr-body")
+check_pr_body = import_script("check-pr-body")
 
 
 def test_the_pull_request_template_has_every_section_of_the_shape() -> None:

@@ -5,7 +5,7 @@ earliest stage it fits; move it later when it outgrows that stage.
 
 | Stage | Runs | Budget | Holds |
 |---|---|---|---|
-| Pre-commit hook (`.githooks/pre-commit`) | on every commit, on your machine | seconds; nothing enforces it. A slow unit test is made faster; a test that builds a dataset goes in `tests/data/` | gitleaks on the staged changes, ruff check and format, `pytest -n auto tests/unit` (four workers off CI, capped in `tests/conftest.py`), pyright. It refuses to run while `core.hooksPath` is absolute. Beside it, `.githooks/commit-msg` refuses a ticket or milestone prefix on the subject, and `.githooks/pre-push` refuses to push a branch that lacks `origin/main` as last fetched (it never fetches; a clone without `origin/main` pushes with a warning) |
+| Pre-commit hook (`.githooks/pre-commit`) | on every commit, on your machine | seconds; nothing enforces it. A slow unit test is made faster; a test that builds a dataset goes in `tests/data/` | gitleaks on the staged changes, ruff check and format, `pytest -n auto tests/unit` (four workers off CI, capped in `tests/conftest.py`), pyright. It refuses to run while `core.hooksPath` is absolute. Beside it, `.githooks/commit-msg` refuses a ticket or milestone prefix on the subject, and `.githooks/pre-push` refuses to push a branch behind `origin/main` |
 | Pull request CI (`.github/workflows/ci.yml`) | on every pull request and push to `main` | about 20 min per job | `lint`: ruff check and ruff format --check. `unit`: `pytest -n auto tests/unit`, with its temporary files on tmpfs (`/dev/shm`). `data`: `pytest -n auto --dist worksteal tests/data`, one pytest-xdist worker per core. `poc`: a placeholder that only reports success, since the POC is deleted (see below the table). `secrets`: gitleaks on the history. `typecheck`: pyright (`computer_history` strict, `tests` standard). `changes`: decides which of the others a pull request's diff reaches (see below). `macos-capture-agent-tests`: the Swift tests and a release build of the app bundle, signed ad hoc. `macos-capture-agent-e2e`: the end-to-end check through the real agent |
 
 `main` requires `lint`, `unit`, `data`, `secrets`, `macos-capture-agent-tests` and `macos-capture-agent-e2e` to pass before a merge.
@@ -70,24 +70,12 @@ label added or removed. What it holds and why is in
 
 `.github/workflows/pr-body.yml` runs one job, `pr-body`, on every pull
 request event that can change its answer: opened, pushed to, reopened,
-edited, and a label added or removed. It reads the description and labels
-from the API into files, never into the shell, lists the changed paths with
-`scripts/pr-files`, and runs `scripts/check-pr-body`, which fails, one line
-per problem, when:
-
-- a section of the shape in `docs/agents/pull-requests.md` is missing, or
-  the Why section lacks a Door and Blast line with one value picked for each;
-- one of the top five sections names a milestone or ticket (`M4`,
-  `ticket 3`) outside code and collapsed evidence;
-- a changed file matches `formal/handoff-paths.txt` and Call-outs has no
-  `[Gap]` naming the spool handoff or TLA+;
-- a file under `.github/workflows/` or `.githooks/` changed without this doc
-  (H5), unless the pull request carries the `checks-doc-unchanged` label.
-
-When the paths can't be listed, it checks the description alone. It runs
-its own workflow, like `door`, so a description edit doesn't rerun or cancel
-CI. Its token only reads. `scripts/check-pr-body --paths-file <file>
---labels-file <file> < body.md` runs it locally.
+edited, and a label added or removed. It runs `scripts/check-pr-body` on the
+description, the labels and the paths from `scripts/pr-files`; the script's
+docstring and its messages are the rules. A workflow or hook change that
+leaves this doc true takes the `checks-doc-unchanged` label. It runs in its
+own workflow, like `door`, so a description edit doesn't rerun or cancel CI,
+and its token only reads.
 
 ## The auto-merge digest
 

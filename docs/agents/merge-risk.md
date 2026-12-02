@@ -65,16 +65,32 @@ becomes one-way when `main` moved code into a one-way path, when the
 resolution adapts to a one-way change on `main`, when the resolution writes
 lines neither side had, or when `main`'s rule list grew.
 
-## The labels
+Moving a file away counts as deleting it, so moving a test out of
+`tests/` (or within it) is one-way like deleting it.
+
+## The labels and what holds a pull request
 
 - `door:one-way`: added by the `door` check (`docs/agents/checks.md`) when
   the path floor matches, or by the classifier. Automation never removes it.
-- `one-way-ok`: added by Brandon alone, after reading. Agents never add it;
-  a guard hook blocks it, as a guard against accidents, not a security
-  boundary.
+- `one-way-ok`: added by Brandon alone, after reading. When he adds it,
+  `door` records a fingerprint of the pull request's own change (the
+  `git patch-id` of its diff against `main`) in a comment. On every later
+  run, `door` removes `one-way-ok` when the change no longer matches the
+  newest fingerprint, or none was recorded: a push that changes what the
+  pull request does needs a fresh read. A merge of `main`, or a force-push
+  of the same change, keeps it.
+- Agents never add `one-way-ok`. Brandon's global hook,
+  `~/.claude/hooks/guard-main.py`, blocks `gh pr edit --add-label one-way-ok`
+  and the `gh api` call that posts that label. It guards against accidents
+  and is not a security boundary: agents act through Brandon's own `gh`
+  login, so GitHub can't tell whose hand added the label.
 
 While a pull request carries `door:one-way`, `door` fails until it also
-carries `one-way-ok` and its Risk section is filled in.
+carries `one-way-ok` and its Risk section has every item from the pull
+request template filled in (`docs/agents/pull-requests.md`). "Not proven"
+and "Merge-conflict resolution" may say None; the others may not, and a
+placeholder (TBD, N/A, an empty value, None in bold or backticks) counts as
+empty.
 
 ## Running it yourself
 

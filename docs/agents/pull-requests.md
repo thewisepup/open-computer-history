@@ -56,8 +56,8 @@ has not seen the work.
    - **Merge-conflict resolution**: "None", or a plain-words account of each
      conflict resolved and how, quoting the conflict fixer's comment.
 
-   `door`, the check in `docs/agents/checks.md`, fails a one-way pull request
-   whose Risk section is missing or says None.
+   What the `door` check requires of this section is in
+   `docs/agents/merge-risk.md`.
 5. **Testing**: what was run and the verdict, in 2 to 4 bullets. For example,
    "CI green (9/9)" or "ran install, update and a forced fallback against an
    isolated run; the fallback restored the backup". Then the evidence,

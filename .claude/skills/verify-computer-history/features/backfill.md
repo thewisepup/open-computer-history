@@ -10,6 +10,7 @@ nothing.
 - `backfill-run` the import stores history and sets ingest progress.
 - `backfill-rerun` a second run inserts 0.
 - `backfill-start` `--start` overrides where the plan begins.
+- `backfill-outdated` `--dry-run` refuses an outdated schema rather than migrating it.
 
 ## How to get to it (user POV)
 
@@ -43,12 +44,13 @@ Preconditions:
   Each range begins at yesterday `00:00` and runs `up to its settled-until time`;
   `aw-afk` and `aw-window` each add
   `warning: aw-watcher-..._<host> has events before <yesterday> 00:00 ...; they are NOT included and progress will not be set.`
+- **Outdated schema** (`backfill-outdated`). The Outdated database step in
+  [status](./status.md) runs `$C cli backfill --dry-run` on it: exit `1`,
+  ``cannot read <run db>: this CLI uses schema v6; `computer-history ingest` will migrate the database``.
 
 ## Gotchas
 
 - The fake's buckets were created 3 days before launch; that is where the plan starts.
 - A run that already ingested has progress, so backfill plans only up to it;
   start a fresh run for the plan-from-empty journey.
-- `--dry-run` refuses an outdated schema rather than migrating it (exit `1`,
-  `cannot read <run db>: this CLI uses schema v6; ...`); the Unusable database
-  step in [status](./status.md) drives it.
+- `--dry-run` refuses an outdated schema rather than migrating it.

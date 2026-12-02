@@ -176,6 +176,5 @@ this way.
 
 - The Swift capture agent: `capture-agent/scripts/e2e.sh` drives a scripted
   agent session into a temp spool and ingests it (needs `swift`).
-- Not in this map: the commands that act on or read the live install, listed
-  with their reasons under "Not driven by agents" in
-  [`features/README.md`](features/README.md).
+- Not in this map: the commands listed under "Not driven by agents" in
+  [`features/README.md`](features/README.md), each with its reason.

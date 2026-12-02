@@ -11,6 +11,7 @@ nothing new, and `--watch` repeats it every 60 seconds.
 - `ingest-idempotent` a second poll inserts 0 for data it already has.
 - `ingest-spool` stores a finished spool file's records and deletes the file.
 - `ingest-rejected` stores the usable lines of a file with a torn line and moves the file to `unreadable/`.
+- `ingest-unusable` a database newer than the CLI, or not a database, is refused with exit `1` and nothing stored.
 - `ingest-watch` the long-running collector logs one line per cycle.
 
 ## How to get to it (user POV)
@@ -48,6 +49,11 @@ Preconditions:
   then `$C watch-stop`. The `NN-watch.txt` transcript has
   `INFO    cli.ingest  watching (Ctrl-C to stop)  ... interval_s=60` and one line
   `INFO    sources.cycle_report  cycle ok: aw-afk +0 (<n> dup, 1 held); ...; screenshot +0 (0 dup, 0 held)`.
+- **Unusable database** (`ingest-unusable`). The Newer database and Not a
+  database steps in [status](./status.md) each run `$C cli ingest` on the
+  broken file: exit `1`, stderr
+  `cannot use <run db>: schema v99 is newer than this CLI understands (v6); upgrade computer-history`
+  and `cannot open <run db>: file is not a database`.
 
 ## Gotchas
 
@@ -76,6 +82,3 @@ Preconditions:
   inside one command, as `watch-start` does, never across calls.
   Stop it with `$C watch-stop`, never by process name: the live LaunchAgent
   runs the same command.
-- A database newer than the CLI or not a database at all is refused with
-  exit `1` and nothing stored; the Unusable database step in
-  [status](./status.md) drives both and quotes the errors.

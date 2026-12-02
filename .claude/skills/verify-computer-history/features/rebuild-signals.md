@@ -9,6 +9,7 @@ malformed.
 
 - `rebuild-same` a rebuild with unchanged projectors keeps the same count.
 - `rebuild-missing` a missing database is refused, not created.
+- `rebuild-not-a-database` a file that is not a database is refused with exit `1`.
 - `rebuild-observations-untouched` raw observations are never changed.
 
 ## How to get to it (user POV)
@@ -32,6 +33,9 @@ Preconditions:
   `signals after`, `skipped 0 (malformed payloads)`.
 - **After.** Repeat both `sql` queries. Signals count unchanged; observations
   count and payload length identical to Before.
+- **Not a database** (`rebuild-not-a-database`). The Not a database step in
+  [status](./status.md) runs `$C cli rebuild-signals` on a text file: exit
+  `1`, stderr `cannot open <run db>: file is not a database`.
 
 ## Gotchas
 
@@ -47,6 +51,3 @@ Preconditions:
   code change and is out of this map's reach.
 - `skipped` is padded like the other counts (`skipped   0  (malformed payloads)`);
   match the words and numbers, not the spacing.
-- A file that is not a database is refused with exit `1`,
-  `cannot open <run db>: file is not a database`; the Unusable database step
-  in [status](./status.md) drives it.

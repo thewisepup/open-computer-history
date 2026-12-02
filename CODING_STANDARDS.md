@@ -25,10 +25,14 @@ Review findings ratchet into rules:
 
 - **C1** **[checked]** Comments are single plain lines: no multi-line blocks, no
   reasoning clauses (`;`, "because", "so that", "to avoid").
-- **C2** Default is no comment. The exceptions: enumerating values
-  (`source TEXT NOT NULL, -- 'aw-window' | 'aw-afk' | 'aw-web'`) and one
-  plain sentence for something a reader truly cannot see in the code.
-  Rationale belongs in commit messages and tickets.
+- **C2** **[checked]** in part. Default is no comment. The exceptions:
+  enumerating values (`source TEXT NOT NULL, -- 'aw-window' | 'aw-afk' | 'aw-web'`)
+  and one plain sentence for something a reader truly cannot see in the code.
+  Rationale belongs in commit messages and tickets. The test fails on any
+  Python comment that is not a tool pragma, a quoted value enumeration, a
+  shebang or encoding line, or a line in `tests/comment_allowlist.txt`; the
+  reviewer still judges whether each allowlisted comment earns its place,
+  and comments in SQL migrations.
 - **C3** **[checked]** Function and class docstrings are at most two sentences.
 - **C4** **[checked]** Docstrings carry no doc references (DESIGN.md, `§`, ticket
   numbers) and no Sphinx/reST markup (`:func:`, double backticks, `::`).
@@ -91,9 +95,14 @@ Review findings ratchet into rules:
 - **A10** Folded into A14.
 - **A11** A Bool flag that picks between two counters becomes two methods.
 - **A12** A command's failures reach the CLI as one domain exception the layer
-  below raises (`InstallFailed`, `BackupFailed`, `RestoreFailed`), carrying
-  the message to print; the CLI never catches a tuple of library exceptions
-  (`OSError`, `sqlite3.Error`) itself.
+  below raises, a subclass of `CommandFailed` (`computer_history/failures.py`:
+  `InstallFailed`, `BackupFailed`, `SnapshotFailed`) carrying the message to
+  print and the exit code. `cli/app.py` prints `<command> failed: <message>`
+  for all of them; a handler keeps its own `except` for a domain type only to
+  print something the boundary can't (a refusal, an extra hint). The CLI never catches a library exception (`OSError`,
+  `sqlite3.Error`) itself. **[checked]** in part: no `except` in `cli/`
+  outside `app.py` names a builtin or standard-library exception type, beyond
+  the reasoned exemptions in `CATCHES_A_LIBRARY_ERROR`.
 - **A13** A file or link rewritten in place (a state file, a pointer, the PATH
   link) goes through the one atomic-write helper, `replace_atomically` in
   `store/paths.py`, never its own staged write and `os.replace`.

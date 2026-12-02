@@ -268,7 +268,7 @@ def test_project_signal_rejects_unknown_source() -> None:
         ("  https://www.notion.so/page  ", "notion.so"),
         ("chrome://newtab/", None),
         ("file:///Users/brandon/notes.txt", None),
-        ("http://[::1", None),  # invalid IPv6 netloc: urlsplit raises
+        ("http://[::1", None),
         ("not a url", None),
         ("", None),
         (None, None),

@@ -195,7 +195,7 @@ block_tags (block_id, tag)         -- search/filter only, never totals
 - `corrected` = locked forever; the classifier never touches it (§6).
 - Merges are tombstones: re-proposed duplicate names resolve to the survivor
   (following chains). Renames/merges = reference surgery, no LLM call.
-- Project-set changes re-label **unconfirmed** blocks from the last 14 days.
+- Project-set changes re-label **uncorrected** blocks from the last 14 days.
 - **Evidence is a query, not a table:** block evidence = signals overlapping
   the block's time range (view `block_evidence_v`). Re-add a stored table
   only if the classifier ever selects/weights signals.
@@ -500,7 +500,7 @@ AFK gates and splits activity; it never describes it. Exactly three readers
 of raw `aw-afk` rows:
 
 1. Classifier windowing — fully-AFK windows skipped (no digest, no LLM).
-2. Block assembly — AFK gaps > 5 min split blocks.
+2. Block assembly — any AFK window splits a block (`docs/adr/0001`).
 3. Breakdowns — attended = signal intervals ∩ not-afk; responses report both
    `foreground_seconds` and `attended_seconds`.
 
@@ -524,7 +524,9 @@ the fly; they read stored results.
    immediately; proposals resolve against archived names first (merge
    forwarding).
 4. **Block assembly:** merge consecutive same-(project, work type) windows;
-   split at AFK gaps > 5 min.
+   any window that isn't labelled (AFK, unobserved, failed, capped) splits.
+   Uncorrected blocks are rebuilt from stored window labels, never edited in
+   place (`docs/adr/0001`).
 5. **Write-back:** insert `status='auto'`; never touch `corrected` (§6). Low
    confidence → `project_id = NULL` (threshold default 0.5 **[value
    proposed]**); `work_type_id = NULL` when nothing fits or list is empty.
@@ -546,7 +548,7 @@ JSON schema; labels checked against known lists).
 | Add / rename / re-describe / archive work type | Rename = reference surgery; description edits steer the next run; archive hides from prompt. Future classification only, except the bootstrap re-label (§3.3). |
 | Correct a block | Set project / work type / tags; `status → 'corrected'`, locked forever. |
 | Split a block | `split_block(block_id, at_time)`, snapped to 5-min grid; evidence follows automatically (it's a range query). |
-| Project set changes | Re-label unconfirmed blocks, last 14 days. |
+| Project set changes | Re-label uncorrected blocks, last 14 days. |
 
 - **Time edits in v1 = splitting only.** Splits can't create neighbor
   conflicts; boundary drags/merges wait for evidence they're needed.

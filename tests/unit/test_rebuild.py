@@ -25,6 +25,7 @@ from computer_history.sources.activitywatch import (
 )
 from computer_history.store import (
     RebuildAborted,
+    RebuildDatabaseError,
     connect,
     rebuild_signals,
     table_counts,
@@ -543,7 +544,7 @@ def test_cli_rebuild_logs_a_database_failure_with_its_traceback(
     connect(db_path).close()
 
     def locked(*args: Any, **kwargs: Any) -> None:
-        raise sqlite3.OperationalError("database is locked")
+        raise RebuildDatabaseError("database is locked")
 
     monkeypatch.setattr(projection, "rebuild_signals", locked)
 
@@ -553,6 +554,26 @@ def test_cli_rebuild_logs_a_database_failure_with_its_traceback(
     [failed] = logged(caplog, "rebuild finished")
     assert failed["levelno"] == logging.ERROR and failed["exc_info"] is not None
     assert failed["outcome"] == "failed"
+
+
+def test_cli_rebuild_on_a_locked_database_fails_with_the_busy_hint(
+    capsys: pytest.CaptureFixture[str], db_path: Path, quick_busy_timeout: None
+) -> None:
+    connect(db_path).close()
+    writer = sqlite3.connect(db_path)
+    writer.execute("BEGIN IMMEDIATE")
+    try:
+        code, _, err = run(capsys, "--db-path", str(db_path), "rebuild-signals")
+    finally:
+        writer.rollback()
+        writer.close()
+
+    [logged_line, *printed] = err.splitlines()
+    assert code == 1 and "rebuild finished  outcome=failed" in logged_line
+    assert printed == [
+        "rebuild-signals failed, signals unchanged: database is locked",
+        f"Is another process writing to {db_path}? Try again shortly.",
+    ]
 
 
 def test_rebuild_logs_progress_at_each_fifth_of_the_observations(

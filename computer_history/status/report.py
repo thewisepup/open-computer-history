@@ -47,14 +47,13 @@ from computer_history.store import (
 )
 from computer_history.watchdog import (
     Assessment,
+    WatchdogFile,
     WatchdogState,
     assess,
-    read_state_or_fresh,
     read_thresholds,
     recent_reopens,
     running_since,
     stopped,
-    watchdog_state_path,
 )
 
 
@@ -129,7 +128,7 @@ def status_report(
     host: Host,
     *,
     layout: Layout,
-    stable_state: Path,
+    stable_watchdog: WatchdogFile,
     spool: Path,
     now: datetime,
     hostname: str,
@@ -137,12 +136,12 @@ def status_report(
 ) -> StatusReport:
     db_path = store.path
     conn = store.conn if store.state is StoreState.READY else None
-    saved, saved_error = read_state_or_fresh(stable_state)
-    beside = watchdog_state_path(db_path)
-    if beside.resolve() == stable_state.resolve():
+    saved, saved_error = stable_watchdog.read()
+    beside = WatchdogFile.beside(db_path)
+    if beside.path.resolve() == stable_watchdog.path.resolve():
         previous = saved
     else:
-        previous, _ = read_state_or_fresh(beside)
+        previous, _ = beside.read()
     running = running_since(previous, now)
     assessment = assess(
         conn,
@@ -168,7 +167,7 @@ def status_report(
         install=_install(layout),
         agents=agents,
         agents_error=agents_error,
-        watchdog=_saved_watchdog(stable_state, saved, saved_error, now),
+        watchdog=_saved_watchdog(stable_watchdog.path, saved, saved_error, now),
     )
 
 

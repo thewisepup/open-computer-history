@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import ast
+import builtins
 import functools
 import io
 import re
+import sys
 import tokenize
 import unicodedata
 from pathlib import Path
 
 import pytest
+
+from scripts.script_import import import_script
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "computer_history"
@@ -112,6 +116,97 @@ def test_comments_are_single_plain_lines(path: Path) -> None:
     assert not problems, (
         f"{_rel(path)}: make each comment one plain line or delete it (C1): {problems}"
     )
+
+
+COMMENT_ALLOWLIST = REPO / "tests" / "comment_allowlist.txt"
+PRAGMA = re.compile(
+    r"#\s*(?:noqa\b|pyright:\s*(?:ignore|basic|standard|strict)\b|type:\s*ignore\b"
+    r"|pragma:\s*no\s+(?:cover|branch)\b)"
+)
+VALUE_ENUMERATION = re.compile(r"""(['"])[^'"]*\1(?:\s*\|\s*(['"])[^'"]*\2)+""")
+ENCODING_COOKIE = re.compile(r"#\s*(?:-\*-\s*)?coding[:=]")
+
+
+def _comments(path: Path) -> list[tuple[int, str]]:
+    source = path.read_text(encoding="utf-8")
+    return [
+        (tok.start[0], tok.string)
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline)
+        if tok.type == tokenize.COMMENT
+    ]
+
+
+def _allowed_without_listing(line: int, comment: str) -> bool:
+    return bool(
+        PRAGMA.match(comment)
+        or VALUE_ENUMERATION.search(comment)
+        or (line == 1 and comment.startswith("#!"))
+        or (line <= 2 and ENCODING_COOKIE.match(comment))
+    )
+
+
+def _comment_text(comment: str) -> str:
+    return comment.removeprefix("#").strip()
+
+
+def _allowlist_lines() -> list[str]:
+    return COMMENT_ALLOWLIST.read_text(encoding="utf-8").splitlines()
+
+
+@functools.cache
+def _allowlist() -> frozenset[tuple[str, str]]:
+    return frozenset(
+        (path, text) for path, _, text in (line.partition(": ") for line in _allowlist_lines())
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "comment", "allowed"),
+    [
+        (1, "#!/usr/bin/env python3", True),
+        (2, "#!/usr/bin/env python3", False),
+        (2, "# -*- coding: utf-8 -*-", True),
+        (3, "# coding: utf-8", False),
+        (5, "# noqa: E501", True),
+        (5, "# type: ignore[arg-type]", True),
+        (5, "# pyright: ignore[reportPrivateUsage]", True),
+        (5, "# pragma: no cover", True),
+        (5, "# 'aw-window' | 'aw-afk' | \"aw-web\"", True),
+        (5, "# 'aw-window'", False),
+        (5, "# type: the kind of record", False),
+        (5, "# pragma: keep this", False),
+        (2, "# the decoding: utf-8", False),
+        (5, "# the database is locked", False),
+    ],
+)
+def test_the_comment_check_lets_through_only_pragmas_enumerations_and_file_headers(
+    line: int, comment: str, allowed: bool
+) -> None:
+    assert _allowed_without_listing(line, comment) is allowed
+
+
+@pytest.mark.parametrize("path", COMMENTED, ids=_ids(COMMENTED))
+def test_every_comment_is_a_pragma_an_enumeration_or_allowlisted(path: Path) -> None:
+    unlisted = [
+        f"{_rel(path)}:{line}: {comment}"
+        for line, comment in _comments(path)
+        if not _allowed_without_listing(line, comment)
+        and (_rel(path), _comment_text(comment)) not in _allowlist()
+    ]
+    assert not unlisted, (
+        f"delete these comments, or list them in {COMMENT_ALLOWLIST.name} (C2):\n"
+        + "\n".join(unlisted)
+    )
+
+
+def test_the_comment_allowlist_is_sorted_and_every_entry_still_matches() -> None:
+    lines = _allowlist_lines()
+    assert lines == sorted(set(lines)), f"{COMMENT_ALLOWLIST.name}: sort it and drop duplicates"
+    present = {
+        (_rel(path), _comment_text(comment)) for path in COMMENTED for _, comment in _comments(path)
+    }
+    stale = [f"{path}: {text}" for path, text in sorted(_allowlist() - present)]
+    assert not stale, f"{COMMENT_ALLOWLIST.name}: remove entries no comment matches: {stale}"
 
 
 @pytest.mark.parametrize("path", SOURCES, ids=_ids(SOURCES))
@@ -333,14 +428,12 @@ TEMPLATE_EVIDENCE = {
 }
 PR_DOC = REPO / "docs" / "agents" / "pull-requests.md"
 PR_TEMPLATE = REPO / ".github" / "pull_request_template.md"
+check_pr_body = import_script("check-pr-body")
 
 
 def test_the_pull_request_template_has_every_section_of_the_shape() -> None:
-    doc = PR_DOC.read_text(encoding="utf-8")
-    shape = re.findall(r"^\d+\. \*\*(.+?)\*\*", doc[doc.index("## The shape") :], re.MULTILINE)
-    template = PR_TEMPLATE.read_text(encoding="utf-8")
-    sections = re.findall(r"^## (.+)$|^<summary>(.+)</summary>$", template, re.MULTILINE)
-    named = [heading or summary for heading, summary in sections]
+    shape = check_pr_body.shape(PR_DOC.read_text(encoding="utf-8"))
+    named = check_pr_body.named(PR_TEMPLATE.read_text(encoding="utf-8"))
 
     assert shape
     assert [s for s in shape if s not in named] == [], "add these sections to the PR template"
@@ -772,6 +865,110 @@ def test_every_command_has_one_readme_section() -> None:
         if named.count(name) != 1
     ]
     assert not bad, f"H9: give each command one '## <command>' section in {_rel(CLI_README)}: {bad}"
+
+
+CLI_HANDLERS = [path for path in sorted(CLI.glob("*.py")) if path.name != "app.py"]
+CATCHES_A_LIBRARY_ERROR = {
+    "computer_history/cli/backup.py::backup_arg::ValueError": "argparse's type hook: it turns"
+    " date.fromisoformat's error into the ArgumentTypeError argparse prints",
+    "computer_history/cli/ingest.py::cmd_ingest::KeyboardInterrupt": "Ctrl-C is how ingest"
+    " --watch stops, and it exits 0",
+    "computer_history/cli/logs.py::cmd_logs::BrokenPipeError": "whatever reads stdout (head, a"
+    " pager) closed it early, and nothing failed",
+    "computer_history/cli/profile.py::checkout::OSError": "a .git it cannot read shows as not a"
+    " checkout in the profile line",
+    "computer_history/cli/profile.py::checkout::ValueError": "a .git file that points nowhere"
+    " shows as not a checkout in the profile line",
+    "computer_history/cli/update.py::cmd_update::KeyboardInterrupt": "Ctrl-C during update prints"
+    " what update left in place and exits with its own code",
+}
+
+
+def _library_exception(caught: ast.expr, names: dict[str, str]) -> str | None:
+    if isinstance(caught, ast.Name) and caught.id not in names:
+        builtin = getattr(builtins, caught.id, None)
+        is_exception = isinstance(builtin, type) and issubclass(builtin, BaseException)
+        return caught.id if is_exception else None
+    qualified = _qualified(caught, names)
+    if qualified and qualified.partition(".")[0] in sys.stdlib_module_names:
+        return qualified
+    return None
+
+
+def _library_catches(tree: ast.Module) -> list[tuple[str, int, str]]:
+    """Each builtin or standard-library exception type an except clause names, directly or
+    through a module-level tuple, with the top-level def it is in and its line.
+    """
+    names = _imported_names(tree)
+    tuples = {
+        target.id: node.value.elts
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Tuple)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    found = []
+    for statement in tree.body:
+        owner = getattr(statement, "name", "<module>")
+        for handler in ast.walk(statement):
+            if not isinstance(handler, ast.ExceptHandler):
+                continue
+            if handler.type is None:
+                found.append((owner, handler.lineno, "BaseException"))
+                continue
+            pending = [handler.type]
+            while pending:
+                caught = pending.pop()
+                if isinstance(caught, ast.Tuple):
+                    pending += caught.elts
+                elif isinstance(caught, ast.Name) and caught.id in tuples:
+                    pending += tuples[caught.id]
+                elif name := _library_exception(caught, names):
+                    found.append((owner, handler.lineno, name))
+    return sorted(found, key=lambda catch: (catch[1], catch[2]))
+
+
+def test_the_library_catch_check_sees_every_form() -> None:
+    tree = ast.parse(
+        "import sqlite3 as db\nimport json\nfrom urllib.error import URLError\n"
+        "from computer_history.stable import InstallFailed\n"
+        "FAILURES = (OSError, InstallFailed)\n"
+        "def f():\n    try: pass\n    except (ValueError, db.Error): pass\n"
+        "    except json.JSONDecodeError: pass\n    except URLError: pass\n"
+        "    except FAILURES: pass\n    except InstallFailed: pass\n"
+        "    except DomainError: pass\n    except: pass\n"
+    )
+    assert _library_catches(tree) == [
+        ("f", 8, "ValueError"),
+        ("f", 8, "sqlite3.Error"),
+        ("f", 9, "json.JSONDecodeError"),
+        ("f", 10, "urllib.error.URLError"),
+        ("f", 11, "OSError"),
+        ("f", 14, "BaseException"),
+    ]
+
+
+@pytest.mark.parametrize("path", CLI_HANDLERS, ids=_ids(CLI_HANDLERS))
+def test_cli_handlers_catch_only_domain_exceptions(path: Path) -> None:
+    bad = [
+        f"line {line}: {name} in {owner}"
+        for owner, line, name in _library_catches(_tree(path))
+        if f"{_rel(path)}::{owner}::{name}" not in CATCHES_A_LIBRARY_ERROR
+    ]
+    assert not bad, (
+        f"{_rel(path)}: A12: raise a CommandFailed subclass where the error happens and let"
+        f" cli/app.py print it, or add '{_rel(path)}::<def>::<type>' to CATCHES_A_LIBRARY_ERROR"
+        f" with the reason: {bad}"
+    )
+
+
+def test_every_library_catch_exemption_is_still_needed() -> None:
+    used = {
+        f"{_rel(path)}::{owner}::{name}"
+        for path in CLI_HANDLERS
+        for owner, _, name in _library_catches(_tree(path))
+    }
+    assert sorted(set(CATCHES_A_LIBRARY_ERROR) - used) == []
 
 
 PACKAGE_INITS = sorted(PACKAGE.rglob("__init__.py"))

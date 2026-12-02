@@ -1,7 +1,6 @@
-"""SQLite connections, transactions and the schema migration runner.
+"""SQLite connections, transactions and the migration runner.
 
-Nothing starts a transaction implicitly. Every multi-statement write goes
-through transaction().
+Every multi-statement write goes through transaction().
 """
 
 from __future__ import annotations
@@ -32,8 +31,6 @@ class Migration(NamedTuple):
 
 
 class NewerSchema(RuntimeError):
-    """The database was migrated by newer code than this."""
-
     def __init__(self, version: int, supported: int) -> None:
         super().__init__(
             f"database schema version {version} is newer than this code supports ({supported})"
@@ -43,14 +40,11 @@ class NewerSchema(RuntimeError):
 
 
 class WalUnavailable(RuntimeError):
-    """SQLite would not switch the database to WAL journaling."""
+    pass
 
 
 def connect(db_path: str | os.PathLike[str], *, create: bool = True) -> sqlite3.Connection:
-    """Open the database for writing and bring its schema up to date.
-
-    Creates the file first unless create is False.
-    """
+    """Open the database for writing and migrate it to the current schema."""
     path = Path(db_path)
     if create:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -68,7 +62,6 @@ def connect(db_path: str | os.PathLike[str], *, create: bool = True) -> sqlite3.
 
 
 def connect_readonly(db_path: str | os.PathLike[str]) -> sqlite3.Connection:
-    """Open an existing database for reading only. Fails if the file does not exist."""
     return _open(Path(db_path), "ro")
 
 
@@ -90,10 +83,7 @@ def _open(path: Path, mode: str) -> sqlite3.Connection:
 
 @contextmanager
 def transaction(conn: sqlite3.Connection) -> Generator[sqlite3.Connection, None, None]:
-    """Run the block as one transaction, rolling back on any error.
-
-    Takes the write lock up front and cannot be nested.
-    """
+    """Run the block in one write-locked transaction, which cannot be nested."""
     conn.execute("BEGIN IMMEDIATE")
     try:
         yield conn
@@ -109,7 +99,6 @@ def schema_version(conn: sqlite3.Connection) -> int:
 
 
 def stored_schema_version(db_path: Path) -> int:
-    """The schema version a database file holds, read without migrating it."""
     conn = connect_readonly(db_path)
     try:
         return schema_version(conn)
@@ -118,12 +107,10 @@ def stored_schema_version(db_path: Path) -> int:
 
 
 def supported_version() -> int:
-    """The schema version this code migrates databases to."""
     return load_migrations()[-1].version
 
 
 def load_migrations(directory: Traversable | None = None) -> list[Migration]:
-    """Read the numbered migration files from the package's migrations directory."""
     global _default_migrations
     if directory is None:
         if _default_migrations is not None:
@@ -155,10 +142,6 @@ def _validate_sequence(migrations: Sequence[Migration]) -> list[Migration]:
 
 
 def migrate(conn: sqlite3.Connection, migrations: Sequence[Migration] | None = None) -> int:
-    """Apply every migration the database has not seen yet.
-
-    Each migration commits fully or not at all.
-    """
     migrations = load_migrations() if migrations is None else _validate_sequence(migrations)
     latest = migrations[-1].version if migrations else 0
     current = schema_version(conn)

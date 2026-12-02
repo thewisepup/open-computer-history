@@ -1,6 +1,5 @@
 import Foundation
 
-/// The file in the agent's folder whose presence means capture is paused, set by the pause and resume commands.
 public struct PauseSwitch: Sendable {
     public let file: URL
 
@@ -12,7 +11,6 @@ public struct PauseSwitch: Sendable {
         FileManager.default.fileExists(atPath: file.path)
     }
 
-    /// Creates the file, returning false if capture was already paused.
     @discardableResult
     public func pause() throws -> Bool {
         guard !isPaused else { return false }
@@ -21,7 +19,6 @@ public struct PauseSwitch: Sendable {
         return true
     }
 
-    /// Deletes the file, returning false if capture was not paused.
     @discardableResult
     public func resume() throws -> Bool {
         do {
@@ -33,7 +30,6 @@ public struct PauseSwitch: Sendable {
     }
 }
 
-/// Pauses capture until the resume command, across agent restarts and reboots.
 public func pauseCapture(_ pause: PauseSwitch) -> CommandOutcome {
     do {
         guard try pause.pause() else { return CommandOutcome(exitCode: 0, message: "Already paused (\(pause.file.path)).") }
@@ -47,7 +43,6 @@ public func pauseCapture(_ pause: PauseSwitch) -> CommandOutcome {
     )
 }
 
-/// Lets capture start again after a pause.
 public func resumeCapture(_ pause: PauseSwitch) -> CommandOutcome {
     do {
         guard try pause.resume() else { return CommandOutcome(exitCode: 0, message: "Not paused (\(pause.file.path)).") }

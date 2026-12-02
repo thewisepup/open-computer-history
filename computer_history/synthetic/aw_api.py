@@ -1,5 +1,3 @@
-"""Rendered ActivityWatch buckets served in process, with the real API's range semantics."""
-
 from __future__ import annotations
 
 import copy
@@ -22,7 +20,6 @@ class AWEvent:
     data: Mapping[str, Any]
 
     def raw(self, start: datetime | None = None, end: datetime | None = None) -> dict[str, Any]:
-        """The event as the API returns it, clipped to the given bounds."""
         begin = self.start if start is None else max(self.start, start)
         finish = self.end if end is None else min(self.end, end)
         return {
@@ -34,8 +31,6 @@ class AWEvent:
 
 
 class ServedAW:
-    """Serves rendered buckets in process the way the ActivityWatch API does."""
-
     def __init__(
         self,
         buckets: Mapping[str, Mapping[str, Any]],

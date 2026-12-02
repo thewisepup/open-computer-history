@@ -11,9 +11,8 @@ AGENT_CONFIG_NAME = "agent-config.json"
 
 
 def configured_spool_path(explicit: str | os.PathLike[str] | None, db_path: Path) -> Path:
-    """Pick the spool folder: --spool-path, then $COMPUTER_HISTORY_SPOOL, then beside the database.
-
-    Empty values count as unset, and ~ is expanded.
+    """Pick the spool folder: --spool-path, then $COMPUTER_HISTORY_SPOOL, then beside the
+    database.
     """
     for candidate in (explicit, os.environ.get(SPOOL_ENV_VAR)):
         if candidate:
@@ -29,7 +28,6 @@ def default_spool_path(db_path: Path) -> Path:
 def resolve_spool_path(
     explicit: str | os.PathLike[str] | None, db_path: Path, profile: Profile
 ) -> Path:
-    """The configured spool for a command that reads it; dev is refused the live folder."""
     path = configured_spool_path(explicit, db_path)
     default = default_spool_path(db_path)
     refuse_live_in_dev(path, profile, flag="--spool-path", env_var=SPOOL_ENV_VAR, default=default)

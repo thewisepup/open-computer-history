@@ -46,15 +46,11 @@ class _DocFormatter(logging.Formatter):
 
 
 class JsonFormatter(_DocFormatter):
-    """A record as one JSON object on one line, with its extra fields."""
-
     def format(self, record: logging.LogRecord) -> str:
         return json.dumps(self.doc(record), default=str)
 
 
 class TextFormatter(_DocFormatter):
-    """A record as one readable line: time, level, logger, message and its plain fields."""
-
     def __init__(self, *, full_tracebacks: bool = True) -> None:
         super().__init__()
         self.full_tracebacks = full_tracebacks

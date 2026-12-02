@@ -18,7 +18,13 @@ class Check(Enum):
 class Verdict(Enum):
     OK = "ok"
     PROBLEM = "PROBLEM"
+    FAILING = "FAILING"
     UNKNOWN = "cannot tell"
+
+    @property
+    def clears(self) -> bool:
+        """Whether this verdict clears a notified problem: its subject is working, or running."""
+        return self in (Verdict.OK, Verdict.FAILING)
 
 
 class Reason(Enum):
@@ -49,7 +55,6 @@ class Finding:
 def judge_capture_agent(
     found: CaptureLiveness, *, now: datetime, silent_after: timedelta
 ) -> Finding:
-    """Judge the capture agent from its newest record and how alive it looks."""
     last = found.last_record
     if last is None:
         return Finding(
@@ -76,8 +81,8 @@ def judge_backend(
     watched_since: datetime,
     silent_after: timedelta,
 ) -> Finding:
-    """Judge the backend from its last cycle: a problem only when it has finished none for longer
-    than the threshold, since a backend whose cycles fail alerts on its own failure streak."""
+    """Judge the backend from its last cycle: a problem when it has finished none for longer than
+    the threshold, and failing when its recent cycles fail."""
     last = None if health is None else health.cycle_at
     alive = liveness(
         watched_since if last is None else max(last, watched_since),
@@ -92,7 +97,7 @@ def judge_backend(
         if health.ok:
             return Finding(Check.BACKEND, Verdict.OK, Reason.RECORDING, health.cycle_at)
         return Finding(
-            Check.BACKEND, Verdict.OK, Reason.FAILING, health.cycle_at, health.last_error
+            Check.BACKEND, Verdict.FAILING, Reason.FAILING, health.cycle_at, health.last_error
         )
     if alive is Liveness.ALIVE:
         reason = Reason.NEVER_SEEN if last is None else Reason.RESUMED

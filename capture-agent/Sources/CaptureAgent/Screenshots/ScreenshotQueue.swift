@@ -1,12 +1,10 @@
 import Foundation
 
-/// The recognized text of a kept screenshot, set on the screenshot thread once its recognition has run, or marked failed.
 final class KeptText: @unchecked Sendable {
     private let lock = NSLock()
     private var read = (text: "", fullTextBytes: 0)
     private var didFail = false
 
-    /// Whether reading the kept image's text failed or got no answer in time.
     var failed: Bool { lock.withLock { didFail } }
 
     fileprivate var value: (text: String, fullTextBytes: Int) { lock.withLock { read } }
@@ -20,7 +18,6 @@ final class KeptText: @unchecked Sendable {
     }
 }
 
-/// Text recognition that gave no answer in time, or was not started because an earlier one still has not answered.
 struct RecognitionUnanswered: Error, CustomStringConvertible {
     let timeout: TimeInterval
     var description: String { "no text recognized within \(timeout)s, or an earlier recognition is still running" }
@@ -59,7 +56,6 @@ final class ScreenshotQueue: Sendable {
         }
     }
 
-    /// Waits until every screenshot added so far has been written or refused.
     func waitUntilWritten() {
         queue.sync {}
     }

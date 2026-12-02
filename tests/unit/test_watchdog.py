@@ -1,5 +1,3 @@
-"""The watchdog through the CLI, with the fake host adapter and a fake ActivityWatch."""
-
 from __future__ import annotations
 
 import fcntl
@@ -9,6 +7,7 @@ import sqlite3
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from cli_output import STATUS, UNREACHABLE_AW, RunCli, section
@@ -51,15 +50,23 @@ class WatchedAW(FakeAW):
         super().__init__(buckets)
         self.missing: set[str] = set()
 
-    def get_events(self, bucket_id: str, **query: object) -> list[dict[str, object]]:
+    def get_events(
+        self,
+        bucket_id: str,
+        *,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        limit: int = -1,
+    ) -> list[dict[str, Any]]:
         if bucket_id in self.missing:
             raise AWError(f"ActivityWatch answered 404 for {bucket_id}")
-        return super().get_events(bucket_id, **query)  # type: ignore[arg-type]
+        return super().get_events(bucket_id, start=start, end=end, limit=limit)
 
 
 class Mac:
-    """A Mac on a minute clock: ActivityWatch's watchers, the capture agent's spool and the
-    backend's ingest cycles, each kept going or stopped by the test."""
+    """A Mac on a minute clock whose watchers, agent spool and ingest cycles the test runs or
+    stops.
+    """
 
     def __init__(self, folder: Path, run: RunCli, checkout: Path, host: FakeHost) -> None:
         self.db = folder / DATABASE_NAME
@@ -111,7 +118,6 @@ class Mac:
             self.watch()
 
     def watched(self, bucket: str, start: float, seconds: float, data: dict[str, str]) -> None:
-        """A watcher's heartbeats: the newest event grows while its data stays the same."""
         events = self.aw.events[bucket]
         last = events[-1] if events else None
         if last is not None and last["data"] == data:
@@ -152,7 +158,6 @@ class Mac:
 
 
 def on_the_clock(monkeypatch: pytest.MonkeyPatch, mac: Mac) -> Mac:
-    """Point the watchdog command at the Mac's ActivityWatch, host name and clock."""
     monkeypatch.setattr(cli_watchdog, "AWClient", lambda *args, **kwargs: mac.client())
     monkeypatch.setattr(cli_watchdog, "gethostname", lambda: HOST)
     monkeypatch.setattr(cli_formatting, "utc_now", lambda: mac.now)
@@ -435,7 +440,7 @@ def test_an_old_or_empty_bucket_beside_a_live_one_is_no_problem(mac: Mac) -> Non
     assert mac.host.notifications == []
 
 
-def test_failing_cycles_are_left_to_ingests_own_alert_and_never_notify_from_the_watchdog(
+def test_failing_cycles_show_the_backend_failing_but_never_notify_from_the_watchdog(
     mac: Mac,
 ) -> None:
     reason = "aw-window: ActivityWatch answered 500"
@@ -444,7 +449,7 @@ def test_failing_cycles_are_left_to_ingests_own_alert_and_never_notify_from_the_
 
     assert mac.notified == []
     assert mac.outputs[-1][4].startswith(
-        "  backend        ok: running, but its cycles fail (ingest alerts on that)"
+        "  backend        FAILING: running, but its cycles fail (ingest alerts on that)"
     )
     assert mac.outputs[-1][4].endswith(f" ({reason})")
 

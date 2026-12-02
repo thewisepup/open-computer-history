@@ -26,10 +26,7 @@ class Restart:
 
 
 class StoppedAgents:
-    """The LaunchAgents an operation stopped for a step, and owes a start once the step is done.
-
-    An agent is owed a start from the moment its stop begins, so one whose stop failed is owed too.
-    """
+    """The LaunchAgents an operation stopped and owes a start, counting any whose stop failed."""
 
     def __init__(
         self, host: Host, layout: Layout, *, sleep: Callable[[float], None] = time.sleep
@@ -40,7 +37,6 @@ class StoppedAgents:
         self._owed: list[LaunchAgent] = []
 
     def stop(self, agents: Iterable[LaunchAgent]) -> None:
-        """Stop each agent launchd has loaded, in order, waiting until launchd lets it go."""
         for agent in agents:
             try:
                 if not self._host.job(agent.label).loaded:
@@ -66,7 +62,6 @@ class StoppedAgents:
         return self._start_owed(skip_loaded=True)
 
     def load(self, agent: LaunchAgent) -> None:
-        """Write the agent's plist and load it, stopped or not; it is no longer owed a start."""
         load_agent(self._host, self._layout, agent, sleep=self._sleep)
         if agent in self._owed:
             self._owed.remove(agent)

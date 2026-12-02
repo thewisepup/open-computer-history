@@ -1,7 +1,4 @@
-"""Per-source ingest progress: how far each source has been read.
-
-The store keeps a source's position exactly as the source wrote it.
-"""
+"""Per-source ingest progress, its position opaque to the store."""
 
 from __future__ import annotations
 
@@ -24,10 +21,7 @@ class Progress:
 
 @dataclass(frozen=True)
 class ProgressUpdate:
-    """New progress for a source, written together with a batch of observations.
-
-    With only_if_none it is written only if the source has no progress yet.
-    """
+    """New progress for a source, written together with a batch of observations."""
 
     source: str
     position: str
@@ -37,7 +31,7 @@ class ProgressUpdate:
     def __post_init__(self) -> None:
         if not self.source:
             raise ValueError("progress update has no source")
-        if not isinstance(self.position, str) or not self.position:  # pyright: ignore[reportUnnecessaryIsInstance]
+        if not self.position:
             raise ValueError(f"progress update for {self.source!r} has no position")
         if self.settled_until is not None:
             to_utc(self.settled_until)
@@ -61,7 +55,6 @@ ON CONFLICT (source) DO NOTHING
 
 
 def get_progress(conn: sqlite3.Connection, source: str) -> Progress | None:
-    """The source's progress, or None if it has none yet."""
     row = conn.execute(
         "SELECT position, settled_until, advanced_at FROM ingest_progress WHERE source = ?",
         (source,),
@@ -74,9 +67,8 @@ def get_progress(conn: sqlite3.Connection, source: str) -> Progress | None:
 
 
 def write_with_batch(conn: sqlite3.Connection, update: ProgressUpdate, *, advanced_at: str) -> bool:
-    """Write the update inside the batch transaction already open on the connection.
-
-    Returns whether the progress changed, which it does not when the update repeats it.
+    """Write the update inside the open batch transaction and return whether the progress
+    changed.
     """
     if not conn.in_transaction:
         raise RuntimeError("ingest progress only moves inside a batch's transaction")

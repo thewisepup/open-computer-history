@@ -44,7 +44,6 @@ class LaunchAgent:
         return layout.launch_agents / f"{self.label}.plist"
 
     def render(self, layout: Layout) -> bytes:
-        """The plist: run at load, then kept alive, or rerun as its schedule says."""
         log = str(layout.logs / f"{self.name}.log")
         command = self.program or (str(layout.command(layout.current)), *self.arguments)
         plist: dict[str, object] = {
@@ -90,9 +89,8 @@ STABLE_AGENTS = (BACKEND, DAILY_BACKUP, WATCHDOG, ACTIVITYWATCH_AT_LOGIN)
 
 @dataclass(frozen=True)
 class AgentStatus:
-    """A LaunchAgent status reports on: whether its plist is installed and what launchd says.
-
-    The state is None when launchd was not asked.
+    """A LaunchAgent status reports on: whether its plist is installed and what launchd says (None
+    when not asked).
     """
 
     name: str
@@ -108,10 +106,7 @@ class AgentStatus:
 def load_agent(
     host: Host, layout: Layout, agent: LaunchAgent, *, sleep: Callable[[float], None] = time.sleep
 ) -> None:
-    """Write the agent's plist and load it, first booting out and waiting out the loaded copy.
-
-    An agent that runs only at load stays as it is when it is loaded from the same plist.
-    """
+    """Write the agent's plist and load it, first booting out and waiting out the loaded copy."""
     layout.launch_agents.mkdir(parents=True, exist_ok=True)
     layout.logs.mkdir(parents=True, exist_ok=True)
     plist = agent.plist(layout)
@@ -130,7 +125,6 @@ def _holds(plist: Path, rendered: bytes) -> bool:
 
 
 def stop_agent(host: Host, label: str, *, sleep: Callable[[float], None] = time.sleep) -> None:
-    """Boot a loaded LaunchAgent out and wait until launchd no longer has it."""
     host.unload(label)
     for _ in range(round(UNLOAD_WAIT_SECONDS / UNLOAD_POLL_SECONDS)):
         if not host.job(label).loaded:
@@ -140,7 +134,6 @@ def stop_agent(host: Host, label: str, *, sleep: Callable[[float], None] = time.
 
 
 def stop_if_loaded(host: Host, label: str, *, sleep: Callable[[float], None] = time.sleep) -> bool:
-    """Boot a LaunchAgent out if launchd has it loaded; returns whether it was loaded."""
     if not host.job(label).loaded:
         return False
     stop_agent(host, label, sleep=sleep)
@@ -148,7 +141,6 @@ def stop_if_loaded(host: Host, label: str, *, sleep: Callable[[float], None] = t
 
 
 def start_agent(host: Host, plist: Path, *, sleep: Callable[[float], None] = time.sleep) -> None:
-    """Load a LaunchAgent's plist, trying again while launchd is still busy with an earlier copy."""
     for attempt in range(1, LOAD_ATTEMPTS + 1):
         try:
             host.load(plist)
@@ -162,10 +154,6 @@ def start_agent(host: Host, plist: Path, *, sleep: Callable[[float], None] = tim
 def remove_agent(
     host: Host, label: str, plist: Path, *, sleep: Callable[[float], None] = time.sleep
 ) -> bool:
-    """Boot out a LaunchAgent, wait until launchd no longer has it, and delete its plist.
-
-    Returns whether there was anything to remove.
-    """
     found = plist.exists()
     if stop_if_loaded(host, label, sleep=sleep):
         found = True
@@ -174,10 +162,7 @@ def remove_agent(
 
 
 def agent_statuses(host: Host, layout: Layout) -> list[AgentStatus]:
-    """The stable install's agents and the capture agent, as launchd sees them.
-
-    Only agents with a plist are looked up.
-    """
+    """The stable install's agents and the capture agent, as launchd sees them."""
     statuses = [
         _status(host, agent.name, agent.label, agent.plist(layout).exists())
         for agent in STABLE_AGENTS

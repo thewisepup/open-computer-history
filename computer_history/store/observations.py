@@ -46,9 +46,8 @@ def insert_observations(
     progress: ProgressUpdate | None = None,
     now: datetime | None = None,
 ) -> InsertResult:
-    """Atomically write a batch of observations, their signals and optionally the source's progress.
-
-    Only new observations are projected, and the write is stamped with now.
+    """Atomically write a batch of observations, their signals and optionally the source's
+    progress.
     """
     if conn.in_transaction:
         raise RuntimeError(

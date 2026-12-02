@@ -21,12 +21,10 @@ class Reopening:
 
 
 def recent_reopens(reopened: Iterable[datetime], now: datetime) -> tuple[datetime, ...]:
-    """Keep the reopens of ActivityWatch that fall inside the window the limit counts."""
     return tuple(at for at in reopened if now - at < REOPEN_WINDOW)
 
 
 def reopen_if_closed(host: Host, reopened: Iterable[datetime], now: datetime) -> Reopening:
-    """Open ActivityWatch when its app isn't running, unless the hourly limit is reached."""
     reopens = recent_reopens(reopened, now)
     try:
         if host.activitywatch_running():

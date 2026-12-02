@@ -202,7 +202,6 @@ def _split_command(words):
 
 
 def _inline_scripts(word, args):
-    """Returns the command strings an eval or a shell's -c runs."""
     if word == "eval":
         return [" ".join(args)]
     if os.path.basename(word) not in SHELLS:

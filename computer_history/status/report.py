@@ -25,6 +25,7 @@ from computer_history.stable import (
     InstalledAgent,
     InstalledVersion,
     Layout,
+    UnreadableAgentRecord,
     UpdateLogEntry,
     agent_statuses,
     backup_inventory,
@@ -72,8 +73,6 @@ class CaptureGaps:
 
 @dataclass(frozen=True)
 class JudgedElsewhere:
-    """A source whose coverage is judged from another source's records."""
-
     source: str
     by: str
 
@@ -83,8 +82,6 @@ SourceGaps: TypeAlias = SourceCoverage | CaptureGaps | JudgedElsewhere
 
 @dataclass(frozen=True)
 class StoreDetails:
-    """What a ready database holds, for status."""
-
     sources: list[SourceSummary]
     gaps: list[SourceGaps]
     capture: CaptureHealth
@@ -94,14 +91,13 @@ class StoreDetails:
 
 @dataclass(frozen=True)
 class InstallDetails:
-    """The stable install's current and previous versions, its agent, and its update log."""
-
     current: InstalledVersion | None
     previous: InstalledVersion | None
     agent: InstalledAgent | None
     agent_fallback: UpdateLogEntry | None
     last_update: UpdateLogEntry | None
     update_log_error: str | None = None
+    agent_record_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -117,8 +113,6 @@ class SavedWatchdog:
 
 @dataclass(frozen=True)
 class StatusReport:
-    """Everything the status command shows."""
-
     assessment: Assessment
     store: StoreDetails | None
     backups: BackupInventory
@@ -141,7 +135,6 @@ def status_report(
     hostname: str,
     day_start: datetime,
 ) -> StatusReport:
-    """Read and judge everything status shows, writing nothing."""
     db_path = store.path
     conn = store.conn if store.state is StoreState.READY else None
     saved, saved_error = read_state_or_fresh(stable_state)
@@ -244,13 +237,17 @@ def _install(layout: Layout) -> InstallDetails:
         last, error = last_update_log_entry(layout.update_log), None
     except (OSError, ValueError) as exc:
         last, error = None, str(exc)
+    agent, record_error = installed_agent(layout), None
+    if isinstance(agent, UnreadableAgentRecord):
+        agent, record_error = None, agent.error
     return InstallDetails(
         pointed(layout.current),
         pointed(layout.previous),
-        installed_agent(layout),
+        agent,
         fallback,
         last,
         error,
+        record_error,
     )
 
 

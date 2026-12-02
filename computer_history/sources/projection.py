@@ -48,10 +48,7 @@ def reproject_signals(
     sources: Iterable[Projecting | type[Projecting]] = KNOWN_SOURCES,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> RebuildResult:
-    """Rebuild every signal from the stored observations through the known adapters' projectors.
-
-    The run logs its start and, however it ends, one record with its outcome and counts.
-    """
+    """Rebuild every signal from the stored observations through the known adapters' projectors."""
     sources = list(sources)
     log.info("rebuild started", extra={"allow_shrink": allow_shrink})
     began = monotonic()

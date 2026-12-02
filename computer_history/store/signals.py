@@ -1,7 +1,4 @@
-"""The signals table: its row shape, its writes, and the rebuild from stored observations.
-
-Signals come from a projector the caller passes. Observations are only read, never written.
-"""
+"""The signals table: its row shape, its writes and the rebuild from stored observations."""
 
 from __future__ import annotations
 
@@ -40,8 +37,6 @@ Projector = Callable[[str, str], Signal | None]
 
 
 class UnclaimedSource(LookupError):
-    """No source adapter projects observations from this source."""
-
     def __init__(self, source: str) -> None:
         super().__init__(f"no source adapter projects observations from {source!r}")
         self.source = source
@@ -57,7 +52,6 @@ SignalRow = tuple[int, str, str, str, Signal]
 
 
 def write_signals(conn: sqlite3.Connection, rows: Iterable[SignalRow]) -> None:
-    """Insert one signal row per (observation id, source, started_at, ended_at, signal)."""
     conn.executemany(
         _INSERT_SIGNAL,
         (
@@ -75,8 +69,6 @@ class RebuildResult(NamedTuple):
 
 
 class RebuildAborted(RuntimeError):
-    """The rebuild looked wrong and was rolled back. Signals are unchanged."""
-
     def __init__(
         self,
         reason: str,
@@ -101,10 +93,7 @@ def rebuild_signals(
     batch_size: int = DEFAULT_BATCH_SIZE,
     allow_shrink: bool = False,
 ) -> RebuildResult:
-    """Wipe the signals table and re-project every observation, atomically.
-
-    It rolls back if the result looks wrong.
-    """
+    """Wipe the signals table and re-project every observation in one transaction."""
     if conn.in_transaction:
         raise RuntimeError(
             "rebuild_signals opens its own transaction; it must not be called inside transaction()"

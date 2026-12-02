@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
-# Model-check formal/spool/SpoolHandoff.tla with TLC on each config.
-# Manual only: agents do not run this on their own (see .claude/skills/verify-spool-handoff).
-#   formal/check.sh               every config except the on-request ones (about 2 minutes)
-#   formal/check.sh --all         every config in formal/spool/, on-request ones too (about 6 minutes)
+# Model-check formal/spool/SpoolHandoff.tla with TLC, exiting 0 when every config gives its expected result.
+#   formal/check.sh               every config except the on-request ones
+#   formal/check.sh --all         every config
 #   formal/check.sh one_ingest    one config, by name
-# Exit 0 when every config gives its expected result (see EXPECT below).
-# TLC's full output for each config lands in formal/spool/out/<config>.out.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -26,27 +23,16 @@ case "$(uname -s)-$(uname -m)" in
   *) JRE_URL=""; JRE_SHA="" ;;
 esac
 
-# Configs left out unless named or --all is given.
 ON_REQUEST=" two_ingests_steady_clock "
 
-# Expected result per config: "pass", or "fail <Invariant>" for a known
-# finding that the current code has (see .claude/skills/verify-spool-handoff).
-expect() {
-  case "$1" in
-    one_ingest) echo "pass" ;;
-    two_ingests) echo "fail NoLoss" ;;
-    two_ingests_steady_clock) echo "pass" ;;
-    *) echo "pass" ;;
-  esac
-}
-
-fetch() { # url sha dest
-  if [ -f "$3" ] && [ "$(shasum -a 256 "$3" | cut -d' ' -f1)" = "$2" ]; then return; fi
-  mkdir -p "$(dirname "$3")"
-  curl -fsSL "$1" -o "$3.tmp"
-  local got; got="$(shasum -a 256 "$3.tmp" | cut -d' ' -f1)"
-  if [ "$got" != "$2" ]; then rm -f "$3.tmp"; echo "checksum mismatch for $1" >&2; exit 2; fi
-  mv "$3.tmp" "$3"
+fetch() {
+  local url=$1 sha=$2 dest=$3
+  if [ -f "$dest" ] && [ "$(shasum -a 256 "$dest" | cut -d' ' -f1)" = "$sha" ]; then return; fi
+  mkdir -p "$(dirname "$dest")"
+  curl -fsSL "$url" -o "$dest.tmp"
+  local got; got="$(shasum -a 256 "$dest.tmp" | cut -d' ' -f1)"
+  if [ "$got" != "$sha" ]; then rm -f "$dest.tmp"; echo "checksum mismatch for $url" >&2; exit 2; fi
+  mv "$dest.tmp" "$dest"
 }
 
 fetch "$TLA_URL" "$TLA_SHA" "$cache/tla2tools-$TLA_VERSION.jar"
@@ -97,11 +83,10 @@ for name in "${configs[@]}"; do
     got="error"
   fi
   states="$(grep -o '[0-9,]* distinct states found' "$out" | tail -1 || true)"
-  want="$(expect "$name")"
-  if [ "$got" = "$want" ]; then
-    echo "ok    $name: $got as expected ($states)"
+  if [ "$got" = "pass" ]; then
+    echo "ok    $name: pass ($states)"
   else
-    echo "FAIL  $name: got '$got', expected '$want' (see $out)"
+    echo "FAIL  $name: got '$got', expected 'pass' (see $out)"
     status=1
   fi
 done

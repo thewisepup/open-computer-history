@@ -22,7 +22,7 @@ JsonValue = dict[str, Any] | list[Any] | str | int | float | bool | None
 
 
 class SourceUnavailable(RuntimeError):
-    """The source could not be read right now; the runner retries it later."""
+    """The source could not be read right now."""
 
 
 @dataclass(frozen=True)
@@ -42,17 +42,13 @@ class Pull:
 
 
 class Projecting(Protocol):
-    """Maps each stream an adapter can feed to the function that projects its stored payloads."""
-
     projectors: Mapping[str, StreamProjector]
 
 
 class Source(Projecting, Protocol):
     """A source of observations, split into named streams, each with its own progress."""
 
-    def streams(self) -> Sequence[str]:
-        """The streams this source feeds right now."""
-        ...
+    def streams(self) -> Sequence[str]: ...
 
     def pull_after(self, stream: str, position: str | None, *, now: datetime) -> Pull:
         """The stream's settled observations after its stored position, or all of them."""
@@ -66,9 +62,7 @@ class HistorySource(Source, Protocol):
         """The feeds the stream is read from."""
         ...
 
-    def history_start(self, stream: str) -> datetime | None:
-        """Where the stream's history begins, if the source can tell."""
-        ...
+    def history_start(self, stream: str) -> datetime | None: ...
 
     def history_before(
         self, stream: str, start: datetime

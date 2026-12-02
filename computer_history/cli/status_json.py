@@ -261,6 +261,7 @@ def _install(install: InstallDetails, profile: Profile) -> JSONObject:
         "current": _plain(install.current),
         "previous": _plain(install.previous),
         "agent": _plain(install.agent),
+        "agent_record_error": install.agent_record_error,
         "agent_fallback": _plain(install.agent_fallback),
         "last_update": _plain(install.last_update),
         "update_log_error": install.update_log_error,

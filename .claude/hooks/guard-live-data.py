@@ -42,7 +42,6 @@ UNCHECKED_MESSAGE = (
 
 
 def names_live_folder(text):
-    """Says whether text names the live data folder, ignoring quotes and repeated slashes."""
     flattened = re.sub(r"/+", "/", re.sub(r"[\"']|\\(?=\s)", "", text))
     return bool(LIVE_FOLDER.search(flattened))
 
@@ -75,7 +74,6 @@ def runs_cli_from_path(command):
 
 
 def blocked_reason(tool_name, tool_input, cwd):
-    """Returns the message to block a tool call with, or None to let it run."""
     if tool_name == "Bash":
         command = tool_input.get("command")
         if not isinstance(command, str):

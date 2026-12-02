@@ -26,13 +26,11 @@ from computer_history.stable.versions import (
 
 
 class InstallFailed(Exception):
-    """Install or uninstall stopped; the message says why and whether anything changed."""
+    pass
 
 
 @dataclass(frozen=True)
 class InstallReport:
-    """What install did: the current version, and the commit it built when it built one."""
-
     version: str
     built: str | None
     skipped: tuple[GateVerdict, ...]
@@ -42,8 +40,6 @@ class InstallReport:
 
 @dataclass(frozen=True)
 class UninstallReport:
-    """The plists, link, pointers and versions folder uninstall removed."""
-
     removed: tuple[Path, ...]
 
 
@@ -87,7 +83,6 @@ def install(
 
 
 def link_on_path(link: Path, path: str) -> bool:
-    """Whether the link's folder is one of a PATH value's folders, compared once resolved."""
     folder = link.parent.expanduser().resolve()
     return any(
         Path(entry).expanduser().resolve() == folder for entry in path.split(os.pathsep) if entry

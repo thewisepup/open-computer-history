@@ -118,6 +118,17 @@ def test_source_that_cannot_list_its_streams_is_reported_without_a_stream(
     )
 
 
+def test_a_database_error_other_than_a_lock_ends_poll_by_raising_it(
+    conn: sqlite3.Connection,
+) -> None:
+    spool = FakeSource("a")
+    spool.add("a", "a1", 0)
+    spool.before_pull = lambda stream: conn.execute("SELECT 1 FROM no_such_table").close()
+
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        poll(conn, [spool], now=at(60))
+
+
 def test_busy_database_mid_cycle_keeps_earlier_streams_and_ends_the_cycle(
     conn: sqlite3.Connection, locker: sqlite3.Connection
 ) -> None:

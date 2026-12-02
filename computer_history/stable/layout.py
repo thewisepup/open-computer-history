@@ -24,9 +24,6 @@ INSTALLED_AGENT_NAME = "installed-agent.json"
 
 @dataclass(frozen=True)
 class Layout:
-    """Where the stable install keeps its versions, pointers, update log, PATH link, LaunchAgents
-    and logs."""
-
     live: Path
     home: Path
 
@@ -70,7 +67,6 @@ class Layout:
 
     @property
     def capture_agent_plist(self) -> Path:
-        """The capture agent's plist, inside the app bundle at its fixed path."""
         bundle = self.capture_agent_app
         return bundle / "Contents" / "Library" / "LaunchAgents" / f"{CAPTURE_AGENT_LABEL}.plist"
 
@@ -79,11 +75,9 @@ class Layout:
         return self.home / "Library" / "Logs" / LOG_FOLDER_NAME
 
     def command(self, version: Path) -> Path:
-        """The computer-history command inside a version folder, or through a pointer to one."""
         return version / VENV_FOLDER_NAME / "bin" / COMMAND_NAME
 
     def agent_app(self, version: Path) -> Path:
-        """The copy of the capture agent's app a version folder carries."""
         return version / CAPTURE_AGENT_APP
 
     def agent_commit(self, version: Path) -> Path:
@@ -91,14 +85,11 @@ class Layout:
         return version / AGENT_COMMIT_NAME
 
     def fell_back_agent_app(self, version: Path) -> Path:
-        """Where a version folder keeps its agent build after it fell back."""
         return version / FELL_BACK_AGENT_APP
 
     def fell_back_agent_commit(self, version: Path) -> Path:
-        """The note of the commit the build that fell back was built from."""
         return version / FELL_BACK_AGENT_COMMIT_NAME
 
 
 def stable_layout() -> Layout:
-    """The stable install's layout for the current user's home and live folder."""
     return Layout(live=live_folder(), home=Path.home())

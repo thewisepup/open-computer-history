@@ -1,6 +1,5 @@
 import Foundation
 
-/// Writes a slept record as the Mac goes to sleep and a woke record as it wakes from a sleep it recorded; nothing while capture is paused.
 final class SleepRecords: @unchecked Sendable {
     private let pause: PauseSwitch
     private let writer: RecordWriter

@@ -8,7 +8,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-import pytest
 from aw_watchers import (
     AFK_BUCKET,
     WINDOW_BUCKET,
@@ -29,7 +28,7 @@ from computer_history.store import connect
 seconds = st.one_of(st.integers(1, 30), st.integers(100, 240), st.integers(1, 900))
 stretches = st.builds(
     Stretch,
-    kind=st.sampled_from(["active", "idle", "asleep"]),
+    kind=st.sampled_from(["active", "idle", "locked", "asleep"]),
     seconds=seconds,
     app=st.sampled_from(["Code", "Chrome"]),
 )
@@ -44,7 +43,6 @@ days = st.builds(
 
 @contextmanager
 def ingest(day: Day) -> Iterator[tuple[HeartbeatAW, sqlite3.Connection]]:
-    """Live through the day with ingest polling into a fresh store."""
     with tempfile.TemporaryDirectory() as folder:
         aw = HeartbeatAW()
         conn = connect(Path(folder) / "history.db")
@@ -59,7 +57,6 @@ def ingest(day: Day) -> Iterator[tuple[HeartbeatAW, sqlite3.Connection]]:
 def missing_and_cut_off(
     aw: HeartbeatAW, conn: sqlite3.Connection, stream: str, bucket_id: str
 ) -> tuple[set[str], dict[str, tuple]]:
-    """The events never stored, and the stored ones that differ from what ActivityWatch holds."""
     held, stored = bucket_events(aw, bucket_id), stored_events(conn, stream)
     missing = set(held) - set(stored)
     cut_off = {i: (stored[i], held[i]) for i in stored.keys() & held.keys() if stored[i] != held[i]}
@@ -107,13 +104,20 @@ A_PAUSE_OF_TWO_AND_A_HALF_MINUTES = Day(
     poll_phase=0,
     afk_phase=0,
 )
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="a not-afk event settles after 120s but aw-watcher-afk can still extend it for 185s",
+A_SHORT_LOCK_AND_AN_UNLOCK_WITHOUT_INPUT = Day(
+    (
+        Stretch("active", 60, "Code"),
+        Stretch("locked", 30, "Code"),
+        Stretch("idle", 150, "Code"),
+        Stretch("active", 60, "Code"),
+    ),
+    poll_phase=31,
+    afk_phase=0,
 )
+
+
 @example(A_PAUSE_OF_TWO_AND_A_HALF_MINUTES)
+@example(A_SHORT_LOCK_AND_AN_UNLOCK_WITHOUT_INPUT)
 @given(days)
 def test_every_afk_event_is_stored_whole(day: Day) -> None:
     with ingest(day) as (aw, conn):

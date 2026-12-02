@@ -2,14 +2,13 @@ import CoreGraphics
 import Foundation
 import ScreenCaptureKit
 
-/// What asking for a picture of the focused window came to: the picture with the ScreenCaptureKit id of the window it shows, or the reason there is none.
 public enum WindowImage: Sendable {
     case image(CGImage, windowID: CGWindowID)
     case noPermission
     case failed
 }
 
-/// The window to photograph: its app's process, its title, and its frame in screen points from the accessibility tree.
+/// The window to photograph, its frame in screen points from the accessibility tree.
 public struct FocusedWindow: Equatable, Sendable {
     public let processIdentifier: pid_t
     public let title: String?
@@ -23,7 +22,6 @@ struct WindowCandidate: Equatable {
     let title: String?
 }
 
-/// The one on-screen window of the focused window's app whose frame matches it, using the title only to choose among windows with the same frame.
 func matchWindow(_ focused: FocusedWindow, among candidates: [WindowCandidate]) -> CGWindowID? {
     let framed = candidates.filter { $0.processIdentifier == focused.processIdentifier && sameFrame($0.frame, focused.frame) }
     if framed.count == 1 { return framed[0].id }
@@ -31,7 +29,6 @@ func matchWindow(_ focused: FocusedWindow, among candidates: [WindowCandidate]) 
     return titled.count == 1 ? titled[0].id : nil
 }
 
-/// The pixel size to ask for: the window's native size, scaled down so its long edge is at most the given one.
 func captureSize(of points: CGSize, pixelScale: Double, longEdge: Int) -> (width: Int, height: Int) {
     let width = points.width * pixelScale
     let height = points.height * pixelScale
@@ -43,7 +40,6 @@ private func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
     [a.minX - b.minX, a.minY - b.minY, a.width - b.width, a.height - b.height].allSatisfy { abs($0) <= 2 }
 }
 
-/// Takes a still of the focused window through ScreenCaptureKit, answering once with the image or the reason there is none.
 func captureFocusedWindow(_ focused: FocusedWindow, longEdge: Int, answer: @escaping @Sendable (WindowImage) -> Void) {
     SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { content, error in
         guard let content else { return answer(error.map(windowImage(for:)) ?? .failed) }

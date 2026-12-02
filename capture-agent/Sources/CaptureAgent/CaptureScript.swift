@@ -133,7 +133,7 @@ struct CaptureScript: Decodable, Equatable {
         let window: String
     }
 
-    /// The element an app's focus moves to, by its id in one of the app's windows; neither window nor element clears the focus.
+    /// The element an app's focus moves to, by id, with no window or element clearing the focus.
     struct ElementRef: Decodable, Equatable {
         let app: String
         let window: String?

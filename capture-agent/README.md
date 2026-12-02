@@ -26,12 +26,23 @@ Run these from `capture-agent/`.
 ```bash
 scripts/test.sh        # swift test, with the Swift Testing paths Command Line Tools need
 scripts/e2e.sh         # the end-to-end check: a scripted session through the spool into a temp database
-scripts/build.sh       # build, wrap in .build/ComputerHistoryAgent.app, sign, verify
-scripts/install.sh     # refuse unless the guard allows it, then build, replace the installed app,
-                       # register the login item, check it runs, then ask for Screen Recording
-                       # and open its settings pane unless granted (--force: install anyway)
+scripts/build.sh       # build, wrap in .build/ComputerHistoryAgent.app with install-app.sh in
+                       # Contents/Resources, sign, verify
+scripts/install.sh     # refuse unless the guard allows it, build, hand the app to
+                       # computer-history install-agent (which runs its install-app.sh), then
+                       # ask for Screen Recording (--force: install anyway)
+scripts/install-app.sh [--no-screen-recording-request] <built app> <installed app>
+                       # replace the installed app, register the login item, retry until it runs,
+                       # then ask for Screen Recording and open its settings pane unless granted;
+                       # exit 3: the installed agent could not be unregistered, nothing changed
 scripts/uninstall.sh   # unregister the login item, stop the agent, delete the app
 ```
+
+`install-app.sh` is the one copy of the install step. The build puts it inside
+the signed app, so every app built since carries it, the stable install's
+version folders included. `computer-history update` runs the new app's copy
+both to swap the agent in and, with `--no-screen-recording-request`, to put the
+old app back after an agent fallback, since apps built before carry none.
 
 `install.sh` first runs `computer-history check-agent-install` from this
 checkout's `.venv` (created on first use by `scripts/venv-python`), passing
@@ -43,7 +54,9 @@ or the old agent's unregistering. `scripts/install.sh --force` installs anyway
 and lists what it skipped. The conditions are in
 `computer_history/cli/README.md` under check-agent-install. After the build it
 hands the app to `computer-history install-agent` (same README, install-agent),
-which puts it in place and starts it the way `update` does.
+which runs the built app's `install-app.sh` under the install lock the way
+`update` does, then asks for Screen Recording itself, since `install-agent`
+keeps the script's output to itself.
 
 With Xcode installed, plain `swift test` works too. Under Command Line Tools
 alone it cannot find the `Testing` module, so use `scripts/test.sh`. CI runs
@@ -59,7 +72,7 @@ agent=~/Applications/ComputerHistoryAgent.app/Contents/MacOS/computer-history-ag
 "$agent" pause         # stop capturing until resume, across restarts and reboots
 "$agent" resume
 "$agent" check-config  # where the settings came from, every problem, the settings in effect; exit 1 on problems
-"$agent" request-screen-recording  # ask macOS for Screen Recording, open its settings pane unless granted; install.sh runs it
+"$agent" request-screen-recording  # ask macOS for Screen Recording, open its settings pane unless granted; install-app.sh runs it
 "$agent" uninstall
 "$agent" install       # exit 2 means approval is needed in System Settings > General > Login Items & Extensions
 ```
@@ -437,8 +450,10 @@ the queue to empty before it ends, with or without a crash.
 
 ### Screen Recording permission
 
-`scripts/install.sh` asks for the grant once per install: it launches the
-installed app through `open -n -W ... --args request-screen-recording`, so
+`scripts/install-app.sh` asks for the grant once per install from `update`
+(not when an agent fallback puts the old app back), and `install.sh` asks the
+same way after `install-agent` returns:
+it launches the installed app through `open -n -W ... --args request-screen-recording`, so
 macOS asks on behalf of the agent rather than the terminal. That command calls
 `CGRequestScreenCaptureAccess` and, unless that reports the grant held, opens
 the Screen Recording settings pane. Turn on Computer History Agent there.
@@ -697,6 +712,6 @@ Uninstalling leaves the grant in place; `tccutil reset Accessibility
 io.github.thewisepup.computer-history.agent` removes it.
 
 The login item is different: macOS pins it to the exact binary, so a
-rebuilt agent fails its first launch. `scripts/install.sh` detects that,
+rebuilt agent fails its first launch. `scripts/install-app.sh` detects that,
 forces the failed launch that makes macOS record the new binary, and
 registers again.

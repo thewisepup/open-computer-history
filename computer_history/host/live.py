@@ -3,13 +3,11 @@ from __future__ import annotations
 import json
 import logging
 import os
-import plistlib
 import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
-import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -62,10 +60,10 @@ AGENT_BUILD_SCRIPT = Path("scripts") / "build.sh"
 AGENT_BUILT_APP = Path(".build") / "ComputerHistoryAgent.app"
 SIGNING_IDENTITY = "Computer History Code Signing"
 AGENT_BUILD_TIMEOUT_SECONDS = 1800
-AGENT_REGISTER_ATTEMPTS = 3
-AGENT_RUNNING_CHECKS = 6
-AGENT_RUNNING_CHECK_SECONDS = 0.5
-AGENT_REGISTER_RETRY_SECONDS = 1.0
+AGENT_INSTALL_SCRIPT = Path("Contents") / "Resources" / "install-app.sh"
+AGENT_NOT_UNREGISTERED_EXIT = 3
+NO_SCREEN_RECORDING_REQUEST = "--no-screen-recording-request"
+REGISTERING_LINE = re.compile(r"^Registering at (\S+)$", re.MULTILINE)
 NOTIFY_ENV_VAR = "COMPUTER_HISTORY_NOTIFY"
 NOTIFICATION_TITLE = "Computer History"
 NOTIFY_SCRIPT = (
@@ -76,13 +74,7 @@ NOTIFY_SCRIPT = (
 
 
 class LiveHost:
-    def __init__(
-        self,
-        *,
-        sleep: Callable[[float], None] = time.sleep,
-        now: Callable[[], datetime] = lambda: datetime.now(UTC),
-    ) -> None:
-        self._sleep = sleep
+    def __init__(self, *, now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
         self._now = now
 
     def main_commits(self, limit: int) -> list[str]:
@@ -198,52 +190,27 @@ class LiveHost:
             app.parent.mkdir(parents=True, exist_ok=True)
             _run([DITTO, str(source / AGENT_BUILT_APP), str(app)], "copy the built agent")
 
-    def install_agent(self, app: Path, fixed: Path) -> datetime:
-        executable = Path("Contents") / "MacOS" / _bundle_executable(app)
-        label = _bundle_label(app)
-        old = _existing_executable(fixed)
-        if old is not None:
-            try:
-                _run([str(old), "uninstall"], "unregister the installed capture agent")
-            except HostError as exc:
-                raise AgentNotUnregistered(str(exc)) from exc
-        if fixed.exists():
-            shutil.rmtree(fixed)
-        fixed.parent.mkdir(parents=True, exist_ok=True)
-        _run([DITTO, str(app), str(fixed)], f"copy the capture agent to {fixed}")
-        agent = str(fixed / executable)
-        registered_at = self._now()
-        _run([agent, "install"], "register the capture agent")
-        for attempt in range(AGENT_REGISTER_ATTEMPTS):
-            if self._agent_running(label):
-                return registered_at
-            if attempt == AGENT_REGISTER_ATTEMPTS - 1:
-                break
-            # A failed launch makes macOS replace the old binary's launch constraint.
-            doing = f"kickstart {label}"
-            kicked = _command([LAUNCHCTL, "kickstart", f"{_domain()}/{label}"], doing)
-            log.warning(
-                "capture agent did not start, registered again",
-                extra={
-                    "attempt": attempt + 1,
-                    "error": _failure(doing, kicked) if kicked.returncode else None,
-                },
+    def install_agent(
+        self, app: Path, fixed: Path, *, script_from: Path, request_screen_recording: bool
+    ) -> datetime:
+        script = script_from / AGENT_INSTALL_SCRIPT
+        if not script.is_file():
+            raise HostError(
+                f"{script_from} carries no {AGENT_INSTALL_SCRIPT}: it was built before the agent's"
+                " app carried its install script, so update cannot install the agent with it"
             )
-            self._sleep(AGENT_REGISTER_RETRY_SECONDS)
-            _run([agent, "uninstall"], "unregister the capture agent")
-            _run([agent, "install"], "register the capture agent")
-        raise HostError(
-            "the capture agent is registered but did not start (check: launchctl print"
-            f" {_domain()}/{label})"
-        )
-
-    def _agent_running(self, label: str) -> bool:
-        for check in range(AGENT_RUNNING_CHECKS):
-            if self.job(label).pid is not None:
-                return True
-            if check < AGENT_RUNNING_CHECKS - 1:
-                self._sleep(AGENT_RUNNING_CHECK_SECONDS)
-        return False
+        flags = [] if request_screen_recording else [NO_SCREEN_RECORDING_REQUEST]
+        doing = f"install the capture agent from {app} at {fixed}"
+        done = _command(["/bin/sh", str(script), *flags, str(app), str(fixed)], doing)
+        if done.returncode != 0:
+            detail = (done.stderr or done.stdout).strip() or "no output"
+            failure = f"could not {doing}: its install script exited {done.returncode}: {detail}"
+            if done.returncode == AGENT_NOT_UNREGISTERED_EXIT:
+                raise AgentNotUnregistered(failure)
+            raise HostError(failure)
+        for line in done.stderr.splitlines():
+            log.warning("capture agent install script warned", extra={"line": line})
+        return _registered_at(done.stdout) or self._now()
 
     def job(self, label: str) -> JobState:
         doing = f"ask launchd about {label}"
@@ -312,28 +279,13 @@ def _export(commit: str, scratch: Path) -> Path:
     return tops[0]
 
 
-def _bundle_executable(app: Path) -> str:
+def _registered_at(output: str) -> datetime | None:
+    """When the install script registered the agent."""
+    found = REGISTERING_LINE.search(output)
     try:
-        info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
-        return str(info["CFBundleExecutable"])
-    except (OSError, plistlib.InvalidFileException, KeyError) as exc:
-        raise HostError(f"could not read the executable name of {app}: {exc}") from exc
-
-
-def _bundle_label(app: Path) -> str:
-    plists = sorted((app / "Contents" / "Library" / "LaunchAgents").glob("*.plist"))
-    try:
-        return str(plistlib.loads(plists[0].read_bytes())["Label"])
-    except (IndexError, OSError, plistlib.InvalidFileException, KeyError) as exc:
-        raise HostError(f"could not read the launch agent label of {app}: {exc}") from exc
-
-
-def _existing_executable(fixed: Path) -> Path | None:
-    try:
-        found = fixed / "Contents" / "MacOS" / _bundle_executable(fixed)
-    except HostError:
+        return datetime.fromisoformat(found.group(1)) if found else None
+    except ValueError:
         return None
-    return found if found.is_file() else None
 
 
 def _domain() -> str:

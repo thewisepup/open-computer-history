@@ -63,7 +63,8 @@ def cmd_install_agent(args: argparse.Namespace) -> int:
         )
         return 1
     try:
-        args.host.install_agent(args.app.absolute(), fixed)
+        app = args.app.absolute()
+        args.host.install_agent(app, fixed, script_from=app, request_screen_recording=False)
     except HostError as exc:
         print(f"install-agent failed: {exc}", file=sys.stderr)
         return 1

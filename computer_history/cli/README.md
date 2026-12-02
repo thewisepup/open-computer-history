@@ -232,13 +232,15 @@ holds for HEAD 572c48b` and exits 0.
 ```
 
 The capture agent's install script runs this once the guard allows it and the
-build is done. It is the same host adapter call `update` swaps the agent with:
-it unregisters the installed agent, copies the build to
-`~/Applications/ComputerHistoryAgent.app`, registers it and waits for launchd
-to show it running. An agent that does not start is kickstarted, unregistered
-and registered again a few times, each retry logged as a warning with the
-kickstart's error. It holds the install lock, so it never runs beside an
-`update`. Illustrative output:
+build is done. It is the same host adapter call `update` swaps the agent with,
+running the build's own `Contents/Resources/install-app.sh` without its Screen
+Recording request (the install script asks after): it unregisters the
+installed agent, copies the build to `~/Applications/ComputerHistoryAgent.app`,
+registers it and waits for launchd to show it running. An agent that does not
+start is kickstarted, unregistered and registered again up to twice, each line
+the script reports on stderr logged as a warning, a failed kickstart's error
+included. It holds the install lock, so it never runs beside an `update`.
+Illustrative output:
 
 ```
 $ .venv/bin/computer-history install-agent capture-agent/.build/ComputerHistoryAgent.app
@@ -246,9 +248,10 @@ Profile dev (branch main at 572c48b), stable install .../ComputerHistory
 Running from ~/Applications/ComputerHistoryAgent.app
 ```
 
-An agent that never starts exits 1 with `install-agent failed: the capture
-agent is registered but did not start (check: launchctl print
-gui/501/io.github.thewisepup.computer-history.agent)`. Passing the installed
+An agent that never starts exits 1 with `install-agent failed: could not
+install the capture agent from ... at ...: its install script exited 1: ...
+The agent is registered but did not start. Check: launchctl print
+gui/501/io.github.thewisepup.computer-history.agent`. Passing the installed
 app itself is refused before anything changes.
 
 ## backup and restore — the daily backup and putting one back

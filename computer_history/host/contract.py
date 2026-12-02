@@ -82,9 +82,11 @@ class Host(Protocol):
         """Build and sign the capture agent from a fresh export of a commit, into the app path."""
         ...
 
-    def install_agent(self, app: Path, fixed: Path) -> datetime:
-        """Put an app over the agent's fixed path, register it and wait for it to run, registering
-        it again up to twice. Returns when it was first registered."""
+    def install_agent(
+        self, app: Path, fixed: Path, *, script_from: Path, request_screen_recording: bool
+    ) -> datetime:
+        """Replace the agent app at the fixed path with this one and register it, returning when it
+        was registered."""
         ...
 
     def job(self, label: str) -> JobState: ...

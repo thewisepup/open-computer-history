@@ -33,6 +33,7 @@ from computer_history.stable import (
 FAKE_PYTHON = "python3.12"
 AGENT_TREE = "e" * 40
 AGENT_EXECUTABLE = Path("Contents") / "MacOS" / "ComputerHistoryAgent"
+AGENT_INSTALL_SCRIPT = Path("Contents") / "Resources" / "install-app.sh"
 MIGRATIONS = Path(computer_history.store.__file__).parent / "migrations"
 OFFLINE = "could not list main's newest commits from GitHub: offline"
 NOT_A_CHECKOUT = "could not read the checkout's HEAD: fatal: not a git repository"
@@ -57,6 +58,8 @@ def agent_built_from(app: Path) -> str | None:
 def lay_out_agent(app: Path, commit: str) -> None:
     (app / AGENT_EXECUTABLE).parent.mkdir(parents=True)
     (app / AGENT_EXECUTABLE).write_text(f"agent built from {commit}\n")
+    (app / AGENT_INSTALL_SCRIPT).parent.mkdir(parents=True)
+    (app / AGENT_INSTALL_SCRIPT).write_text("#!/bin/sh\n")
 
 
 BackendStart = Callable[["FakeHost"], None]
@@ -202,6 +205,7 @@ class FakeHost:
         self.agent_register_error = agent_register_error
         self.agent_unregister_errors = list(agent_unregister_errors)
         self.agent_starts = list(agent_starts)
+        self.screen_recording_requests: list[str] = []
         self.calls: list[tuple[str, str]] = []
 
     def main_commits(self, limit: int) -> list[str]:
@@ -254,8 +258,12 @@ class FakeHost:
         if self.agent_build_interrupted:
             raise KeyboardInterrupt
 
-    def install_agent(self, app: Path, fixed: Path) -> datetime:
+    def install_agent(
+        self, app: Path, fixed: Path, *, script_from: Path, request_screen_recording: bool
+    ) -> datetime:
         self.calls.append(("install_agent", str(app)))
+        if not (script_from / AGENT_INSTALL_SCRIPT).is_file():
+            raise HostError(f"{script_from} carries no {AGENT_INSTALL_SCRIPT}")
         unregister_error = (
             self.agent_unregister_errors.pop(0) if self.agent_unregister_errors else None
         )
@@ -269,6 +277,8 @@ class FakeHost:
             raise HostError(self.agent_register_error)
         if self.agent_starts:
             self.agent_starts.pop(0)(self)
+        if request_screen_recording:
+            self.screen_recording_requests.append(str(fixed))
         return registered_at
 
     def job(self, label: str) -> JobState:

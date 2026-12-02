@@ -48,10 +48,9 @@ def swap_agent(host: Host, layout: Layout, prepared: Prepared) -> AgentSwap:
     installed = installed_agent(layout)
     try:
         layout.installed_agent.unlink(missing_ok=True)
+        new = layout.agent_app(layout.versions / prepared.new)
         at = host.install_agent(
-            layout.agent_app(layout.versions / prepared.new),
-            layout.capture_agent_app,
-            request_screen_recording=True,
+            new, layout.capture_agent_app, script_from=new, request_screen_recording=True
         )
     except AgentNotUnregistered as exc:
         problems = [
@@ -83,7 +82,7 @@ def fall_back_agent(
     old, new = prepared.old.name, prepared.new
     problems: list[str] = []
     kept = None
-    if _reinstall(host, layout, old, problems):
+    if _reinstall(host, layout, prepared, problems):
         kept = _set_aside(layout, prepared, problems)
     entry = UpdateLogEntry(now(), UpdateAction.AGENT_FELL_BACK, new, old, reason)
     append_or_note(layout.update_log, entry, problems)
@@ -97,7 +96,8 @@ def fall_back_agent(
     return AgentFellBack(kept, tuple(problems))
 
 
-def _reinstall(host: Host, layout: Layout, old: str, problems: list[str]) -> bool:
+def _reinstall(host: Host, layout: Layout, prepared: Prepared, problems: list[str]) -> bool:
+    old = prepared.old.name
     folder = layout.versions / old
     app = layout.agent_app(folder)
     try:
@@ -110,7 +110,12 @@ def _reinstall(host: Host, layout: Layout, old: str, problems: list[str]) -> boo
         )
         return False
     try:
-        at = host.install_agent(app, layout.capture_agent_app, request_screen_recording=False)
+        at = host.install_agent(
+            app,
+            layout.capture_agent_app,
+            script_from=layout.agent_app(layout.versions / prepared.new),
+            request_screen_recording=False,
+        )
     except AgentNotUnregistered as exc:
         stays = f"the new capture agent could not be unregistered, so it stays: {exc}"
         problems.append(f"{stays} ({REINSTALL_HINT})")

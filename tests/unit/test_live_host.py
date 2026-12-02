@@ -692,6 +692,7 @@ INSTALL_SCRIPT = (
 )
 FAKE_LABEL = "test.computer-history.fake-agent"
 REGISTERED = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+CLOCK_SECONDS = int(REGISTERED.timestamp())
 has_plistbuddy = pytest.mark.skipif(
     not Path("/usr/libexec/PlistBuddy").exists(),
     reason="the install script reads the bundle's plists with macOS's PlistBuddy",
@@ -728,8 +729,8 @@ def fake_macos(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, log: Path, running_from: int
 ) -> None:
     """launchctl, open, ditto, sleep and date on PATH: launchd shows the job running from the given
-    print on, the time is REGISTERED and 7 seconds, and everything but a print is logged, open as
-    the app it opens and its arguments."""
+    print on, the clock reads CLOCK_SECONDS, and everything but a print is logged, open as the app
+    it opens and its arguments."""
     bin_folder = tmp_path / "bin"
     prints = tmp_path / "prints"
     fake_command(
@@ -744,11 +745,14 @@ def fake_macos(
     )
     fake_command(bin_folder / "ditto", 'cp -R "$1" "$2"')
     fake_command(bin_folder / "sleep", "exit 0")
-    fake_command(bin_folder / "date", "echo 2026-11-20T12:00:07Z")
+    fake_command(
+        bin_folder / "date",
+        f'if [ "$2" = +%s ]; then echo {CLOCK_SECONDS}; else exec /bin/date "$@"; fi',
+    )
     monkeypatch.setenv("PATH", f"{bin_folder}:{os.environ['PATH']}")
 
 
-def test_an_app_built_before_it_carried_its_install_script_is_refused(
+def test_an_app_that_carries_no_install_script_cannot_install_the_agent(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     app = agent_app(tmp_path / "version", tmp_path / "log")
@@ -756,7 +760,9 @@ def test_an_app_built_before_it_carried_its_install_script_is_refused(
     ran = commands_answer_each(monkeypatch, {})
 
     with pytest.raises(HostError, match="carries no Contents/Resources/install-app.sh: it was"):
-        LiveHost().install_agent(app, tmp_path / "fixed.app", request_screen_recording=True)
+        LiveHost().install_agent(
+            app, tmp_path / "fixed.app", script_from=app, request_screen_recording=True
+        )
 
     assert ran == []
 
@@ -771,23 +777,29 @@ def test_a_failed_install_script_is_a_host_error_with_its_exit_status_and_output
     commands_answer_each(monkeypatch, {"/bin/sh": (code, "", "Operation not permitted\n")})
 
     with pytest.raises(raised, match=f"its install script exited {code}: Operation not") as found:
-        LiveHost().install_agent(app, tmp_path / "fixed.app", request_screen_recording=True)
+        LiveHost().install_agent(
+            app, tmp_path / "fixed.app", script_from=app, request_screen_recording=True
+        )
 
     assert type(found.value) is raised
 
 
-def test_the_swap_time_is_when_the_install_script_registered_the_agent(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("printed", "swapped_at"),
+    [("Registering at 2026-11-20T12:00:07Z\n", REGISTERED.replace(second=7)), ("", REGISTERED)],
+    ids=["printed", "missing"],
+)
+def test_the_swap_time_is_when_the_install_script_registered_the_agent_else_when_it_ended(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, printed: str, swapped_at: datetime
 ) -> None:
     app = agent_app(tmp_path / "version", tmp_path / "log")
-    printed = "Registering at 2026-11-20T12:00:07Z\nInstalled.\nRunning from x\n"
-    commands_answer_each(monkeypatch, {"/bin/sh": (0, printed, "")})
+    commands_answer_each(monkeypatch, {"/bin/sh": (0, f"{printed}Running from x\n", "")})
 
     at = LiveHost(now=lambda: REGISTERED).install_agent(
-        app, tmp_path / "fixed.app", request_screen_recording=True
+        app, tmp_path / "fixed.app", script_from=app, request_screen_recording=True
     )
 
-    assert at == REGISTERED.replace(second=7)
+    assert at == swapped_at
 
 
 @has_plistbuddy
@@ -800,11 +812,11 @@ def test_the_install_script_replaces_the_app_and_registers_it_again_until_it_run
     fixed = agent_app(tmp_path / "Applications", log, executable="old-agent")
     fake_macos(monkeypatch, tmp_path, log, running_from=7)
 
-    at = LiveHost(now=lambda: REGISTERED).install_agent(
-        app, fixed, request_screen_recording=request_screen_recording
+    at = LiveHost().install_agent(
+        app, fixed, script_from=app, request_screen_recording=request_screen_recording
     )
 
-    assert at == REGISTERED.replace(second=7)
+    assert at == datetime.fromtimestamp(CLOCK_SECONDS + 1, UTC)
     asked = [f"open {fixed} request-screen-recording"] if request_screen_recording else []
     assert log.read_text().splitlines() == [
         "old-agent uninstall",
@@ -819,6 +831,23 @@ def test_the_install_script_replaces_the_app_and_registers_it_again_until_it_run
 
 
 @has_plistbuddy
+def test_an_app_without_its_install_script_is_put_back_by_the_newest_apps_script(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    log = tmp_path / "log"
+    older = agent_app(tmp_path / "older", log, executable="older-agent")
+    (older / live.AGENT_INSTALL_SCRIPT).unlink()
+    newest = agent_app(tmp_path / "newest", log)
+    fixed = agent_app(tmp_path / "Applications", log)
+    fake_macos(monkeypatch, tmp_path, log, running_from=1)
+
+    LiveHost().install_agent(older, fixed, script_from=newest, request_screen_recording=False)
+
+    assert log.read_text().splitlines() == ["agent uninstall", "older-agent install"]
+    assert (fixed / "Contents" / "MacOS" / "older-agent").is_file()
+
+
+@has_plistbuddy
 def test_an_installed_agent_that_cannot_be_unregistered_is_left_as_it_was(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -828,7 +857,7 @@ def test_an_installed_agent_that_cannot_be_unregistered_is_left_as_it_was(
     fake_macos(monkeypatch, tmp_path, log, running_from=1)
 
     with pytest.raises(AgentNotUnregistered, match="exited 3: could not unregister the installed"):
-        LiveHost().install_agent(app, fixed, request_screen_recording=True)
+        LiveHost().install_agent(app, fixed, script_from=app, request_screen_recording=True)
 
     assert log.read_text().splitlines() == ["old-agent uninstall"]
     assert (fixed / "Contents" / "MacOS" / "old-agent").is_file()

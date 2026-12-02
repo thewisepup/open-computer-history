@@ -13,6 +13,7 @@ import pytest
 from cli_output import STATUS, RunCli, section
 from fake_aw import FakeAW
 from fake_host import (
+    AGENT_INSTALL_SCRIPT,
     AgentStart,
     FakeHost,
     FakeHostOptions,
@@ -212,7 +213,7 @@ def test_a_failed_copy_of_the_installed_app_leaves_it_running_and_the_old_copy_a
     old_folder = layout.versions / OLD
     lay_out_agent(layout.agent_app(old_folder), OLDEST)
     layout.agent_commit(old_folder).write_text(f"{OLDEST}\n")
-    unreadable = layout.capture_agent_app / "Contents" / "Resources" / "locked"
+    unreadable = layout.capture_agent_app / "Contents" / "Frameworks" / "locked"
     unreadable.parent.mkdir(parents=True)
     unreadable.write_text("x")
     unreadable.chmod(0)
@@ -234,7 +235,7 @@ def test_a_failed_copy_of_the_installed_app_leaves_it_running_and_the_old_copy_a
     found = installed_agent(layout)
     assert isinstance(found, InstalledAgent) and found.built_from == OLDER
     assert agent_built_from(layout.agent_app(old_folder)) == OLDEST
-    assert not (layout.agent_app(old_folder) / "Contents" / "Resources").exists()
+    assert not (layout.agent_app(old_folder) / "Contents" / "Frameworks").exists()
     assert layout.agent_commit(old_folder).read_text() == f"{OLDEST}\n"
     assert sorted(path.name for path in old_folder.iterdir() if "Agent" in path.name) == [
         layout.agent_app(old_folder).name
@@ -525,6 +526,22 @@ def test_a_silent_agent_while_active_falls_back_to_the_old_app_and_keeps_the_new
     }
     assert (updated["action"], updated["agent"]) == ("updated", "fell back")
     assert AGENT_ACTIVE_SECONDS <= clock.elapsed < AGENT_ACTIVE_SECONDS + 5
+
+
+def test_an_old_agent_built_before_apps_carried_the_install_script_is_put_back_with_the_new_ones(
+    run: RunCli, layout: Layout, clock: Clock, aw: FakeAW
+) -> None:
+    active(aw)
+    (layout.capture_agent_app / AGENT_INSTALL_SCRIPT).unlink()
+    host = agent_update(layout, stays_silent)
+
+    code, out, err = run(stable_code(layout), "update", host=host)
+
+    assert code == AGENT_FELL_BACK_EXIT_CODE, err
+    assert agent_line(out) == f"  agent         fell back to {OLD}'s capture agent: {SILENT}"
+    assert not [line for line in out if "warning" in line]
+    assert agent_built_from(layout.capture_agent_app) == OLDER
+    assert not (layout.capture_agent_app / AGENT_INSTALL_SCRIPT).exists()
 
 
 def test_idle_time_does_not_count_toward_the_wait(

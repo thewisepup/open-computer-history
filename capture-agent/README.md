@@ -38,10 +38,10 @@ scripts/uninstall.sh   # unregister the login item, stop the agent, delete the a
 ```
 
 `install-app.sh` is the one copy of the install step. The build puts it inside
-the signed app, so every copy of the app (the stable install's version folders
-included) carries the script that installs it: `computer-history update` runs
-the new app's copy to swap the agent in, and the old app's copy, with
-`--no-screen-recording-request`, to put it back after an agent fallback.
+the signed app, so every app built since carries it, the stable install's
+version folders included. `computer-history update` runs the new app's copy
+both to swap the agent in and, with `--no-screen-recording-request`, to put the
+old app back after an agent fallback, since apps built before carry none.
 
 `install.sh` first runs `computer-history check-agent-install` from this
 checkout's `.venv` (created on first use by `scripts/venv-python`), passing

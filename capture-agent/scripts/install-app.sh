@@ -1,6 +1,5 @@
 #!/bin/sh
-# LiveHost.install_agent reads the "Registering at" line as the swap time, and exit 3 as the
-# installed agent not unregistered, with nothing changed.
+# Exit 3: the installed agent could not be unregistered, and nothing changed.
 set -eu
 usage="usage: $0 [--no-screen-recording-request] <built app> <installed app>"
 request=yes
@@ -46,7 +45,7 @@ fi
 mkdir -p "$(dirname "$app")"
 rm -rf "$app"
 ditto "$built" "$app"
-echo "Registering at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "Registering at $(date -u -r $(( $(date -u +%s) + 1 )) +%Y-%m-%dT%H:%M:%SZ)"
 "$agent" install
 
 for _ in 1 2 3; do

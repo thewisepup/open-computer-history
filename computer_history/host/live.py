@@ -188,16 +188,17 @@ class LiveHost:
             app.parent.mkdir(parents=True, exist_ok=True)
             _run([DITTO, str(source / AGENT_BUILT_APP), str(app)], "copy the built agent")
 
-    def install_agent(self, app: Path, fixed: Path, *, request_screen_recording: bool) -> datetime:
-        script = app / AGENT_INSTALL_SCRIPT
+    def install_agent(
+        self, app: Path, fixed: Path, *, script_from: Path, request_screen_recording: bool
+    ) -> datetime:
+        script = script_from / AGENT_INSTALL_SCRIPT
         if not script.is_file():
             raise HostError(
-                f"{app} carries no {AGENT_INSTALL_SCRIPT}: it was built before the agent's app"
-                " carried its own install script, so update cannot install it"
+                f"{script_from} carries no {AGENT_INSTALL_SCRIPT}: it was built before the agent's"
+                " app carried its install script, so update cannot install the agent with it"
             )
         flags = [] if request_screen_recording else [NO_SCREEN_RECORDING_REQUEST]
         doing = f"install the capture agent from {app} at {fixed}"
-        started = self._now()
         done = _command(["/bin/sh", str(script), *flags, str(app), str(fixed)], doing)
         if done.returncode != 0:
             detail = (done.stderr or done.stdout).strip() or "no output"
@@ -205,7 +206,7 @@ class LiveHost:
             if done.returncode == AGENT_NOT_UNREGISTERED_EXIT:
                 raise AgentNotUnregistered(failure)
             raise HostError(failure)
-        return _registered_at(done.stdout, started)
+        return _registered_at(done.stdout) or self._now()
 
     def job(self, label: str) -> JobState:
         doing = f"ask launchd about {label}"
@@ -274,14 +275,13 @@ def _export(commit: str, scratch: Path) -> Path:
     return tops[0]
 
 
-def _registered_at(output: str, started: datetime) -> datetime:
-    """When the install script first registered the agent, as it printed it to the second, or
-    when it was started if it printed no readable time."""
+def _registered_at(output: str) -> datetime | None:
+    """When the install script registered the agent."""
     found = REGISTERING_LINE.search(output)
     try:
-        return datetime.fromisoformat(found.group(1)) if found else started
+        return datetime.fromisoformat(found.group(1)) if found else None
     except ValueError:
-        return started
+        return None
 
 
 def _domain() -> str:

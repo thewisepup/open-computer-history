@@ -1,19 +1,70 @@
 # Pull requests
 
-Every pull request description follows this shape. The reader skims the top
-five sections to decide how hard to look and flag anything wrong, then opens
-the collapsed sections for detail. Write in plain bullets for a reviewer who
-has not seen the work. The `pr-body` check (`docs/agents/checks.md`) fails a
-description that drops a section or the Door and Blast line.
+Every pull request description opens with a decision box, then follows this
+shape. Brandon reads the box to decide whether to merge, skims the top
+sections to flag anything wrong, then opens the collapsed sections for
+detail. Write in plain bullets for a reviewer who has not seen the work. The
+`pr-body` check (`docs/agents/checks.md`) fails a description that drops a
+section or doesn't open with a filled-in box.
 
 ## Writing rules
 
 - Bullets, one idea each, one or two lines long. No paragraphs.
-- The top five sections use plain words. Leave out function names, internal
-  terms, milestone and ticket numbers. If a sentence only makes sense to
-  someone who read the code, rewrite it or move it into the Walkthrough.
+- The box and the top four sections use plain words. Leave out function
+  names, internal terms, milestone and ticket numbers. If a sentence only
+  makes sense to someone who read the code, rewrite it or move it into the
+  Walkthrough.
 - Say each thing once and in one place.
 - A section that does not apply says "None". Never drop a section.
+
+## The decision box
+
+The first lines of the description, before **What this does**. The door and
+blast are as `docs/agents/merge-risk.md` defines them.
+
+A two-way door gets one line:
+`✅ **Two-way, merges itself.** Blast: low | medium | high (<who it hits>)`.
+
+A one-way door gets the box, with every item in this order:
+
+```markdown
+> 🚪 **Needs your OK: one-way (<trigger name>)**
+> - **Decide:** <a yes/no question about your world, not about code>
+> - **Why you should care:** <what this touches in your day, in user terms>
+> - **If wrong:** <what you'd see>
+> - **My call:** approve | hold — <one reason>
+> - **Undo:** <what reverting costs, and anything it leaves behind>
+> - ✅ <each thing a test or command run for this change proves>
+> - ❌ <each thing nothing proves: the [Gap]s>
+> - **Approve:** merge it yourself
+```
+
+- The header names the trigger. When an escape hatch made it one-way, it
+  says which and what was unsure, e.g. "one-way (unsure: whether the new
+  field changes stored rows)".
+- **My call** is `approve` or `hold`, then the reason. The daily digest
+  lists every waiting box and mentions Brandon for a `hold`.
+- Each ✅ is backed by output in Testing; a claim nothing ran is a ❌.
+- A conflict fixer's resolution goes in as a ✅ or ❌ line, quoting its
+  comment.
+- What the `door` check requires of the box is in
+  `docs/agents/merge-risk.md`.
+
+Illustrative, for #240 (never reuse a spool file name):
+
+```markdown
+> 🚪 **Needs your OK: one-way (spool deletion)**
+> - **Decide:** Should ingest delete a spool file only when it is still the exact file it read?
+> - **Why you should care:** two ingests at once plus a clock set back could silently delete
+>   captured activity nobody had read yet; nothing reported it.
+> - **If wrong:** captured window text or screenshots stop showing up for a stretch of the day,
+>   and status reports nothing wrong.
+> - **My call:** approve — the agent never reuses a name now and both new tests failed before.
+> - **Undo:** revert and update; any file deleted wrongly in between is gone for good.
+> - ✅ 270 Swift tests and 26 end-to-end tests pass; both new tests failed without the fix.
+> - ❌ The TLA+ model of the handoff changed and hasn't been checked (`formal/check.sh`).
+> - **Approve:** merge it yourself
+```
 
 ## The shape
 
@@ -26,13 +77,6 @@ description that drops a section or the Door and Blast line.
    - refactor: what got simpler and why it is simpler;
    - schema or storage change: the effect on performance and on features;
    - fix: what was broken and who it hit.
-
-   End with one line,
-   `Door: one-way | two-way (<trigger or why>) · Blast: low | medium | high (<who it hits>)`.
-   The door says who merges and the blast says what breaks if it is wrong,
-   both as `docs/agents/merge-risk.md` defines them (for example,
-   "Door: one-way (trigger 2, spool handoff) · Blast: high (capture could
-   lose records)").
 3. **Call-outs**: one sentence per item, each tagged:
    - `[Action]` something you must do (merge order, a new dependency, steps
      after merging), in one line; the steps themselves go in Try it yourself;
@@ -42,24 +86,7 @@ description that drops a section or the Door and Blast line.
 
    Write "None" when there are none. No rationale paragraphs: if the reason
    takes more than a clause, it goes in the Walkthrough.
-4. **Risk**: what Brandon needs to judge a merge without reading the code.
-   A two-way door may say "None: two-way door". A one-way door fills in every
-   item, in plain words:
-   - **Why you're reading this**: the trigger, from `docs/agents/merge-risk.md`;
-   - **What could go wrong**: the concrete failure, and who it hits;
-   - **Why we think it won't**: only claims a test or command backs, run for
-     this change, with its output in Testing;
-   - **Not proven**: the `[Gap]`s, or "None";
-   - **How you'd notice**: the symptom, and where it shows (`status`, a
-     notification, CI);
-   - **How to undo**: the revert and anything it leaves behind (a migrated
-     database, a reinstalled agent);
-   - **Merge-conflict resolution**: "None", or a plain-words account of each
-     conflict resolved and how, quoting the conflict fixer's comment.
-
-   What counts as filled in, and how the `door` check reports a gap, is in
-   `docs/agents/merge-risk.md`.
-5. **Testing**: what was run and the verdict, in 2 to 4 bullets. For example,
+4. **Testing**: what was run and the verdict, in 2 to 4 bullets. For example,
    "CI green (9/9)" or "ran install, update and a forced fallback against an
    isolated run; the fallback restored the backup". Then the evidence,
    collapsed, pasted from real runs and never summarised:
@@ -73,7 +100,7 @@ description that drops a section or the Door and Blast line.
      `![what it shows](https://github.com/thewisepup/open-computer-history/blob/pr-evidence/<pr-number>/<file>.png?raw=true)`;
    - the test that fails without the change;
    - review findings and what was done about each.
-6. **Try it yourself**: what only you can check, as copy-paste steps from the
+5. **Try it yourself**: what only you can check, as copy-paste steps from the
    `pr-checklist` skill. Each step says whether it runs in the dev checkout or
    the stable install, the exact command, what to expect and how long to wait.
    Steps needed after merging (`computer-history update`, reinstalling the
@@ -81,16 +108,16 @@ description that drops a section or the Door and Blast line.
    Anything a command can show is checked by the agent and lands in Testing
    instead. With nothing left for you, write "Nothing to do by hand: all
    checked above."
-7. **Walkthrough**, collapsed, written with the `pr-walkthrough` skill:
+6. **Walkthrough**, collapsed, written with the `pr-walkthrough` skill:
    - **New files**: each file created and why it exists.
    - **Data models**: record formats, tables and types created or changed,
      each with a sample value before and after.
    - **Workflow**: how the code flows end to end, as numbered steps.
    - **Key functions**: the high-level functions and methods added, and what
      each does.
-8. **How to review**, collapsed: the order to read files in, and what is
+7. **How to review**, collapsed: the order to read files in, and what is
    skim-only (fixtures, generated output, renames).
-9. **Notes**: bookkeeping. The milestone or spec, "folds the milestone's
+8. **Notes**: bookkeeping. The milestone or spec, "folds the milestone's
    stack into one PR", `Closes #…`, and follow-ups.
 
 ## Example
@@ -98,6 +125,8 @@ description that drops a section or the Door and Blast line.
 Illustrative, the top of a refactor:
 
 ```markdown
+✅ **Two-way, merges itself.** Blast: medium (wrong answers from the stable install until a revert)
+
 ## What this does
 - Only the ActivityWatch adapter reads ActivityWatch now. Ingest, backfill
   and the tests all go through the same two calls.
@@ -107,16 +136,11 @@ Illustrative, the top of a refactor:
 ## Why you should care
 - There is one place that decides where to resume reading ActivityWatch, so
   the tests exercise exactly what production runs.
-- Door: two-way (a pure refactor CI covers) · Blast: medium (wrong answers
-  from the stable install until a revert)
 
 ## Call-outs
 - [Choice] Kept `pull.py` as its own file rather than merging it into a
   ~300-line adapter.
 - [Action] Conflicts with #127 in two export lists: keep #127's names.
-
-## Risk
-- None: two-way door
 ```
 
 ## Keeping the diff reviewable
@@ -125,5 +149,5 @@ Illustrative, the top of a refactor:
   else in it.
 - A pull request with more than about 600 changed lines of hand-written code
   is split before review.
-- `.github/pull_request_template.md` holds the same headings, and
+- `.github/pull_request_template.md` holds the same headings and box, and
   `tests/unit/test_standards.py` fails when the two drift.

@@ -15,26 +15,43 @@ RULES = "docs/agents/merge-risk-paths.txt"
 ONE_WAY_LABEL = "door:one-way"
 DELETED = "deleted "
 TAG = re.compile(r"([1-7]) (\S.*)")
-RISK_HEADING = re.compile(r"## Risk[ \t]*")
-FENCE = re.compile(r"\s*(```|~~~)")
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 BULLET = re.compile(r"^\s*(?:(?:[-*]|\d+[.)])(?=\s|$)\s*)?(?:\[[ x]\]\s*)?")
-RISK_ITEM = re.compile(
+TOP_BULLET = re.compile(r"(?:[-*]|\d+[.)])(?:\s|$)")
+ITEM = re.compile(
     r"^\s*(?:[-*]|\d+[.)])\s+(?:\*\*|__)?(?P<label>[^:]+?)(?:\*\*|__)?\s*:(?:\*\*|__)?"
     r"(?P<value>.*)$"
 )
-RISK_ITEMS = (
-    "Why you're reading this",
-    "What could go wrong",
-    "Why we think it won't",
-    "Not proven",
-    "How you'd notice",
-    "How to undo",
-    "Merge-conflict resolution",
-)
-MAY_SAY_NONE = ("Not proven", "Merge-conflict resolution")
+QUOTE = re.compile(r"^\s*>[ \t]?")
+ONE_WAY_BOX = re.compile(r"Needs your OK: one-way \((?P<why>.*)\)")
+TWO_WAY_BOX = re.compile(r"Two-way, merges itself\.")
+BOX_ITEMS = ("Decide", "Why you should care", "If wrong", "My call", "Undo")
+BOX_LABELS = (*BOX_ITEMS, "Approve")
+CALL = re.compile(r"(?P<call>approve|hold)\b(?!\s*(?:[|/]|or\b))\W*(?P<reason>.*)")
 PLACEHOLDERS = {"", "none", "tbd", "todo", "tk", "n/a", "na", "-", "--", "...", "?", "x"}
+HINT = re.compile(r"<[^<>]*\s[^<>]*>")
 MARKUP = re.compile(r"[*_`]")
+MIGRATIONS = "computer_history/store/migrations/"
+SQL_COMMENT = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
+LOSSY_SQL = re.compile(r"\b(DROP|DELETE|UPDATE|REPLACE|TRUNCATE)\b", re.IGNORECASE)
+LOSSY_CODE = re.compile(
+    r"\b(?:DELETE\s+FROM|UPDATE|DROP\s+TABLE(?:\s+IF\s+EXISTS)?|REPLACE\s+INTO|ALTER\s+TABLE)"
+    r"\s+observations\b|\bDROP\s+TRIGGER\b",
+    re.IGNORECASE,
+)
+CODE_FOLDER = "computer_history/"
+PYPROJECT = "pyproject.toml"
+STRICTNESS = ("tool.pyright", "tool.ruff", "tool.pytest.ini_options")
+PERMISSIVE_KEY = re.compile(r"ignore|exclude|omit|filterwarnings|addopts", re.IGNORECASE)
+LEVELS = (("off", "basic", "standard", "strict"), ("none", "information", "warning", "error"))
+TEST_FILE = re.compile(r"tests/(?:.+/)?test_(?P<subject>[^/]+)\.py")
+SWIFT_TEST = re.compile(r"capture-agent/Tests/(?:.+/)?(?P<subject>[^/]+)Tests\.swift")
+IMPORT = re.compile(
+    r"^[ \t]*(?:from[ \t]+(?P<module>computer_history[\w.]*)[ \t]+import[ \t]+"
+    r"(?P<names>\([^)]*\)|[^\n#]+)|import[ \t]+(?P<plain>computer_history[\w.]*))",
+    re.MULTILINE,
+)
+LOAD_SCRIPT = re.compile(r"""load_script\(\s*["']([\w.-]+)["']""")
 NOTICE_MARKER = "<!-- door-notice -->"
 UNPRINTABLE = re.compile(r"[^\x20-\x7e]")
 
@@ -60,6 +77,13 @@ class Rule:
 class Change:
     path: str
     deleted: bool
+
+
+@dataclass(frozen=True)
+class Box:
+    one_way: bool
+    header: str
+    lines: list[str]
 
 
 def compile_glob(glob: str) -> re.Pattern[str]:
@@ -135,6 +159,176 @@ def verify(*refs: str) -> None:
         git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
 
 
+def show(rev: str, path: str) -> str | None:
+    try:
+        return git("show", f"{rev}:{path}")
+    except subprocess.CalledProcessError:
+        return None
+
+
+def lossy_migrations(fork: str, head: str, changes: list[Change]) -> list[str]:
+    reasons: list[str] = []
+    for change in changes:
+        if not (change.path.startswith(MIGRATIONS) and change.path.endswith(".sql")):
+            continue
+        if change.deleted:
+            why = "an applied migration deleted or moved"
+        elif show(fork, change.path) is not None:
+            why = "an applied migration changed"
+        else:
+            sql = SQL_COMMENT.sub("", show(head, change.path) or "")
+            words = sorted({word.upper() for word in LOSSY_SQL.findall(sql)})
+            if not words:
+                continue
+            why = f"a migration that rewrites or drops existing rows: {', '.join(words)}"
+        reasons.append(f"1 observations: {change.path} ({why})")
+    return reasons
+
+
+def lossy_code(fork: str, head: str) -> list[str]:
+    """Python lines the diff adds that delete or rewrite observations, or drop a trigger."""
+    diff = git("diff", "-U0", "--no-color", "--no-ext-diff", fork, head, "--", CODE_FOLDER)
+    added: dict[str, list[str]] = {}
+    path = None
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") and line.endswith(".py") else None
+        elif path and line.startswith("+"):
+            added.setdefault(path, []).append(line[1:])
+    return [
+        f"1 observations: {path} (adds SQL dropping or rewriting rows: {' '.join(sql[0].split())})"
+        for path, lines in added.items()
+        if (sql := LOSSY_CODE.search("\n".join(lines)))
+    ]
+
+
+def flatten(table: object, prefix: str) -> dict[str, object]:
+    if not isinstance(table, dict):
+        return {prefix: table}
+    flat: dict[str, object] = {}
+    for key, value in table.items():
+        flat |= flatten(value, f"{prefix}.{key}")
+    return flat
+
+
+def section(doc: dict[str, object], dotted: str) -> object:
+    node: object = doc
+    for key in dotted.split("."):
+        node = node.get(key, {}) if isinstance(node, dict) else {}
+    return node
+
+
+def ranked(value: object) -> tuple[int, int] | None:
+    if isinstance(value, bool):
+        return len(LEVELS), int(value)
+    for order, levels in enumerate(LEVELS):
+        if isinstance(value, str) and value.lower() in levels:
+            return order, levels.index(value.lower())
+    return None
+
+
+def loosens(key: str, old: object, new: object) -> bool:
+    """Whether a strictness setting changed from old to new could relax it."""
+    if new is None:
+        return True
+    if old is None:
+        level = ranked(new)
+        return level is None or level[1] == 0
+    if isinstance(old, list) and isinstance(new, list):
+        removed = [item for item in old if item not in new]
+        added = [item for item in new if item not in old]
+        return bool(removed) or bool(added and PERMISSIVE_KEY.search(key))
+    was, now = ranked(old), ranked(new)
+    if was is not None and now is not None and was[0] == now[0]:
+        return now[1] < was[1]
+    return old != new
+
+
+def dependencies(doc: dict[str, object]) -> dict[str, set[str]]:
+    groups = {"dependencies": section(doc, "project.dependencies")}
+    optional = section(doc, "project.optional-dependencies")
+    if isinstance(optional, dict):
+        groups |= {f"optional-dependencies.{name}": reqs for name, reqs in optional.items()}
+    return {
+        name: {"".join(str(req).split()).lower() for req in reqs}
+        for name, reqs in groups.items()
+        if isinstance(reqs, list)
+    }
+
+
+def pyproject_reasons(fork: str, head: str, changes: list[Change]) -> list[str]:
+    if not any(change.path == PYPROJECT for change in changes):
+        return []
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        return [f"6 dependencies: {PYPROJECT} (this Python has no tomllib to check it with)"]
+    try:
+        old = tomllib.loads(show(fork, PYPROJECT) or "")
+        new = tomllib.loads(show(head, PYPROJECT) or "")
+    except tomllib.TOMLDecodeError:
+        return [f"6 dependencies: {PYPROJECT} (it doesn't parse, so it can't be checked)"]
+    reasons: list[str] = []
+    was = dependencies(old)
+    for group, reqs in dependencies(new).items():
+        if added := sorted(reqs - was.get(group, set())):
+            reasons.append(
+                f"6 dependencies: {PYPROJECT} ({group} adds or changes {', '.join(added)})"
+            )
+    for dotted in STRICTNESS:
+        before, after = flatten(section(old, dotted), dotted), flatten(section(new, dotted), dotted)
+        keys = [k for k in dict.fromkeys([*before, *after]) if before.get(k) != after.get(k)]
+        if loose := [k for k in keys if loosens(k, before.get(k), after.get(k))]:
+            reasons.append(f"5 guardrail: {PYPROJECT} (loosens {', '.join(loose)})")
+    return reasons
+
+
+def tested_files(test: str, text: str) -> tuple[set[str], set[str], set[str]]:
+    """The files a test file tests: exact paths, folder prefixes and bare file names."""
+    exact: set[str] = set()
+    folders: set[str] = set()
+    names: set[str] = set()
+    if swift := SWIFT_TEST.fullmatch(test):
+        return exact, folders, {f"{swift['subject']}.swift"}
+    if python := TEST_FILE.fullmatch(test):
+        names.add(f"{python['subject']}.py")
+    for found in IMPORT.finditer(text):
+        module = (found["module"] or found["plain"]).replace(".", "/")
+        exact |= {f"{module}.py", f"{module}/__init__.py"}
+        for name in re.findall(r"\w+", found["names"] or ""):
+            exact.add(f"{module}/{name}.py")
+            folders.add(f"{module}/{name}/")
+    for name in LOAD_SCRIPT.findall(text):
+        exact.add(f"scripts/{name}")
+    return exact, folders, names
+
+
+def deleted_test_reasons(fork: str, changes: list[Change]) -> list[str]:
+    reasons: list[str] = []
+    for test in (change.path for change in changes if change.deleted):
+        if not (TEST_FILE.fullmatch(test) or SWIFT_TEST.fullmatch(test)):
+            continue
+        exact, folders, names = tested_files(test, show(fork, test) or "")
+        changed = sorted(
+            {
+                c.path
+                for c in changes
+                if not c.path.startswith(("tests/", "capture-agent/Tests/"))
+                and (
+                    c.path in exact
+                    or c.path.startswith(tuple(folders))
+                    or c.path.rpartition("/")[2].replace("-", "_") in names
+                )
+            }
+        )
+        if changed:
+            reasons.append(
+                f"5 guardrail: {test} (deleted or moved while {', '.join(changed)},"
+                " which it tests, changed)"
+            )
+    return reasons
+
+
 def judge(base: str, head: str) -> tuple[list[str], Door]:
     """Why the diff from base to head is one-way, one line per match, and its door."""
     verify(base, head)
@@ -142,58 +336,88 @@ def judge(base: str, head: str) -> tuple[list[str], Door]:
         text = git("show", f"{base}:{RULES}")
     except subprocess.CalledProcessError:
         return [f"{base} has no {RULES}, so every pull request is one-way"], Door.ONE_WAY
-    diff = git("diff", "--name-status", "-M", "-z", f"{base}...{head}")
-    found = one_way_matches(parse_name_status(diff), parse_rules(text))
+    fork = git("merge-base", base, head).strip()
+    changes = parse_name_status(git("diff", "--name-status", "-M", "-z", fork, head))
+    found = one_way_matches(changes, parse_rules(text))
     reasons = [f"{rule.trigger} {rule.name}: {path} ({rule.glob})" for path, rule in found]
-    return reasons, Door.ONE_WAY if found else Door.TWO_WAY
+    reasons += lossy_migrations(fork, head, changes)
+    reasons += lossy_code(fork, head)
+    reasons += pyproject_reasons(fork, head, changes)
+    reasons += deleted_test_reasons(fork, changes)
+    return reasons, Door.ONE_WAY if reasons else Door.TWO_WAY
 
 
-def risk_section(body: str) -> str | None:
-    """The lines under the Risk heading, up to the next one outside a code fence."""
-    section: list[str] | None = None
-    fenced = False
-    for line in body.replace("\r\n", "\n").split("\n"):
-        if FENCE.match(line):
-            fenced = not fenced
-        elif not fenced and line.startswith("## "):
-            if section is not None:
-                break
-            if RISK_HEADING.fullmatch(line):
-                section = []
-                continue
-        if section is not None:
-            section.append(line)
-    return None if section is None else HTML_COMMENT.sub("", "\n".join(section))
+def decision_box(body: str) -> Box | None:
+    """The decision box or two-way line that opens the description, or None if neither does."""
+    lines = HTML_COMMENT.sub("", body.replace("\r\n", "\n")).split("\n")
+    start = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if start is None:
+        return None
+    header = QUOTE.sub("", lines[start])
+    if TWO_WAY_BOX.search(header):
+        return Box(False, header, [])
+    if not ONE_WAY_BOX.search(header):
+        return None
+    rest: list[str] = []
+    for line in lines[start + 1 :]:
+        line = QUOTE.sub("", line)
+        if not line.strip() or line.startswith("#"):
+            break
+        rest.append(line)
+    return Box(True, header, rest)
 
 
-def risk_problems(body: str) -> list[str]:
-    """What a one-way door's Risk section is missing, one line per item."""
-    section = risk_section(body)
-    if section is None:
-        return ["the description has no '## Risk' section"]
-    canonical = {item.lower(): item for item in RISK_ITEMS}
-    values: dict[str, list[str]] = {}
-    current = None
-    for line in section.splitlines():
-        item = RISK_ITEM.match(line)
-        label = (
-            canonical.get(item["label"].replace("\u2019", "'").strip().lower()) if item else None
-        )
+def plain(text: str) -> str:
+    return " ".join(MARKUP.sub("", text).lower().split()).strip(" .:;")
+
+
+def empty(text: str) -> bool:
+    return plain(text) in PLACEHOLDERS or bool(HINT.search(plain(text)))
+
+
+def my_call(value: str) -> re.Match[str] | None:
+    """The call, approve or hold, and its reason in a My call value."""
+    return CALL.fullmatch(plain(value))
+
+
+def box_items(box: Box) -> list[tuple[str, str]]:
+    """Each labelled item in the box, in order, with its value's lines joined into one."""
+    canonical = {label.lower(): label for label in BOX_LABELS}
+    items: list[tuple[str, list[str]]] = []
+    current: list[str] | None = None
+    for line in box.lines:
+        item = ITEM.match(line)
+        label = canonical.get(item["label"].strip().lower()) if item else None
         if item and label:
-            current = label
-            values[label] = [item["value"]]
-        elif current:
-            values[current].append(BULLET.sub("", line))
+            items.append((label, [item["value"]]))
+            current = items[-1][1]
+        elif TOP_BULLET.match(line):
+            current = None
+        elif current is not None:
+            current.append(BULLET.sub("", line))
+    return [(label, " ".join(" ".join(value).split())) for label, value in items]
+
+
+def box_problems(box: Box) -> list[str]:
+    """What a one-way decision box is missing or has out of order, one line per problem."""
+    header = ONE_WAY_BOX.search(box.header)
     problems: list[str] = []
-    for item in RISK_ITEMS:
-        if item not in values:
-            problems.append(f"Risk section: '{item}' is missing")
-            continue
-        text = " ".join(MARKUP.sub("", " ".join(values[item])).lower().split()).strip(" .:;")
-        if item in MAY_SAY_NONE and re.match(r"none\b", text):
-            continue
-        if text in PLACEHOLDERS:
-            problems.append(f"Risk section: '{item}' has no real content")
+    if header is None or empty(header["why"]):
+        problems.append("decision box: the header names no trigger")
+    items = [(label, value) for label, value in box_items(box) if label in BOX_ITEMS]
+    labels = [label for label, _ in items]
+    problems += [f"decision box: '{item}' is missing" for item in BOX_ITEMS if item not in labels]
+    if twice := [item for item in BOX_ITEMS if labels.count(item) > 1]:
+        problems.append(f"decision box: {', '.join(twice)} appears more than once")
+    elif labels != [item for item in BOX_ITEMS if item in labels]:
+        problems.append(f"decision box: put the items in this order: {', '.join(BOX_ITEMS)}")
+    for label, value in items:
+        if label == "My call":
+            found = my_call(value)
+            if found is None or empty(found["reason"]) or empty(value):
+                problems.append("decision box: 'My call' must be approve or hold, then a reason")
+        elif empty(value):
+            problems.append(f"decision box: '{label}' has no real content")
     return problems
 
 
@@ -201,10 +425,20 @@ def notice(door: Door, reasons: list[str], labels: set[str], body: str) -> str |
     """The one comment door keeps on a one-way pull request; None for a two-way one."""
     if door is Door.TWO_WAY and ONE_WAY_LABEL not in labels:
         return None
+    box = decision_box(body)
+    if box is None:
+        problems = [
+            "the description doesn't open with a decision box"
+            " ('Needs your OK: one-way (<trigger>)', docs/agents/pull-requests.md)"
+        ]
+    elif not box.one_way:
+        problems = ["the description opens with the two-way line, but this pull request is one-way"]
+    else:
+        problems = box_problems(box)
     lines = [
         NOTICE_MARKER,
-        "One-way door: auto-merge is off. Brandon merges this himself after reading the Risk"
-        " section.",
+        "One-way door: auto-merge is off. Brandon merges this himself after reading the"
+        " decision box.",
         "",
         "Why it's one-way:",
     ]
@@ -212,8 +446,8 @@ def notice(door: Door, reasons: list[str], labels: set[str], body: str) -> str |
         lines += ["- `" + UNPRINTABLE.sub("?", r).replace("`", "'") + "`" for r in reasons]
     else:
         lines.append(f"- labelled `{ONE_WAY_LABEL}`; no path rule matches")
-    if problems := risk_problems(body):
-        lines += ["", "The Risk section still needs:", *(f"- {p}" for p in problems)]
+    if problems:
+        lines += ["", "The decision box still needs:", *(f"- {p}" for p in problems)]
     return "\n".join(lines) + "\n"
 
 

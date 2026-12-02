@@ -149,11 +149,11 @@ Right after a successful push (CI takes minutes, so nothing can merge in
 between, and a refused push leaves nothing to undo), when the pull request is
 one-way, it adds `door:one-way` and **turns auto-merge off**
 (`gh pr merge <n> --disable-auto`): a merge Claude wrote must not auto-merge
-into a pull request Brandon merges himself. It also changes the description's
-Door line to one-way and fills its `## Risk` section as `merge-risk.md` lays
-out, with the merge-conflict bullet pointing at its comment. Labels only go
-up: it never removes `door:one-way`, never changes a one-way Door line back,
-and never turns auto-merge on for a one-way pull request.
+into a pull request Brandon merges himself. It also replaces a two-way line at
+the top of the description with the decision box that `pull-requests.md` lays
+out, with a line pointing at its comment. Labels only go up: it never removes
+`door:one-way`, never turns a decision box back into a two-way line, and never
+turns auto-merge on for a one-way pull request.
 
 The CI `door` job judges again after the push too: it runs on
 `pull_request_target` and turns auto-merge off on any one-way pull request,
@@ -285,9 +285,10 @@ set core.hooksPath, and don't pass --no-verify:
    other refusal (branch protection, claude/-only pushes, missing workflow
    scope): comment the error, add needs-decision, move on.
 6. Right after a successful push, if the PR is one-way: add door:one-way,
-   turn auto-merge off (gh pr merge <n> --disable-auto), set the
-   description's Door line to one-way and fill its ## Risk section as
-   merge-risk.md says. Labels only go up: never remove door:one-way.
+   turn auto-merge off (gh pr merge <n> --disable-auto), and open the
+   description with the decision box docs/agents/pull-requests.md lays out,
+   with a line pointing at your comment. Labels only go up: never remove
+   door:one-way.
 7. Comment: one plain-words bullet per conflicted file (what each side changed,
    what the merge keeps), any [Choice], the door, any pre-existing failure,
    and the checks' final lines. For the door, write "became one-way during

@@ -15,24 +15,21 @@ check_pr_body = import_script("check-pr-body")
 REPO = check_pr_body.REPO
 CHECKS_DOC = check_pr_body.CHECKS_DOC
 
-DOOR = "- Door: two-way (CI only) · Blast: low (pull requests only)"
+TWO_WAY = "\u2705 **Two-way, merges itself.** Blast: low (pull requests only)"
 GAP = "- [Gap] The spool handoff model check has not been run for the adapter change."
-VALID = f"""## What this does
+VALID = f"""{TWO_WAY}
+
+## What this does
 
 - CI checks each pull request description.
 
 ## Why you should care
 
 - A misshapen description fails before review.
-{DOOR}
 
 ## Call-outs
 
 - [Choice] The check is structural only.
-
-## Risk
-
-- None: two-way door
 
 ## Testing
 
@@ -68,6 +65,21 @@ Read the script first.
 
 - Ticket 3 of M5. Closes #252.
 """
+ONE_WAY_BOX = """<!-- the template's note -->
+> \U0001f6aa **Needs your OK: one-way (guardrail)**
+> - **Decide:** Should a description without a box stop a merge?
+> - **Why you should care:** you read the box instead of the code.
+> - **If wrong:** a pull request waits on a check for no reason.
+> - **My call:** approve — the tests cover every shape.
+> - **Undo:** revert; nothing is left behind.
+> - \u2705 the unit tests pass
+> - **Approve:** merge it yourself
+"""
+NO_BOX = (
+    "the description must open with the decision box or the two-way line, "
+    "before '## What this does'"
+)
+WHO = "the two-way line has no 'Blast: low | medium | high (<who>)'"
 
 
 def check(body: str, paths: list[str] | None = None, labels: set[str] | None = None) -> list[str]:
@@ -77,42 +89,72 @@ def check(body: str, paths: list[str] | None = None, labels: set[str] | None = N
 def test_a_description_with_the_shape_passes() -> None:
     assert check(VALID) == []
     assert check(VALID.replace("\n", "\r\n")) == []
+    assert check(VALID.replace(TWO_WAY, ONE_WAY_BOX)) == []
 
 
 def test_a_missing_section_is_named() -> None:
-    body = VALID.replace("## Risk\n\n- None: two-way door\n\n", "")
+    body = VALID.replace("## Call-outs\n\n- [Choice] The check is structural only.\n\n", "")
 
-    assert check(body) == ["missing section 'Risk'"]
+    assert check(body) == ["missing section 'Call-outs'"]
 
 
 @pytest.mark.parametrize(
-    "door",
+    ("top", "problem"),
     [
-        "",
-        "- Review effort: skim",
-        "- Door: one-way | two-way (<trigger or why>) · Blast: low | medium | high (<who it hits>)",
-        "```\n- Door: two-way (x) · Blast: low (y)\n```",
+        ("", NO_BOX),
+        ("- Door: two-way (CI only) · Blast: low (pull requests only)", NO_BOX),
+        ("```\n" + TWO_WAY + "\n```", NO_BOX),
+        ("\u2705 **Two-way, merges itself.** Blast: low | medium | high (<who it hits>)", WHO),
+        ("\u2705 **Two-way, merges itself.** Blast: low", WHO),
+        ("\u2705 **Two-way, merges itself.** Blast: low (<who it hits>)", WHO),
+        ("\u2705 **Two-way, merges itself.** **Blast:** low (CI)", None),
     ],
-    ids=["missing", "old effort line", "template placeholder", "in a code block"],
+    ids=[
+        "missing",
+        "old door line",
+        "in a code block",
+        "template placeholder",
+        "no who",
+        "who placeholder",
+        "bold blast",
+    ],
 )
-def test_the_door_and_blast_line_must_pick_one_of_each(door: str) -> None:
-    assert check(VALID.replace(DOOR, door)) == [
-        "'## Why you should care' has no 'Door: one-way | two-way' with one picked",
-        "'## Why you should care' has no 'Blast: low | medium | high' with one picked",
+def test_the_two_way_line_must_open_the_description_with_a_blast_picked(
+    top: str, problem: str | None
+) -> None:
+    assert check(VALID.replace(TWO_WAY, top)) == ([] if problem is None else [problem])
+
+
+def test_a_box_below_the_top_does_not_count() -> None:
+    body = VALID.replace(f"{TWO_WAY}\n\n", "").replace("## Notes\n", f"## Notes\n\n{TWO_WAY}\n")
+
+    assert check(body) == [NO_BOX]
+
+
+def test_a_one_way_box_gets_the_door_checks_problems() -> None:
+    unfilled = ONE_WAY_BOX.replace("a pull request waits on a check for no reason.", "TBD")
+
+    assert check(VALID.replace(TWO_WAY, unfilled)) == [
+        "decision box: 'If wrong' has no real content"
     ]
 
 
-def test_a_milestone_or_ticket_in_the_top_sections_is_named() -> None:
-    body = VALID.replace("- CI checks each", "- M4 ticket 7: CI checks each")
-
+@pytest.mark.parametrize(
+    ("body", "where"),
+    [
+        (VALID.replace("- CI checks each", "- M4 ticket 7: CI checks each"), "'## What this does'"),
+        (
+            VALID.replace(TWO_WAY, ONE_WAY_BOX.replace("Should a", "M4 ticket 7: should a")),
+            "the decision box",
+        ),
+    ],
+    ids=["section", "box"],
+)
+def test_a_milestone_or_ticket_in_the_top_sections_is_named(body: str, where: str) -> None:
     assert check(body) == [
-        "'## What this does' names a milestone or ticket (M4); move it to Notes",
-        "'## What this does' names a milestone or ticket (ticket 7); move it to Notes",
+        f"{where} names a milestone or ticket (M4); move it to Notes",
+        f"{where} names a milestone or ticket (ticket 7); move it to Notes",
     ]
-
-
-def test_bold_field_names_still_count_as_the_door_line() -> None:
-    assert check(VALID.replace(DOOR, "- **Door:** two-way (CI only) · **Blast:** low (CI)")) == []
 
 
 @pytest.mark.parametrize(
@@ -124,17 +166,17 @@ def test_an_apple_chip_name_is_not_a_milestone(chip: str) -> None:
 
 
 def test_a_heading_inside_a_code_block_is_not_a_section() -> None:
-    body = VALID.replace("## Risk\n\n- None: two-way door\n\n", "")
-    body = body.replace("## Notes\n", "## Notes\n\n```markdown\n## Risk\n```\n")
+    body = VALID.replace("## Call-outs\n\n- [Choice] The check is structural only.\n\n", "")
+    body = body.replace("## Notes\n", "## Notes\n\n```markdown\n## Call-outs\n```\n")
 
-    assert check(body) == ["missing section 'Risk'"]
+    assert check(body) == ["missing section 'Call-outs'"]
 
 
 HANDOFF = "computer_history/sources/capture_spool/adapter.py"
 
 
 def with_call_out(item: str) -> str:
-    return VALID.replace("## Risk", f"{item}\n\n## Risk")
+    return VALID.replace("## Testing", f"{item}\n\n## Testing")
 
 
 @pytest.mark.parametrize(
@@ -194,7 +236,7 @@ def test_a_workflow_or_hook_change_needs_the_checks_doc(
 def test_the_sections_the_check_reads_are_in_the_shape() -> None:
     shape = check_pr_body.shape((REPO / check_pr_body.PR_DOC).read_text(encoding="utf-8"))
 
-    assert {check_pr_body.WHY, check_pr_body.CALL_OUTS} <= set(shape)
+    assert check_pr_body.CALL_OUTS in shape
     assert len(shape) > check_pr_body.PLAIN_SECTIONS
 
 
@@ -215,8 +257,8 @@ def test_the_command_prints_each_problem_and_exits_1(tmp_path: Path) -> None:
     run = [sys.executable, str(SCRIPT), "--paths-file", str(paths)]
 
     good = subprocess.run(run, input=VALID, capture_output=True, text=True)
-    bad = subprocess.run(run, input=VALID.replace(DOOR, ""), capture_output=True, text=True)
+    bad = subprocess.run(run, input=VALID.replace(TWO_WAY, ""), capture_output=True, text=True)
 
     assert (good.returncode, good.stdout) == (0, "check-pr-body: the description has the shape\n")
     assert bad.returncode == 1
-    assert len(bad.stdout.splitlines()) == 2
+    assert bad.stdout.splitlines() == [NO_BOX]

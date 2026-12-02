@@ -53,8 +53,10 @@ pull request and why is in `docs/agents/merge-risk.md`; this is how it runs:
 - It triggers on `pull_request_target`, so GitHub runs `main`'s copy of the
   workflow, never the pull request's. It checks out `main` and fetches the
   pull request's head as data only: no code from the pull request runs.
-- It runs `main`'s `scripts/merge-risk`: `judge` for the log, then `notice`,
-  which prints the comment for a one-way pull request and nothing for a
+- It runs `main`'s `scripts/merge-risk`: `judge` for the log (the path
+  rules, then the migration, dependency, strictness and deleted-test checks
+  on the diff), then `notice`, which prints the comment for a one-way pull
+  request, listing what its decision box is missing, and nothing for a
   two-way one. When it prints one, the next steps label, run
   `gh pr merge --disable-auto` and check auto-merge is off, then post or
   edit the comment marked `<!-- door-notice -->`. Any failed step fails the
@@ -84,16 +86,25 @@ and its token only reads.
 
 ## The auto-merge digest
 
-`.github/workflows/digest.yml` runs one job, `digest`, once a day, with no AI
-and no checkout. Its token writes issues and reads pull requests.
+`.github/workflows/digest.yml` runs one job, `digest`, once a day, with no
+AI. It checks out `scripts/merge-risk` and `scripts/waiting-on-you` from the
+default branch and runs no pull request's code. Its token reads the
+repository and pull requests and writes issues.
 
-- It finds the issue titled "Auto-merge digest" in any state, reopening or
-  creating it when it posts.
-- It lists every pull request merged since the window the last digest
+- It finds the issue titled "Auto-merge digest" in any state, creating it
+  the first time, and reopens it when it comments.
+- It comments every pull request merged since the window the last digest
   covered, up to 15 minutes ago so search has indexed it, that lacked
   `door:one-way` when it merged, the ones that auto-merged:
-  `#n title — <Door · Blast line>`.
-- A day with nothing to list posts nothing; the next digest covers it.
+  `#n title — <its two-way line>`. A day with nothing to list comments
+  nothing; the next digest covers it.
+- It rewrites the issue body's "Waiting on you" list of open `door:one-way`
+  pull requests, and mentions Brandon for new `hold` calls and long waits,
+  with [`scripts/waiting-on-you`](../../scripts/waiting-on-you): its
+  docstring and tests hold the rules. When the list's markers in the body
+  are broken, the step fails rather than guess.
+- Pull request text reaches it only through files, never the shell or a
+  step output.
 
 ## Merge conflicts
 
@@ -135,7 +146,7 @@ conflict side dropped whole. Its tests build each case as a real conflict.
 The comment gives one line per file on how it was resolved, then the door.
 Two-way: auto-merge carries it on green CI, with no review asked. One-way:
 why ("became one-way during conflict resolution: ..."), that auto-merge is
-off and Brandon merges it himself, and that the description's Risk section
+off and Brandon merges it himself, and that the description's decision box
 should quote the comment.
 
 A real disagreement, or any failed check, gets a comment saying why the

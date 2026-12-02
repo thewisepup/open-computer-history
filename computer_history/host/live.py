@@ -25,6 +25,7 @@ from computer_history.host.contract import (
     HostError,
     JobBusy,
     JobState,
+    check_keychain_names,
 )
 from computer_history.logs import fields
 
@@ -282,12 +283,7 @@ class LiveHost:
 
     def set_keychain_password(self, service: str, account: str, password: str) -> None:
         doing = f'write the Keychain entry "{service}"'
-        for name in (service, account):
-            if not name or any(char in '"\\' or not char.isprintable() for char in name):
-                raise HostError(
-                    f"could not {doing}: {name!r} is empty or holds a quote, backslash or"
-                    " control character"
-                )
+        check_keychain_names(service, account, doing)
         data = password.encode().hex()
         line = f'add-generic-password -U -s "{service}" -a "{account}" -X {data}\n'
         done = _command([SECURITY, "-i"], doing, timeout=KEYCHAIN_WRITE_TIMEOUT_SECONDS, stdin=line)

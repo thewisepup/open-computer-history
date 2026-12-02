@@ -12,11 +12,13 @@ from computer_history.classify import (
     API_KEY_ACCOUNT,
     API_KEY_SERVICES,
     ApiKeyNotStored,
+    api_key_set,
     read_api_key,
     store_api_key,
 )
 from computer_history.cli import app as cli_app
 from computer_history.cli.classifier import KEY_PROMPT
+from computer_history.host import HostError
 from computer_history.store import Profile
 
 KEY = "sk-or-v1-" + "fedcba9876543210" * 4
@@ -159,3 +161,20 @@ def test_status_json_says_no_api_key_is_set(run: RunCli, db_path: Path) -> None:
         "api_key": "unset",
         "api_key_error": None,
     }
+
+
+def test_an_entry_holding_an_empty_key_is_set_for_status_and_for_the_client() -> None:
+    host = FakeHost(keychain={DEV_ENTRY: ""})
+
+    assert api_key_set(host, Profile.DEV)
+    assert read_api_key(host, Profile.DEV) == ""
+
+
+@pytest.mark.parametrize("service", ['Svc" -a evil', "Svc\\", "Svc\nx", ""])
+def test_the_fake_host_refuses_the_keychain_names_the_live_one_does(service: str) -> None:
+    host = FakeHost()
+
+    with pytest.raises(HostError, match="quote, backslash or control character"):
+        host.set_keychain_password(service, API_KEY_ACCOUNT, KEY)
+
+    assert host.keychain == {}

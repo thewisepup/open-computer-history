@@ -1,12 +1,9 @@
 from __future__ import annotations
 
 import http.client
-import io
+import itertools
 import json
-import urllib.error
-import urllib.request
-from collections.abc import Mapping
-from email.message import Message as HttpHeaders
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 import pytest
@@ -232,29 +229,95 @@ def test_the_key_never_appears_in_a_failure_even_when_openrouter_echoes_it() -> 
     assert str(raised.value) == "OpenRouter answered 401: Bad key [key] for this account"
 
 
-def test_post_json_returns_an_error_status_and_raises_a_timeout(
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class FakeSocket:
+    def __init__(self) -> None:
+        self.timeouts: list[float] = []
+
+    def settimeout(self, value: float) -> None:
+        self.timeouts.append(value)
+
+
+class FakeConnection:
+    """An HTTPS connection whose answer arrives one chunk per read, each read taking a second."""
+
+    def __init__(
+        self, status: int, chunks: Iterator[bytes], clock: FakeClock, host: str, timeout: float
+    ) -> None:
+        self.status = status
+        self.chunks = chunks
+        self.clock = clock
+        self.opened = (host, timeout)
+        self.sock: FakeSocket | None = None
+        self.sent: tuple[str, str, bytes, dict[str, str]] | None = None
+        self.reads = 0
+        self.closed = False
+
+    def connect(self) -> None:
+        self.sock = FakeSocket()
+
+    def request(self, method: str, path: str, body: bytes, headers: dict[str, str]) -> None:
+        self.sent = (method, path, body, headers)
+
+    def getresponse(self) -> FakeConnection:
+        return self
+
+    def read1(self, _: int) -> bytes:
+        self.reads += 1
+        self.clock.now += 1
+        return next(self.chunks, b"")
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def connections(
+    monkeypatch: pytest.MonkeyPatch, status: int, chunks: Iterator[bytes], clock: FakeClock
+) -> list[FakeConnection]:
+    made: list[FakeConnection] = []
+
+    def connect(host: str, timeout: float) -> FakeConnection:
+        made.append(FakeConnection(status, chunks, clock, host, timeout))
+        return made[-1]
+
+    monkeypatch.setattr(model_client.http.client, "HTTPSConnection", connect)
+    return made
+
+
+def test_post_json_posts_over_https_and_returns_an_error_status_with_its_body(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    answers: list[Exception] = [
-        urllib.error.HTTPError(
-            OPENROUTER_URL, 429, "Too Many Requests", HttpHeaders(), io.BytesIO(b"slow down")
-        ),
-        urllib.error.URLError(TimeoutError("timed out")),
-    ]
-    asked: list[tuple[urllib.request.Request, float]] = []
+    clock = FakeClock()
+    made = connections(monkeypatch, 429, iter([b'{"error"', b": 1}"]), clock)
 
-    def urlopen(request: urllib.request.Request, timeout: float) -> io.BytesIO:
-        asked.append((request, timeout))
-        raise answers.pop(0)
+    answer = post_json(OPENROUTER_URL, {"A": "b"}, b"{}", 120, clock=clock)
 
-    monkeypatch.setattr(model_client.urllib.request, "urlopen", urlopen)
+    assert answer == HttpAnswer(429, b'{"error": 1}')
+    [connection] = made
+    assert connection.opened == ("openrouter.ai", 120)
+    assert connection.sent == ("POST", "/api/v1/chat/completions", b"{}", {"A": "b"})
+    assert connection.sock is not None and connection.sock.timeouts == [120, 120, 120, 119, 118]
+    assert connection.closed
 
-    answer = post_json(OPENROUTER_URL, {"A": "b"}, b"{}", CALL_TIMEOUT_SECONDS)
-    assert answer == HttpAnswer(429, b"slow down")
-    with pytest.raises(TimeoutError):
-        post_json(OPENROUTER_URL, {"A": "b"}, b"{}", CALL_TIMEOUT_SECONDS)
-    request, timeout = asked[0]
-    assert (request.get_method(), request.data, timeout) == ("POST", b"{}", CALL_TIMEOUT_SECONDS)
+
+def test_post_json_gives_up_on_an_answer_still_trickling_in_at_its_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = FakeClock()
+    made = connections(monkeypatch, 200, itertools.repeat(b" "), clock)
+
+    with pytest.raises(TimeoutError, match="not complete by the deadline"):
+        post_json(OPENROUTER_URL, {}, b"{}", 5, clock=clock)
+
+    [connection] = made
+    assert (connection.reads, clock.now, connection.closed) == (5, 1005.0, True)
 
 
 def test_the_fake_serves_scripted_replies_and_failures_in_order() -> None:

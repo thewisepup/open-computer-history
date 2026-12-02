@@ -21,8 +21,8 @@ class ApiKeyNotStored(CommandFailed):
 
 
 def read_api_key(host: Host, profile: Profile) -> str | None:
-    """The profile's OpenRouter API key from the Keychain, or None when none is set."""
-    return host.keychain_password(API_KEY_SERVICES[profile], API_KEY_ACCOUNT) or None
+    """The profile's OpenRouter API key from the Keychain, or None when its entry is missing."""
+    return host.keychain_password(API_KEY_SERVICES[profile], API_KEY_ACCOUNT)
 
 
 def api_key_set(host: Host, profile: Profile) -> bool:

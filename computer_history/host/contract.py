@@ -16,6 +16,17 @@ class HostError(Exception):
     """A call to macOS or the network failed."""
 
 
+def check_keychain_names(service: str, account: str, doing: str) -> None:
+    """Raise a HostError when a Keychain service or account name is empty or holds a quote,
+    backslash or control character."""
+    for name in (service, account):
+        if not name or any(char in '"\\' or not char.isprintable() for char in name):
+            raise HostError(
+                f"could not {doing}: {name!r} is empty or holds a quote, backslash or control"
+                " character"
+            )
+
+
 class JobBusy(HostError):
     """launchd is still busy with the job, as right after a boot-out."""
 

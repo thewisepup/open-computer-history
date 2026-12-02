@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import http.client
 import json
-import urllib.error
-import urllib.request
+import time
+import urllib.parse
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum
@@ -23,6 +23,7 @@ PROVIDER_ROUTING: Mapping[str, object] = {
     "sort": "price",
 }
 CALL_TIMEOUT_SECONDS = 120
+READ_CHUNK_BYTES = 65536
 RATE_LIMITED = 429
 MAX_ERROR_DETAIL = 200
 CUT_OFF_FINISH = "length"
@@ -101,19 +102,45 @@ class HttpAnswer:
 Transport = Callable[[str, Mapping[str, str], bytes, float], HttpAnswer]
 
 
-def post_json(url: str, headers: Mapping[str, str], body: bytes, timeout: float) -> HttpAnswer:
-    """POST a body and return the status and body of the answer, whatever its status."""
-    request = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
+def post_json(
+    url: str,
+    headers: Mapping[str, str],
+    body: bytes,
+    timeout: float,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+) -> HttpAnswer:
+    """POST a body over HTTPS and return the status and body of the answer, whatever its status,
+    raising TimeoutError when the whole exchange is not done within the timeout."""
+    deadline = clock() + timeout
+    parts = urllib.parse.urlsplit(url)
+    connection = http.client.HTTPSConnection(parts.netloc, timeout=timeout)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return HttpAnswer(response.status, response.read())
-    except urllib.error.HTTPError as exc:
-        with exc:
-            return HttpAnswer(exc.code, exc.read())
-    except urllib.error.URLError as exc:
-        if isinstance(exc.reason, TimeoutError):
-            raise exc.reason from exc
-        raise
+        connection.connect()
+        _wait_at_most(connection, deadline, clock)
+        connection.request("POST", parts.path, body=body, headers=dict(headers))
+        _wait_at_most(connection, deadline, clock)
+        response = connection.getresponse()
+        chunks: list[bytes] = []
+        while True:
+            _wait_at_most(connection, deadline, clock)
+            chunk = response.read1(READ_CHUNK_BYTES)
+            if not chunk:
+                return HttpAnswer(response.status, b"".join(chunks))
+            chunks.append(chunk)
+    finally:
+        connection.close()
+
+
+def _wait_at_most(
+    connection: http.client.HTTPSConnection, deadline: float, clock: Callable[[], float]
+) -> None:
+    """Let the connection's next read or write wait only until the deadline, which has to be
+    ahead."""
+    remaining = deadline - clock()
+    if remaining <= 0:
+        raise TimeoutError("the answer was not complete by the deadline")
+    connection.sock.settimeout(remaining)
 
 
 class OpenRouterClient:

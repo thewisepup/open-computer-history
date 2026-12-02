@@ -10,7 +10,7 @@
                  and cost OpenRouter reported (also carried by a failed call that
                  reported them), ModelTimeout and ModelRateLimited among its
                  failures; OpenRouterClient sends it over HTTPS with the model, the
-                 routing every call carries and a timeout
+                 routing every call carries and a 120 s deadline on the whole call
 
 Commands build an OpenRouterClient from the key and pass it down; tests pass the
 scripted fake model kept beside the fake host adapter.

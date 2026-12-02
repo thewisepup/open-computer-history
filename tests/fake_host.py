@@ -21,6 +21,7 @@ from computer_history.host import (
     HostError,
     JobBusy,
     JobState,
+    check_keychain_names,
 )
 from computer_history.sources import HealthFile, IngestHealth
 from computer_history.sources.capture_spool import CAPTURE_KIND
@@ -353,6 +354,7 @@ class FakeHost:
 
     def set_keychain_password(self, service: str, account: str, password: str) -> None:
         self.calls.append(("set_keychain_password", service))
+        check_keychain_names(service, account, f'write the Keychain entry "{service}"')
         if self.keychain_error is not None:
             raise HostError(self.keychain_error)
         self.keychain[(service, account)] = password

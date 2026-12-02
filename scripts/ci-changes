@@ -21,8 +21,9 @@ OFF_THE_E2E_PATH = re.compile(
     r"|tests/unit/|tests/data/(?!test_synthetic_spool\.py$)|formal/"
     r"|\.(claude|codex|agents|githooks)/"
     r"|scripts/(mutate\.sh|mutation/|prune-worktrees|preflight|check-changed$|merge-risk$"
-    r"|check-pr-body$|script_import\.py$)"
-    r"|docs/agents/merge-risk-paths\.txt$|\.github/workflows/(fix-conflicts|door|pr-body)\.yml$)"
+    r"|merge-resolution$|check-pr-body$|script_import\.py$)"
+    r"|docs/agents/merge-risk-paths\.txt$"
+    r"|\.github/workflows/(fix-conflicts|door|digest|pr-body)\.yml$)"
 )
 AGENT = re.compile(
     r"^(capture-agent/|fixtures/spool/|\.github/workflows/ci\.yml$|scripts/(ci-changes|pr-files)$)"

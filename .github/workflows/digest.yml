@@ -1,0 +1,71 @@
+name: Auto-merge digest
+
+# Once a day, lists on the "Auto-merge digest" issue every pull request that
+# merged since the last digest without Brandon's one-way-ok. No AI, no checkout.
+
+on:
+  schedule:
+    - cron: "17 14 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TITLE: Auto-merge digest
+    steps:
+      - name: Comment the merges since the last digest
+        run: |
+          issue=$(gh issue list --repo "$REPO" --state open --search "\"$TITLE\" in:title" --json number,title \
+            --jq '.[] | select(.title == "Auto-merge digest") | .number' | head -n 1)
+          since=""
+          if [ -n "$issue" ]; then
+            since=$(gh api --paginate "repos/$REPO/issues/$issue/comments?per_page=100" \
+              --jq '[.[] | select(.user.login == "github-actions[bot]")] | last | .created_at // empty' | tail -n 1)
+          fi
+          since=${since:-$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)}
+          echo "merged after $since"
+          gh pr list --repo "$REPO" --state merged --limit 200 --search "merged:>=${since%%T*}" \
+            --json number,title,body,mergedAt > "$RUNNER_TEMP/merged.json"
+          lines=()
+          while IFS=$'\t' read -r n title door; do
+            approved=$(gh api --paginate "repos/$REPO/issues/$n/events?per_page=100" \
+              --jq '.[] | select(.event == "labeled" and .label.name == "one-way-ok") | .id')
+            [ -z "$approved" ] || continue
+            lines+=("- #$n $title — \`$door\`")
+          done < <(jq -r --arg since "$since" '
+            .[] | select(.mergedAt > $since) | [
+              .number,
+              (.title | gsub("[\t\n\r`]"; " ") | gsub("@"; "@&#8203;")),
+              ((.body // "") | split("\n")
+                | map(select(test("^\\s*([-*]\\s*)?Door:")) | sub("^\\s*([-*]\\s*)?"; ""))
+                | first // "no Door line" | gsub("[\t\r`]"; " "))
+            ] | @tsv' "$RUNNER_TEMP/merged.json" | sort -n)
+          if [ "${#lines[@]}" -eq 0 ]; then
+            echo "nothing merged without one-way-ok since $since"
+            exit 0
+          fi
+          if [ -z "$issue" ]; then
+            url=$(gh issue create --repo "$REPO" --title "$TITLE" \
+              --body "Once a day, the \`digest\` job in \`.github/workflows/digest.yml\` lists here every pull request that merged without \`one-way-ok\`, with its Door and Blast line.")
+            issue=${url##*/}
+          fi
+          {
+            echo "Merged since $since without \`one-way-ok\`:"
+            echo
+            printf '%s\n' "${lines[@]}"
+          } > "$RUNNER_TEMP/digest.md"
+          cat "$RUNNER_TEMP/digest.md"
+          gh issue comment "$issue" --repo "$REPO" --body-file "$RUNNER_TEMP/digest.md"

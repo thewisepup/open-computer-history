@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import os
+import shutil
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -68,6 +70,46 @@ def replace_atomically(path: Path, stage: Callable[[Path], object]) -> None:
     except BaseException:
         staged.unlink(missing_ok=True)
         raise
+
+
+def swap_directory(staged: Path, target: Path, *, keep: Path | None = None) -> None:
+    """Rename staged into target's place, moving the old target to keep or deleting it.
+
+    The old one passes through a fixed aside, so the next call repairs a crash between renames.
+    """
+    old = target.with_name(f".{target.name}.old")
+    if is_present(old):
+        if is_present(target):
+            _remove(old)
+        else:
+            old.rename(target)
+    if is_present(target):
+        target.rename(old)
+    try:
+        staged.rename(target)
+    except BaseException:
+        if is_present(old) and not is_present(target):
+            old.rename(target)
+        raise
+    if not is_present(old):
+        return
+    with contextlib.suppress(OSError):
+        if keep is None:
+            _remove(old)
+        else:
+            _remove(keep)
+            old.rename(keep)
+
+
+def is_present(path: Path) -> bool:
+    return path.exists() or path.is_symlink()
+
+
+def _remove(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
 
 
 def sidecars(db_path: Path) -> tuple[Path, ...]:

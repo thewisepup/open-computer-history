@@ -117,9 +117,12 @@ def test_comments_are_single_plain_lines(path: Path) -> None:
 
 
 COMMENT_ALLOWLIST = REPO / "tests" / "comment_allowlist.txt"
-PRAGMA = re.compile(r"#\s*(?:noqa\b|pyright:|type:|pragma:)")
+PRAGMA = re.compile(
+    r"#\s*(?:noqa\b|pyright:\s*(?:ignore|basic|standard|strict)\b|type:\s*ignore\b"
+    r"|pragma:\s*no\s+(?:cover|branch)\b)"
+)
 VALUE_ENUMERATION = re.compile(r"""(['"])[^'"]*\1(?:\s*\|\s*(['"])[^'"]*\2)+""")
-ENCODING_COOKIE = re.compile(r"#.*?coding[:=]")
+ENCODING_COOKIE = re.compile(r"#\s*(?:-\*-\s*)?coding[:=]")
 
 
 def _comments(path: Path) -> list[tuple[int, str]]:
@@ -168,6 +171,9 @@ def _allowlist() -> frozenset[tuple[str, str]]:
         (5, "# pragma: no cover", True),
         (5, "# 'aw-window' | 'aw-afk' | \"aw-web\"", True),
         (5, "# 'aw-window'", False),
+        (5, "# type: the kind of record", False),
+        (5, "# pragma: keep this", False),
+        (2, "# the decoding: utf-8", False),
         (5, "# the database is locked", False),
     ],
 )

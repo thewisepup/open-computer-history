@@ -1,13 +1,10 @@
 computer_history/host/live.py: EIO, EALREADY: a boot-out still in progress
 computer_history/logs/units.py: Ctrl-C or SIGINT
-computer_history/logs/units.py: a handled error stopped it
-computer_history/logs/units.py: an unexpected exception ended it
 computer_history/logs/units.py: it refused to finish and rolled back
-computer_history/sources/backfill.py: another ingest set the stream's progress first
 computer_history/sources/backfill.py: the last chunk's commit set the stream's first progress
 computer_history/sources/backfill.py: the range starts after some of the stream's history
 computer_history/sources/backfill.py: the stream already had progress with a settled-until time
-computer_history/sources/backfill.py: the stream already had progress without one
+computer_history/sources/backfill.py: the stream already had progress with no settled-until time
 computer_history/sources/capture_spool/coverage.py: aw-afk shows the user active since the last record
 computer_history/sources/capture_spool/coverage.py: silent, but aw-afk does not show the user active
 computer_history/sources/capture_spool/record.py: the Mac's own moments: no app or text, yet a signal

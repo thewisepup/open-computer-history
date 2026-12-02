@@ -4,7 +4,7 @@ from collections.abc import Sequence
 
 from computer_history.classify.client import Message, ModelRequest, Role
 from computer_history.classify.digest import digest, window_key
-from computer_history.classify.labels import NO_PROJECT, NO_WORK_TYPE, reply_schema
+from computer_history.classify.labels import MAX_TAGS, NO_PROJECT, NO_WORK_TYPE, reply_schema
 from computer_history.classify.windows import WindowActivity
 from computer_history.store import ActiveWorkType, ListedProject
 
@@ -18,7 +18,7 @@ RULES = (
     " activity.",
     "confidence: how sure you are of the project, from 0 to 1.",
     "summary: one line saying what was done.",
-    "tags: up to 8 short lowercase words worth searching for later.",
+    f"tags: up to {MAX_TAGS} short lowercase words worth searching for later.",
     "[secret:...] marks a secret removed from the activity.",
 )
 

@@ -741,16 +741,7 @@ Profile dev (branch 282-classify-tracer at 1a2b3c4)
 Nothing to classify: every settled window from 2026-11-17 10:00 to 2026-11-17 10:25 is decided.
 ```
 
-A run takes the five-minute classification windows ActivityWatch has
-settled, from where its history begins but no further back than 14 days,
-and skips every window that already has a row in the ledger, so running it
-again costs nothing and changes nothing. Fully-AFK windows are `afk`, windows
-with no AFK verdict `unobserved` and windows with nothing in front `empty`,
-none of them with a model call; the rest go to the model up to six at a time.
-A reply that names a window wrongly or a project not in the list writes no
-label: its windows are `failed`. A model call that brings nothing back ends
-the run (exit 1) and leaves its windows for the next one. It refuses while
-`status` says signals need `rebuild-signals`, and without an API key:
+Without an API key it refuses:
 
 ```
 $ computer-history classify --once
@@ -777,12 +768,8 @@ Timeline for 2026-11-17 (local time):
 Total: labelled 25m, AFK 5m
 ```
 
-Each block shows its project (or `Unassigned`), work type when it has one,
-and summary; stretches of windows that were not labelled show as what they
-are (`AFK`, `unobserved`, ...), never as work. A block crossing midnight
-counts only its part inside the day, and says where it really starts or
-ends. `--json` gives each entry its full UTC range and its `seconds_in_day`,
-plus the day's `seconds` per outcome.
+A block crossing midnight counts only its part inside the day, and says where
+it really starts or ends.
 
 ## logs — what the commands did
 

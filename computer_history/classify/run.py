@@ -111,6 +111,9 @@ def classify_once(
     except ModelCallFailed as exc:
         report.add_usage(exc.usage)
         error = type(exc).__name__
+    except BaseException as exc:
+        error = type(exc).__name__
+        raise
     finally:
         finish_run(
             conn,
@@ -121,7 +124,7 @@ def classify_once(
             error=error,
         )
         _log_run(report, status, error, began)
-    if error is not None:
+    if status is not RunStatus.COMPLETED:
         raise ClassifyFailed(
             f"a model call failed ({error}); {report.windows.total()} of {len(pending)} windows"
             " decided, the rest left for the next run"
@@ -171,23 +174,24 @@ def _label_batch(
     decided: list[DecidedWindow] = []
     for activity, key in zip(batch, keys, strict=True):
         label = parsed[key]
+        window_label = WindowLabel(
+            None if label.project is None else projects[label.project],
+            None if label.work_type is None else work_types[label.work_type],
+            label.confidence,
+            label.summary,
+            label.tags,
+        )
         log.debug(
             "window labelled",
-            extra=fields(window_start=key, model=MODEL, confidence=label.confidence),
+            extra=fields(
+                window_start=key,
+                model=MODEL,
+                confidence=label.confidence,
+                project_id=window_label.project_id,
+                work_type_id=window_label.work_type_id,
+            ),
         )
-        decided.append(
-            DecidedWindow(
-                activity.start,
-                WindowOutcome.LABELLED,
-                WindowLabel(
-                    None if label.project is None else projects[label.project],
-                    None if label.work_type is None else work_types[label.work_type],
-                    label.confidence,
-                    label.summary,
-                    label.tags,
-                ),
-            )
-        )
+        decided.append(DecidedWindow(activity.start, WindowOutcome.LABELLED, window_label))
     return decided
 
 
@@ -241,8 +245,9 @@ def _log_run(report: RunReport, status: RunStatus, error: str | None, began: flo
         "output_tokens": report.output_tokens,
         "cost_usd": report.cost,
     }
-    if error is None:
+    if status is RunStatus.COMPLETED:
         log.info("classification run finished", extra=fields(**summary))
-    else:
+        return
+    if error is not None:
         summary["error"] = error
-        log.error("classification run failed", extra=fields(**summary))
+    log.error("classification run failed", extra=fields(**summary))

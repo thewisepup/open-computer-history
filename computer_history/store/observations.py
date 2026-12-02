@@ -93,6 +93,19 @@ def insert_observations(
     return InsertResult(inserted=inserted, skipped=len(rows) - inserted, progress_moved=moved)
 
 
+def first_observation_at(conn: sqlite3.Connection, sources: Iterable[str]) -> datetime | None:
+    """When the earliest stored observation of any of the sources starts."""
+    starts = [
+        row[0]
+        for source in sources
+        for row in conn.execute(
+            "SELECT MIN(started_at) FROM observations WHERE source = ?", (source,)
+        )
+        if row[0] is not None
+    ]
+    return to_utc(min(starts)) if starts else None
+
+
 def _whole_seconds(started: str, ended: str) -> int:
     """An upper bound on the observation's length, in whole seconds."""
     whole = to_utc(ended).replace(microsecond=0) - to_utc(started).replace(microsecond=0)

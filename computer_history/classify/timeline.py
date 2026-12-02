@@ -17,17 +17,22 @@ from computer_history.store import (
 
 @dataclass(frozen=True)
 class TimelineEntry:
-    """A block, as labelled time, or a stretch of windows with one other outcome, with how much
-    of it falls inside the day."""
+    """A block, as labelled time, or a stretch of windows with one other outcome, with the part
+    of it inside the day."""
 
     outcome: WindowOutcome
     started_at: datetime
     ended_at: datetime
-    seconds_in_day: float
+    day_start: datetime
+    day_end: datetime
     project: str | None = None
     work_type: str | None = None
     summary: str | None = None
     tags: tuple[str, ...] = ()
+
+    @property
+    def seconds_in_day(self) -> float:
+        return (self.day_end - self.day_start).total_seconds()
 
 
 @dataclass(frozen=True)
@@ -57,7 +62,7 @@ def day_timeline(conn: sqlite3.Connection, day: date) -> DayTimeline:
             WindowOutcome.LABELLED,
             block.started_at,
             block.ended_at,
-            _inside(block.started_at, block.ended_at, start, end),
+            *_inside(block.started_at, block.ended_at, start, end),
             block.project,
             block.work_type,
             block.summary,
@@ -66,7 +71,7 @@ def day_timeline(conn: sqlite3.Connection, day: date) -> DayTimeline:
         for block in blocks_between(conn, start, end)
     ]
     entries += [
-        TimelineEntry(outcome, first, last, _inside(first, last, start, end))
+        TimelineEntry(outcome, first, last, *_inside(first, last, start, end))
         for outcome, first, last in _stretches(ledger_rows(conn, start, end))
     ]
     return DayTimeline(day, start, end, tuple(sorted(entries, key=lambda e: e.started_at)))
@@ -86,5 +91,8 @@ def _stretches(rows: Sequence[LedgerRow]) -> list[tuple[WindowOutcome, datetime,
     return found
 
 
-def _inside(first: datetime, last: datetime, start: datetime, end: datetime) -> float:
-    return max(0.0, (min(last, end) - max(first, start)).total_seconds())
+def _inside(
+    first: datetime, last: datetime, start: datetime, end: datetime
+) -> tuple[datetime, datetime]:
+    """The part of the entry inside the day."""
+    return max(first, start), min(last, end)

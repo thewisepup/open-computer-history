@@ -392,9 +392,8 @@ COMMANDS: dict[str, Command] = {
         ),
         Command(
             "classify",
-            "Label every settled classification window not yet decided: AFK, empty and"
-            " unobserved windows without a model call, the rest by the model in batches of up to"
-            " six, then rebuild the blocks around them.",
+            "Label every settled classification window not yet decided, then rebuild the blocks"
+            " around them.",
             cmd_classify,
             classify_arguments,
             needs_db=True,

@@ -25,6 +25,8 @@ class Fields(TypedDict, total=False):
     output_tokens: int
     cost_usd: float
     confidence: float
+    project_id: int | None
+    work_type_id: int | None
     classification_run: int | None
     window_start: str
     model: str

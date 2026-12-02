@@ -144,6 +144,7 @@ def _app_times(
 ) -> tuple[AppTime, ...]:
     focus: dict[str, list[Interval]] = defaultdict(list)
     titles: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    titled: list[tuple[str, str, list[Interval]]] = []
     for signal in signals:
         if signal.source != WINDOW_SOURCE:
             continue
@@ -152,13 +153,14 @@ def _app_times(
         focus[app] += attended
         if signal.title and attended:
             titles[app][signal.title] += _seconds(attended)
+            titled.append((app, signal.title, attended))
     domains: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for signal in signals:
-        if signal.source != WEB_SOURCE or not signal.domain:
+        if signal.source != WEB_SOURCE or not signal.domain or not signal.title:
             continue
         tab = _clip([(signal.started_at, signal.ended_at)], start, end)
-        for app, intervals in focus.items():
-            overlap = _seconds(_intersect(tab, _union(intervals)))
+        for app, title, attended in titled:
+            overlap = _seconds(_intersect(tab, attended)) if signal.title in title else 0
             if overlap:
                 domains[app][signal.domain] += overlap
     apps = [

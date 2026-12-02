@@ -21,11 +21,19 @@ from fake_model import (
     timed_out,
 )
 
-from computer_history.classify import API_KEY_ACCOUNT, API_KEY_SERVICES, ModelClient
+from computer_history.classify import (
+    API_KEY_ACCOUNT,
+    API_KEY_SERVICES,
+    ModelClient,
+    ModelReply,
+    ModelRequest,
+)
+from computer_history.classify.windows import observe_windows
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
 from computer_history.store import (
     Profile,
+    ProjectStatus,
     WindowLabel,
     WindowOutcome,
     blocks_between,
@@ -89,8 +97,8 @@ def morning(conn: sqlite3.Connection) -> History:
 def add_project(conn: sqlite3.Connection, name: str) -> int:
     cursor = conn.execute(
         "INSERT INTO projects (name, match_key, status, created_at)"
-        " VALUES (?, ?, 'confirmed', '2026-11-01T00:00:00.000000Z')",
-        (name, name.lower()),
+        " VALUES (?, ?, ?, '2026-11-01T00:00:00.000000Z')",
+        (name, name.lower(), ProjectStatus.CONFIRMED.value),
     )
     assert cursor.lastrowid is not None
     return cursor.lastrowid
@@ -270,6 +278,52 @@ def test_a_model_call_that_fails_ends_the_run_and_leaves_its_windows_for_the_nex
     assert stored_blocks(conn, morning) == [(0, 10, None)]
 
 
+class LockedDatabaseModel(ModelClient):
+    def complete(self, request: ModelRequest) -> ModelReply:
+        raise sqlite3.OperationalError("database is locked")
+
+
+def test_a_run_ended_by_any_other_error_is_recorded_as_failed_with_its_error(
+    classify: Classify, conn: sqlite3.Connection, morning: History, log_dir: Path
+) -> None:
+    morning.active(0, 10)
+    morning.settle(10)
+
+    code, _, _ = classify(LockedDatabaseModel())
+
+    assert code == 1
+    assert [
+        tuple(row) for row in conn.execute("SELECT status, error FROM classification_runs")
+    ] == [("failed", "OperationalError")]
+    [record] = [
+        json.loads(line)
+        for path in log_dir.iterdir()
+        for line in path.read_text().splitlines()
+        if "classification run" in line
+    ]
+    assert (record["msg"], record["level"], record["error"]) == (
+        "classification run failed",
+        "error",
+        "OperationalError",
+    )
+
+
+def test_a_web_tab_counts_only_toward_the_browser_window_showing_it(
+    conn: sqlite3.Connection, morning: History
+) -> None:
+    morning.afk(0, 5)
+    morning.focus(0, 2, "Google Chrome", "Pull request #1 - Google Chrome")
+    morning.focus(2, 5, "Cursor", "main.py")
+    morning.tab(0, 5, "https://github.com/acme/api/pull/1", "Pull request #1")
+
+    [window] = observe_windows(conn, [morning.at(0)])
+
+    assert {app.app: app.domains for app in window.apps} == {
+        "Google Chrome": (("github.com", 120.0),),
+        "Cursor": (),
+    }
+
+
 def test_batches_hold_up_to_six_windows_and_break_at_a_gap_over_half_an_hour(
     classify: Classify, morning: History
 ) -> None:
@@ -338,7 +392,7 @@ def test_blocks_split_at_a_project_change_and_an_afk_window_and_cross_midnight(
     assert code == 0, err
     document = json.loads("\n".join(out))
     first, *_, last = document["entries"]
-    assert first["tags"] == list("abcdefgh")
+    assert first["tags"] == ["h", *"abcdefg"]
     assert first["summary"] == "second"
     assert last == {
         "outcome": "labelled",

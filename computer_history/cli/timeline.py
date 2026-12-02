@@ -57,7 +57,7 @@ def timeline_lines(timeline: DayTimeline) -> list[str]:
     lines = [f"Timeline for {timeline.day.isoformat()} (local time):"]
     if not timeline.entries:
         return [*lines, "  nothing classified on this day yet"]
-    lines += [_entry_line(entry, timeline) for entry in timeline.entries]
+    lines += [_entry_line(entry) for entry in timeline.entries]
     totals = timeline.totals
     shown = ", ".join(
         f"{_outcome_name(outcome)} {formatting.duration(totals[outcome])}"
@@ -67,9 +67,9 @@ def timeline_lines(timeline: DayTimeline) -> list[str]:
     return [*lines, f"Total: {shown}"]
 
 
-def _entry_line(entry: TimelineEntry, timeline: DayTimeline) -> str:
-    first, last = max(entry.started_at, timeline.start), min(entry.ended_at, timeline.end)
-    line = f"  {_clock(first)}-{_clock(last)}  {formatting.duration(entry.seconds_in_day):>7}  "
+def _entry_line(entry: TimelineEntry) -> str:
+    shown = f"{_clock(entry.day_start)}-{_clock(entry.day_end)}"
+    line = f"  {shown}  {formatting.duration(entry.seconds_in_day):>7}  "
     if entry.outcome is WindowOutcome.LABELLED:
         labels = formatting.printable(entry.project or UNASSIGNED)
         if entry.work_type:
@@ -79,9 +79,9 @@ def _entry_line(entry: TimelineEntry, timeline: DayTimeline) -> str:
             line += f": {formatting.printable(entry.summary)}"
     else:
         line += STRETCH_NAMES[entry.outcome]
-    if entry.started_at < timeline.start:
+    if entry.started_at < entry.day_start:
         line += f" (from {formatting.when(entry.started_at)})"
-    if entry.ended_at > timeline.end:
+    if entry.ended_at > entry.day_end:
         line += f" (until {formatting.when(entry.ended_at)})"
     return line
 

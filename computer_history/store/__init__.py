@@ -1,11 +1,12 @@
 """The SQLite store, the only package that knows SQL.
 
 open_store           -> connect / connect_readonly, migrate
-insert_observations  -> observations + longest lengths + signals + ingest progress, one transaction
-rebuild_signals      -> signals re-projected from stored observations, and their projection version
+insert_observations  -> observations + longest lengths + signals + ingest progress, one transaction;
+                        first_observation_at, where a source's history begins
+rebuild_signals      -> signals re-projected from stored observations, and their projection version;
+                        signals_between, the signals over a span
 status, screenshots  -> read queries
-classification       -> what a classification run reads: signals over a span, where history
-                        begins, the listed projects and active work types
+projects, work_types -> the projects and work types a window may be labelled with
 ledger               -> the classified frontier (one row per decided classification window,
                         its window label) and classification_runs
 blocks               -> record_windows: ledger rows + blocks rebuilt from window labels, one
@@ -23,15 +24,6 @@ from computer_history.store.backup import (
     snapshot_database,
 )
 from computer_history.store.blocks import blocks_between, record_windows
-from computer_history.store.classification import (
-    ActiveWorkType,
-    ListedProject,
-    SignalSpan,
-    active_work_types,
-    first_observation_at,
-    listed_projects,
-    signals_between,
-)
 from computer_history.store.contents import content_digest
 from computer_history.store.db import (
     Migration,
@@ -57,7 +49,12 @@ from computer_history.store.ledger import (
     ledger_rows,
     start_run,
 )
-from computer_history.store.observations import InsertResult, Observation, insert_observations
+from computer_history.store.observations import (
+    InsertResult,
+    Observation,
+    first_observation_at,
+    insert_observations,
+)
 from computer_history.store.opening import OpenedStore, Purpose, StoreState, open_store
 from computer_history.store.paths import (
     DATABASE_NAME,
@@ -85,6 +82,7 @@ from computer_history.store.paths import (
     swap_directory,
 )
 from computer_history.store.progress import Progress, ProgressUpdate, get_progress
+from computer_history.store.projects import ListedProject, ProjectStatus, listed_projects
 from computer_history.store.screenshots import (
     SCREENSHOT_STATUS_INDEX,
     first_screenshot_at,
@@ -97,9 +95,11 @@ from computer_history.store.signals import (
     RebuildDatabaseError,
     RebuildResult,
     Signal,
+    SignalSpan,
     UnclaimedSource,
     projection_version,
     rebuild_signals,
+    signals_between,
 )
 from computer_history.store.spool_hold import SpoolHold, spool_hold_path
 from computer_history.store.status import (
@@ -116,6 +116,7 @@ from computer_history.store.status import (
     table_counts,
 )
 from computer_history.store.timefmt import to_utc, utc_iso
+from computer_history.store.work_types import ActiveWorkType, active_work_types
 
 __all__ = [
     "CLASSIFICATION_WINDOW",
@@ -145,6 +146,7 @@ __all__ = [
     "Profile",
     "Progress",
     "ProgressUpdate",
+    "ProjectStatus",
     "Projector",
     "Purpose",
     "RebuildAborted",

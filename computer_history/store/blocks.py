@@ -9,6 +9,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum
 
 from computer_history.store.db import transaction
 from computer_history.store.ledger import (
@@ -22,7 +23,11 @@ from computer_history.store.ledger import (
 from computer_history.store.timefmt import to_utc, utc_iso
 
 MAX_BLOCK_TAGS = 8
-AUTO = "auto"
+
+
+class BlockStatus(Enum):
+    AUTO = "auto"
+    CORRECTED = "corrected"
 
 
 @dataclass(frozen=True)
@@ -48,7 +53,7 @@ class StoredBlock:
     confidence: float | None
     summary: str | None
     tags: tuple[str, ...]
-    status: str
+    status: BlockStatus
 
 
 def record_windows(
@@ -70,13 +75,13 @@ def _rebuild_blocks(conn: sqlite3.Connection, start: datetime, end: datetime, no
     lowest, highest = conn.execute(
         "SELECT MIN(started_at), MAX(ended_at) FROM blocks"
         " WHERE status = ? AND started_at <= ? AND ended_at >= ?",
-        (AUTO, utc_iso(end), utc_iso(start)),
+        (BlockStatus.AUTO.value, utc_iso(end), utc_iso(start)),
     ).fetchone()
     if lowest is not None:
         start, end = min(start, to_utc(lowest)), max(end, to_utc(highest))
     conn.execute(
         "DELETE FROM blocks WHERE status = ? AND started_at < ? AND ended_at > ?",
-        (AUTO, utc_iso(end), utc_iso(start)),
+        (BlockStatus.AUTO.value, utc_iso(end), utc_iso(start)),
     )
     blocks = assemble_blocks(ledger_rows(conn, start, end))
     stamp = utc_iso(now)
@@ -90,7 +95,7 @@ def _rebuild_blocks(conn: sqlite3.Connection, start: datetime, end: datetime, no
                 block.project_id,
                 block.work_type_id,
                 block.confidence,
-                AUTO,
+                BlockStatus.AUTO.value,
                 block.summary,
                 stamp,
                 stamp,
@@ -152,7 +157,8 @@ def blocks_between(conn: sqlite3.Connection, start: datetime, end: datetime) -> 
     """The blocks overlapping the span, oldest first, with their tags."""
     rows = conn.execute(
         "SELECT b.id, b.started_at, b.ended_at, p.name, w.name, b.confidence, b.summary,"
-        " b.status, (SELECT json_group_array(tag) FROM block_tags WHERE block_id = b.id)"
+        " b.status, (SELECT json_group_array(tag) FROM"
+        " (SELECT tag FROM block_tags WHERE block_id = b.id ORDER BY rowid))"
         " FROM blocks AS b"
         " LEFT JOIN projects AS p ON p.id = b.project_id"
         " LEFT JOIN work_types AS w ON w.id = b.work_type_id"
@@ -168,8 +174,8 @@ def blocks_between(conn: sqlite3.Connection, start: datetime, end: datetime) -> 
             work_type,
             confidence,
             summary,
-            tuple(sorted(_json_list(tags))),
-            status,
+            tuple(_json_list(tags)),
+            BlockStatus(status),
         )
         for block_id, started, ended, project, work_type, confidence, summary, status, tags in rows
     ]

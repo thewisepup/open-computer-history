@@ -7,6 +7,7 @@ from pathlib import Path
 
 from computer_history.cli.formatting import plural
 from computer_history.host import HostError
+from computer_history.logs import fields
 from computer_history.stable import (
     GuardFailed,
     Unmet,
@@ -22,7 +23,7 @@ def cmd_check_agent_install(args: argparse.Namespace) -> int:
     try:
         verdict = check_agent_install(args.host, stable_layout(), _checkout(args.code))
     except GuardFailed as exc:
-        log.info("agent install not checked", extra={"error": str(exc), "forced": args.force})
+        log.info("agent install not checked", extra=fields(error=str(exc), forced=args.force))
         if args.force:
             print(f"Agent install allowed by --force: the guard could not run ({exc})")
             return 0
@@ -30,11 +31,11 @@ def cmd_check_agent_install(args: argparse.Namespace) -> int:
         return 1
     log.info(
         "agent install checked",
-        extra={
-            "commit": verdict.head,
-            "unmet": [unmet.condition.name for unmet in verdict.unmet],
-            "forced": args.force,
-        },
+        extra=fields(
+            commit=verdict.head,
+            unmet=[unmet.condition.name for unmet in verdict.unmet],
+            forced=args.force,
+        ),
     )
     head = version_name(verdict.head)
     if not verdict.unmet:

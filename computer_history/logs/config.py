@@ -7,6 +7,7 @@ import sys
 import uuid
 from pathlib import Path
 
+from computer_history.logs.fields import fields
 from computer_history.logs.formatters import SHOWN_FIELD, JsonFormatter, TextFormatter
 from computer_history.logs.rotation import SharedRotatingFileHandler
 
@@ -77,7 +78,7 @@ def configure(command: str, *, level: int | None, long_running: bool, log_dir: P
         log_dir.mkdir(parents=True, exist_ok=True)
         file = SharedRotatingFileHandler(path, max_bytes=MAX_LOG_BYTES, backups=LOG_BACKUPS)
     except OSError as exc:
-        log.warning("log file unavailable", extra={"path": str(path), "error": str(exc)})
+        log.warning("log file unavailable", extra=fields(path=str(path), error=str(exc)))
         return None
     file.setLevel(file_level)
     file.setFormatter(JsonFormatter())

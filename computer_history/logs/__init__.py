@@ -6,6 +6,7 @@ rotation.py    the JSON log file, size-rotated, shared by every running process
 formatters.py  a record as one JSON line or one text line, control characters escaped
      |
 query.py       the JSON lines read back across the rotated files, filtered
+fields.py      the typed field names a record's extra= may carry
 units.py       what every unit of work's records share: outcomes, progress cadence
 """
 
@@ -24,6 +25,7 @@ from computer_history.logs.config import (
     resolve_level,
     resolve_log_dir,
 )
+from computer_history.logs.fields import Fields, fields
 from computer_history.logs.formatters import (
     SHOWN_FIELD,
     JsonFormatter,
@@ -47,6 +49,7 @@ __all__ = [
     "PACKAGE_LOGGER",
     "PROGRESS_RECORDS",
     "SHOWN_FIELD",
+    "Fields",
     "JsonFormatter",
     "LogRecords",
     "Outcome",
@@ -55,6 +58,7 @@ __all__ = [
     "configure",
     "default_log_dir",
     "escape",
+    "fields",
     "log_files",
     "progress_step",
     "reset",

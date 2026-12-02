@@ -1,6 +1,6 @@
 CREATE TABLE observation_lengths (
   source          TEXT PRIMARY KEY,
-  longest_seconds INTEGER           -- whole seconds, at least the longest length; NULL = unknown
+  longest_seconds INTEGER           -- NULL = unknown
 );
 
 INSERT INTO observation_lengths (source, longest_seconds)

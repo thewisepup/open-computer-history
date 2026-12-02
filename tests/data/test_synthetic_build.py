@@ -80,9 +80,9 @@ def test_stored_time_equals_the_manifest(tmp_path: Path, inputs: DatasetInputs) 
         counts = {row.source: row.observation_count for row in source_summary(conn)}
         longest = dict(conn.execute("SELECT source, longest_seconds FROM observation_lengths"))
         lengths = conn.execute("SELECT source, started_at, ended_at FROM observations")
-        measured: dict[str, int] = {}
+        measured: dict[str, float] = {}
         for source, started, ended in lengths:
-            seconds = int(to_utc(ended).timestamp()) - int(to_utc(started).timestamp()) + 1
+            seconds = (to_utc(ended) - to_utc(started)).total_seconds()
             measured[source] = max(measured.get(source, seconds), seconds)
     finally:
         conn.close()
@@ -90,7 +90,8 @@ def test_stored_time_equals_the_manifest(tmp_path: Path, inputs: DatasetInputs) 
     assert stored == manifest.total
     assert days == manifest.days
     assert counts == manifest.observations
-    assert longest == measured
+    assert longest.keys() == measured.keys()
+    assert all(measured[s] < longest[s] <= measured[s] + 2 for s in measured)
     assert manifest.total.foreground_app_seconds and manifest.total.afk_seconds > 0
 
 

@@ -86,7 +86,7 @@ def insert_observations(
 
 
 def _whole_seconds(started: str, ended: str) -> int:
-    """Whole seconds at least as long as the observation, counted as the migration counts them."""
+    """An upper bound on the observation's length, in whole seconds."""
     whole = to_utc(ended).replace(microsecond=0) - to_utc(started).replace(microsecond=0)
     return whole // timedelta(seconds=1) + 1
 

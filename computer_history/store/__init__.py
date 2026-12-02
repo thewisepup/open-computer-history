@@ -1,7 +1,7 @@
 """The SQLite store, the only package that knows SQL.
 
 open_store           -> connect / connect_readonly, migrate
-insert_observations  -> observations + signals + ingest progress, one transaction
+insert_observations  -> observations + longest lengths + signals + ingest progress, one transaction
 rebuild_signals      -> signals re-projected from stored observations
 status, screenshots  -> read queries
 backup, contents -> copies and digests

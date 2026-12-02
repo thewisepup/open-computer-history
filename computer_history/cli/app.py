@@ -15,6 +15,7 @@ from computer_history.cli import formatting
 from computer_history.cli.agent_guard import cmd_check_agent_install, cmd_install_agent
 from computer_history.cli.backfill import cmd_backfill
 from computer_history.cli.backup import backup_arg, cmd_backup, cmd_restore
+from computer_history.cli.classifier import add_classifier_commands, cmd_classifier
 from computer_history.cli.dev import add_dev_commands, cmd_dev
 from computer_history.cli.ingest import cmd_ingest
 from computer_history.cli.install import cmd_install, cmd_uninstall
@@ -388,6 +389,13 @@ COMMANDS: dict[str, Command] = {
             add_dev_commands,
         ),
         Command(
+            "classifier",
+            "Classifier settings: set-key stores the OpenRouter API key in this profile's"
+            " Keychain entry.",
+            cmd_classifier,
+            add_classifier_commands,
+        ),
+        Command(
             "logs",
             "Show the JSON log's records, filtered by time, level, run or logger.",
             cmd_logs,
@@ -454,9 +462,8 @@ def main(
 
 
 def _command_name(args: argparse.Namespace) -> str:
-    if args.command == "dev":
-        return f"dev {args.dev_command}"
-    return args.command
+    subcommand = getattr(args, f"{args.command}_command", None)
+    return args.command if subcommand is None else f"{args.command} {subcommand}"
 
 
 def _changes_the_install(args: argparse.Namespace, command: Command) -> bool:

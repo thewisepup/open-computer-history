@@ -26,6 +26,7 @@ from computer_history.status import CaptureGaps, StatusReport, status_report
 from computer_history.store import (
     STATUS_WINDOW,
     Observation,
+    Profile,
     ProgressUpdate,
     Purpose,
     connect,
@@ -82,6 +83,7 @@ def report(
             layout=stable_layout(),
             stable_watchdog=stable_watchdog or WatchdogFile(db_path.parent / "stable.json"),
             spool=db_path.parent / "spool",
+            profile=Profile.DEV,
             now=now,
             hostname=HOST,
             day_start=at(0),

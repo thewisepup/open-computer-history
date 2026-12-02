@@ -223,6 +223,7 @@ def test_no_private_names_imported_across_modules(path: Path) -> None:
 
 FORBIDDEN_IMPORTS = {
     "host": (
+        "computer_history.classify",
         "computer_history.store",
         "computer_history.sources",
         "computer_history.synthetic",
@@ -232,6 +233,7 @@ FORBIDDEN_IMPORTS = {
         "computer_history.cli",
     ),
     "store": (
+        "computer_history.classify",
         "computer_history.sources",
         "computer_history.synthetic",
         "computer_history.stable",
@@ -240,6 +242,7 @@ FORBIDDEN_IMPORTS = {
         "computer_history.cli",
     ),
     "sources": (
+        "computer_history.classify",
         "computer_history.synthetic",
         "computer_history.stable",
         "computer_history.watchdog",
@@ -266,10 +269,19 @@ FORBIDDEN_IMPORTS = {
         "computer_history.cli",
     ),
     "status": ("computer_history.synthetic", "computer_history.cli"),
+    "classify": (
+        "computer_history.sources",
+        "computer_history.synthetic",
+        "computer_history.stable",
+        "computer_history.watchdog",
+        "computer_history.status",
+        "computer_history.cli",
+    ),
 }
 OPENERS = (
     "AWClient",
     "LiveHost",
+    "OpenRouterClient",
     "connect",
     "connect_immutable",
     "connect_readonly",
@@ -747,6 +759,7 @@ URL_HOST = re.compile(r"\b[a-z][a-z0-9+.-]*://([^/:?#\s{}]+)", re.IGNORECASE)
 ANY_ADDRESS = "0.0.0.0"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost"}
 OUTBOUND_HOSTS = {
+    ("computer_history/classify/client.py", "openrouter.ai"): "the classifier calls the model",
     ("computer_history/host/live.py", "api.github.com"): "update reads the release gate's checks",
     ("computer_history/host/live.py", "github.com"): "install and update pip-install from it",
 }
@@ -871,6 +884,10 @@ CLI_HANDLERS = [path for path in sorted(CLI.glob("*.py")) if path.name != "app.p
 CATCHES_A_LIBRARY_ERROR = {
     "computer_history/cli/backup.py::backup_arg::ValueError": "argparse's type hook: it turns"
     " date.fromisoformat's error into the ArgumentTypeError argparse prints",
+    "computer_history/cli/classifier.py::cmd_set_key::EOFError": "Ctrl-D at the hidden key prompt"
+    " is an empty answer, refused as no key given",
+    "computer_history/cli/classifier.py::cmd_set_key::KeyboardInterrupt": "Ctrl-C at the hidden"
+    " key prompt stores nothing and fails without a traceback",
     "computer_history/cli/ingest.py::cmd_ingest::KeyboardInterrupt": "Ctrl-C is how ingest"
     " --watch stops, and it exits 0",
     "computer_history/cli/logs.py::cmd_logs::BrokenPipeError": "whatever reads stdout (head, a"

@@ -38,7 +38,7 @@ LOCAL_XDIST_WORKERS = 4
 
 
 def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
-    """Caps `-n auto` at four workers off CI, so parallel worktrees can't freeze the laptop."""
+    """Caps `-n auto` at LOCAL_XDIST_WORKERS unless CI is set."""
     return None if os.environ.get("CI") else LOCAL_XDIST_WORKERS
 
 

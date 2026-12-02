@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from computer_history.failures import CommandFailed
-from computer_history.logs import progress_step
+from computer_history.logs import fields, progress_step
 from computer_history.store.db import transaction
 
 log = logging.getLogger(__name__)
@@ -171,7 +171,7 @@ def rebuild_signals(
             if scanned % step == 0:
                 log.info(
                     "rebuild progress",
-                    extra={"scanned": scanned, "observations": total, "projected": projected},
+                    extra=fields(scanned=scanned, observations=total, projected=projected),
                 )
             try:
                 signal = project(source, payload)
@@ -183,15 +183,13 @@ def rebuild_signals(
                     failed_ids.append(observation_id)
                     log.warning(
                         "observation skipped: its payload cannot be projected",
-                        extra={
-                            "observation_id": observation_id,
-                            "source": source,
-                            "error": type(exc).__name__,
-                        },
+                        extra=fields(
+                            observation_id=observation_id, source=source, error=type(exc).__name__
+                        ),
                     )
                     log.debug(
                         "projection error",
-                        extra={"observation_id": observation_id, "error": repr(exc)},
+                        extra=fields(observation_id=observation_id, error=repr(exc)),
                     )
                 check_failures(total)
                 continue
@@ -207,7 +205,7 @@ def rebuild_signals(
         if failed > MAX_LOGGED_FAILURES:
             log.warning(
                 "more observations skipped, not logged one by one",
-                extra={"unlogged": failed - MAX_LOGGED_FAILURES},
+                extra=fields(unlogged=failed - MAX_LOGGED_FAILURES),
             )
         check_failures(total)
         if (

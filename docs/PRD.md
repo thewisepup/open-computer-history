@@ -100,7 +100,8 @@ that remove bottlenecks so you can spend more time on higher leverage tasks.
 - AI-proposed work types and consolidation suggestions (v1: AI selects from
   the user-curated list only)
 - Personal vs actual work
-- Prompt injection
+- Prompt-injection detection (v1 fences captured text as data and
+  constrains what the model writes, DESIGN §5)
 - 1-step install
 - Local models to process data
 - Cloud sync

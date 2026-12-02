@@ -26,6 +26,7 @@ from computer_history.host.contract import (
     JobBusy,
     JobState,
 )
+from computer_history.logs import fields
 
 Answer = TypeVar("Answer")
 log = logging.getLogger(__name__)
@@ -209,7 +210,7 @@ class LiveHost:
                 raise AgentNotUnregistered(failure)
             raise HostError(failure)
         for line in done.stderr.splitlines():
-            log.warning("capture agent install script warned", extra={"line": line})
+            log.warning("capture agent install script warned", extra=fields(line=line))
         return _registered_at(done.stdout) or self._now()
 
     def job(self, label: str) -> JobState:

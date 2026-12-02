@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from computer_history.logs import Outcome
+from computer_history.logs import Fields, Outcome, fields
 from computer_history.scrub import scrub_secrets
 from computer_history.sources.activitywatch.adapter import ActivityWatch
 from computer_history.sources.capture_spool.adapter import CaptureSpool
@@ -96,7 +96,7 @@ def reproject_signals(
 ) -> RebuildResult:
     """Rebuild every signal from the stored observations through the known adapters' projectors."""
     sources = list(sources)
-    log.info("rebuild started", extra={"allow_shrink": allow_shrink})
+    log.info("rebuild started", extra=fields(allow_shrink=allow_shrink))
     began = monotonic()
     outcome, result, error = Outcome.CRASHED, None, None
     try:
@@ -119,24 +119,24 @@ def reproject_signals(
         outcome = Outcome.INTERRUPTED
         raise
     finally:
-        fields: dict[str, object] = {
-            "outcome": outcome.value,
+        record: Fields = {
+            "outcome": outcome,
             "duration_ms": round((monotonic() - began) * 1000),
         }
         if result is not None:
-            fields.update(
+            record.update(
                 signals_before=result.signals_before,
                 signals_after=result.signals_after,
                 failed=result.skipped,
             )
         if isinstance(error, RebuildAborted):
-            fields.update(error=str(error), failed=error.failed, shrink=error.shrink)
+            record.update(error=str(error), failed=error.failed, shrink=error.shrink)
         if outcome is Outcome.OK:
-            log.info("rebuild finished", extra=fields)
+            log.info("rebuild finished", extra=fields(**record))
         else:
             log.error(
                 "rebuild finished",
-                extra=fields,
+                extra=fields(**record),
                 exc_info=error if outcome is Outcome.FAILED else None,
             )
 

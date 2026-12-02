@@ -39,36 +39,43 @@ def running_since(state: WatchdogState, now: datetime) -> datetime | None:
     return None if stopped(state, now) else state.watching_since
 
 
-def read_state_or_fresh(path: Path) -> tuple[WatchdogState, str | None]:
-    try:
-        return read_watchdog_state(path) or WatchdogState(), None
-    except (OSError, ValueError) as exc:
-        return WatchdogState(), str(exc)
+@dataclass(frozen=True)
+class WatchdogFile:
+    """The watchdog's state file beside a database, and the lock a run holds while it writes it."""
 
+    path: Path
 
-def watchdog_state_path(db_path: Path) -> Path:
-    return db_path.parent / WATCHDOG_STATE_NAME
+    @classmethod
+    def beside(cls, db_path: Path) -> WatchdogFile:
+        return cls(db_path.parent / WATCHDOG_STATE_NAME)
 
-
-def watchdog_lock_path(db_path: Path) -> Path:
-    return db_path.parent / WATCHDOG_LOCK_NAME
-
-
-@contextmanager
-def holding(lock: Path) -> Generator[bool, None, None]:
-    with lock.open("a") as held:
+    def read(self) -> tuple[WatchdogState, str | None]:
+        """The saved state, or a fresh one with why the file could not be read."""
         try:
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-            return
-        try:
-            yield True
-        finally:
-            fcntl.flock(held, fcntl.LOCK_UN)
+            return _read(self.path) or WatchdogState(), None
+        except (OSError, ValueError) as exc:
+            return WatchdogState(), str(exc)
+
+    def write(self, state: WatchdogState) -> None:
+        """Replace the file in one step."""
+        _write(self.path, state)
+
+    @contextmanager
+    def holding(self) -> Generator[bool, None, None]:
+        """Take the lock without waiting: True while held, False if another run holds it."""
+        with (self.path.parent / WATCHDOG_LOCK_NAME).open("a") as held:
+            try:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                yield False
+                return
+            try:
+                yield True
+            finally:
+                fcntl.flock(held, fcntl.LOCK_UN)
 
 
-def read_watchdog_state(path: Path) -> WatchdogState | None:
+def _read(path: Path) -> WatchdogState | None:
     if not path.exists():
         return None
     try:
@@ -88,7 +95,7 @@ def read_watchdog_state(path: Path) -> WatchdogState | None:
         raise ValueError(f"{path} is not the watchdog's state: {exc!r}") from exc
 
 
-def write_watchdog_state(path: Path, state: WatchdogState) -> None:
+def _write(path: Path, state: WatchdogState) -> None:
     saved = {
         "ran_at": _iso(state.ran_at),
         "watching_since": _iso(state.watching_since),

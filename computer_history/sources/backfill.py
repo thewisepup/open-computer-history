@@ -140,9 +140,9 @@ def _distinct(streams: Sequence[str]) -> list[str]:
 class BackfillProgress(Enum):
     SET = "set"  # the last chunk's commit set the stream's first progress
     KEPT = "kept"  # the stream already had progress with a settled-until time
-    KEPT_UNSETTLED = "kept unsettled"  # the stream already had progress without one
+    KEPT_UNSETTLED = "kept unsettled"  # the stream already had progress with no settled-until time
     NOT_COVERED = "not covered"  # the range starts after some of the stream's history
-    SET_MEANWHILE = "set meanwhile"  # another ingest set the stream's progress first
+    SET_MEANWHILE = "set meanwhile"
 
 
 @dataclass(frozen=True)

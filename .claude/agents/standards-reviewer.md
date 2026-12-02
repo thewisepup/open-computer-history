@@ -18,6 +18,8 @@ value (C2, C5), naming and package shape (S), architecture intent (A),
 logging (L), then hygiene (H: renames, re-exports, docs and glossary kept in
 step, restated constants).
 
+Read every line added to `tests/comment_allowlist.txt` and challenge it under C2.
+
 Report each finding as `file:line — [ID] what is wrong, and the smallest fix`,
 most important first, quoting the offending line. Use `[NEW]` for a
 repeatable pattern no rule covers, and propose the rule's wording in one

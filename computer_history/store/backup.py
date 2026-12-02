@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from computer_history.failures import LIBRARY_FAILURES, CommandFailed, named
 from computer_history.store import db
 from computer_history.store.paths import SHARED_MEMORY_SUFFIX, existing_database_files, sidecars
 
@@ -24,7 +25,11 @@ class DatabaseInUse(RuntimeError):
     pass
 
 
-class IntegrityCheckFailed(RuntimeError):
+class IntegrityCheckFailed(CommandFailed, RuntimeError):
+    pass
+
+
+class SnapshotFailed(CommandFailed):
     pass
 
 
@@ -64,6 +69,18 @@ def backup_database(source: Path, target: Path, *, replace: bool = False) -> Dat
         for path in (partial, *sidecars(partial)):
             path.unlink(missing_ok=True)
     return DatabaseCopy(target, schema, target.stat().st_size)
+
+
+def snapshot_database(source: Path, target: Path, *, replace: bool) -> DatabaseCopy:
+    """Copy the live database into the dev one."""
+    try:
+        return backup_database(source, target, replace=replace)
+    except (DatabaseExists, DatabaseInUse, IntegrityCheckFailed):
+        raise
+    except FileNotFoundError as exc:
+        raise SnapshotFailed(str(exc)) from exc
+    except LIBRARY_FAILURES as exc:
+        raise SnapshotFailed(named(exc)) from exc
 
 
 def restore_database(source: Path, target: Path, aside: Path) -> RestoredCopy:

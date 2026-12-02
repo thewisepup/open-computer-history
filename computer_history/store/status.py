@@ -97,7 +97,6 @@ def status_reads(
     return checked, table_counts(conn)
 
 
-# The earliest start of a source observation that can still reach the time, or '' when unknown.
 _EARLIEST_START = (
     "COALESCE((SELECT strftime('%Y-%m-%dT%H:%M:%S', ?, '-' || longest_seconds || ' seconds')"
     " FROM observation_lengths WHERE source = ?), '')"

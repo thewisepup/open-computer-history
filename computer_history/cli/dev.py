@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import sqlite3
 import sys
 from collections.abc import Callable, Mapping
 from datetime import date
@@ -13,11 +12,10 @@ from computer_history.store import (
     DB_ENV_VAR,
     DatabaseExists,
     DatabaseInUse,
-    IntegrityCheckFailed,
     LiveDatabaseRefused,
     Profile,
-    backup_database,
     default_db_path,
+    snapshot_database,
 )
 from computer_history.synthetic import (
     DATABASE_NAME,
@@ -27,16 +25,14 @@ from computer_history.synthetic import (
     SCENARIOS,
     TIERS,
     DatasetInputs,
+    InvalidDatasetInputs,
     OutputExists,
     OutputNotAFolder,
-    cache_root,
-    live_folders,
     make_dev_database,
 )
 
 LABELS = {DATABASE_NAME: "database", MANIFEST_NAME: "manifest"}
 REFUSALS = (LiveDatabaseRefused, OutputExists, OutputNotAFolder)
-FAILURES = (OSError, ValueError, LookupError, sqlite3.Error, RuntimeError)
 
 
 def add_dev_commands(dev: argparse.ArgumentParser) -> None:
@@ -96,31 +92,20 @@ def cmd_dev(args: argparse.Namespace) -> int:
     return DEV_HANDLERS[args.dev_command](args)
 
 
-def _failed(tool: str, exc: Exception) -> int:
-    print(f"dev {tool} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
-    return 1
-
-
 def cmd_build_db(args: argparse.Namespace) -> int:
     names = [field.name for field in dataclasses.fields(DatasetInputs)]
     try:
         inputs = DatasetInputs(**{name: getattr(args, name) for name in names if name in args})
-    except (ValueError, LookupError) as exc:
+    except InvalidDatasetInputs as exc:
         print(f"dev build-db: invalid dataset inputs: {exc}", file=sys.stderr)
-        return 2
+        return exc.exit_code
     try:
         made = make_dev_database(
-            inputs,
-            args.out,
-            cache=cache_root(),
-            live=live_folders(args.db_path, args.profile),
-            force=args.force,
+            inputs, args.out, explicit_db=args.db_path, profile=args.profile, force=args.force
         )
     except REFUSALS as exc:
         print(f"dev build-db refused: {exc}", file=sys.stderr)
         return 1
-    except FAILURES as exc:
-        return _failed("build-db", exc)
     described = ", ".join(f"{name}={value}" for name, value in dataclasses.asdict(inputs).items())
     how = "built" if made.dataset.built else "reused from the cache"
     print(f"Dataset {described}")
@@ -134,18 +119,13 @@ def cmd_build_db(args: argparse.Namespace) -> int:
 def cmd_snapshot(args: argparse.Namespace) -> int:
     live = default_db_path(Profile.STABLE)
     try:
-        copy = backup_database(live, args.database, replace=args.force)
+        copy = snapshot_database(live, args.database, replace=args.force)
     except DatabaseExists as exc:
         print(f"dev snapshot refused: {exc}; pass --force to replace it", file=sys.stderr)
         return 1
     except DatabaseInUse as exc:
         print(f"dev snapshot refused: {exc}", file=sys.stderr)
         return 1
-    except (FileNotFoundError, IntegrityCheckFailed) as exc:
-        print(f"dev snapshot failed: {exc}", file=sys.stderr)
-        return 1
-    except FAILURES as exc:
-        return _failed("snapshot", exc)
     print(f"Snapshot of the live database {live}")
     for line in copy_lines(copy):
         print(line)

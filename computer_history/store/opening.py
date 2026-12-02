@@ -33,10 +33,7 @@ class StoreState(Enum):
 
 @dataclass(frozen=True)
 class OpenedStore:
-    """The database's state, with an open connection only when it is ready.
-
-    Use it as a context manager to close that connection.
-    """
+    """The database's state, with an open connection only when it is ready."""
 
     path: Path
     state: StoreState
@@ -54,9 +51,8 @@ class OpenedStore:
 
 
 def open_store(db_path: str | os.PathLike[str], purpose: Purpose) -> OpenedStore:
-    """Open the database for reading, writing, or writing only if it already exists.
-
-    Reading never creates or migrates, writing migrates, and a newer schema is always refused.
+    """Open the database for a purpose: reading never creates or migrates it, writing migrates
+    it.
     """
     path = Path(db_path)
     supported = supported_version()

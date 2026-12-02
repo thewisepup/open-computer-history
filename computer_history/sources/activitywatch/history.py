@@ -37,7 +37,6 @@ def history_floor(buckets: Mapping[str, JsonValue], source: AWSource) -> datetim
 def history_before(
     client: AWApi, source: AWSource, start: datetime
 ) -> tuple[tuple[str, datetime | None], ...]:
-    """Each bucket with an event beginning before the start, and when the newest one began."""
     earlier: list[tuple[str, datetime | None]] = []
     for bucket_id in source.bucket_ids:
         found, began = _event_before(client, bucket_id, start)

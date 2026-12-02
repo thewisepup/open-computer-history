@@ -46,8 +46,9 @@ INTERRUPTING_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 
 @dataclass(frozen=True)
 class UpdateReport:
-    """What update did (no action when already up to date), its versions, backup, what became of
-    the capture agent, and problems."""
+    """What update did (action None when already up to date) and what became of the capture
+    agent.
+    """
 
     action: UpdateAction | None
     commit: str
@@ -69,9 +70,6 @@ class UpdateReport:
 
 @dataclass(frozen=True)
 class UpdateRun:
-    """One update's host and layout, the commit it moves to and those it skipped, what it
-    prepared, and its clocks."""
-
     host: Host
     layout: Layout
     commit: str
@@ -84,8 +82,6 @@ class UpdateRun:
 
 @dataclass(frozen=True)
 class FirstCycle:
-    """How the switch to the new version ended: no problem, or why to fall back."""
-
     problem: str | None
     interrupted: bool = False
 
@@ -104,9 +100,6 @@ def update(
 ) -> UpdateReport:
     """Move current to the newest main commit the release gate passes, then swap in a changed
     capture agent and wait for its first record, falling back on its own.
-
-    The backend restarts on it with spool deletion held; a crash, a failed cycle, none in time or
-    Ctrl-C (or SIGTERM) puts the old version back, and the fallback itself runs to its end.
     """
     old = pointed(layout.current)
     if old is None:
@@ -125,12 +118,14 @@ def update(
         prepared = prepare(host, layout, commit, old, now=now, sleep=sleep)
         run = UpdateRun(host, layout, commit, search.skipped, prepared, now, sleep, monotonic)
         first = _switch(run, last_cycle, wait_seconds)
+    agent_notes = _unreadable_agent_note(prepared)
     if first.problem is not None:
         with _signals_deferred() as deferred:
             report = _fell_back(run, first.problem, first.interrupted)
+        report = replace(report, problems=(*agent_notes, *report.problems))
         return replace(report, interrupted=True) if deferred else report
     with _signals_deferred() as deferred:
-        problems = _release_hold(prepared)
+        problems = agent_notes + _release_hold(prepared)
         swap = swap_agent(host, layout, prepared) if prepared.agent.changed else None
     interrupted = bool(deferred)
     if swap is None:
@@ -163,6 +158,13 @@ def _fell_back(run: UpdateRun, problem: str, interrupted: bool) -> UpdateReport:
         interrupted=interrupted,
         problems=fell_back.problems,
     )
+
+
+def _unreadable_agent_note(prepared: Prepared) -> list[str]:
+    unreadable = prepared.agent.unreadable_record
+    if unreadable is None:
+        return []
+    return [f"{unreadable}, so the capture agent's source was taken as changed"]
 
 
 def _release_hold(prepared: Prepared) -> list[str]:
@@ -251,8 +253,6 @@ def _remove_version(
 
 @contextmanager
 def _signals_interrupt() -> Generator[None]:
-    """Ctrl-C and SIGTERM raise KeyboardInterrupt while the update prepares and waits."""
-
     def interrupt(signum: int, frame: FrameType | None) -> None:
         raise KeyboardInterrupt
 

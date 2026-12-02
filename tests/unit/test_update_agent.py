@@ -1,5 +1,3 @@
-"""How update readies the capture agent: built when its source changed, copied when not."""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -7,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from cli_output import RunCli
-from fake_host import agent_built_from, completes_a_cycle, lay_out_agent
+from fake_host import FakeHostOptions, agent_built_from, completes_a_cycle, lay_out_agent
 from stable_updates import (
     NEWER,
     OLDER,
@@ -49,7 +47,6 @@ def old_version(layout: Layout) -> Path:
 
 
 def agent_installed(layout: Layout, built_from: str, *, in_old_version: bool = True) -> None:
-    """The app built from a commit at the fixed path, recorded, and carried by the old version."""
     lay_out_agent(layout.capture_agent_app, built_from)
     record_installed_agent(layout, built_from, datetime(2026, 11, 20, tzinfo=UTC))
     if in_old_version:
@@ -76,6 +73,22 @@ def test_an_unknown_installed_agent_counts_as_changed_and_is_built_into_the_new_
     assert host.calls.index(("build_agent", NEWER)) < host.calls.index(("unload", BACKEND.label))
     assert not any(call == "agent_tree" for call, _ in host.calls)
     assert agent_built_from(layout.capture_agent_app) == NEWER
+
+
+def test_a_corrupt_installed_agent_record_is_named_and_the_agent_built_into_the_new_version(
+    run: RunCli, layout: Layout
+) -> None:
+    agent_installed(layout, OLDEST)
+    layout.installed_agent.write_text("{not json\n")
+    host = updating(layout, completes_a_cycle(health(layout)))
+
+    code, out, err = run(stable_code(layout), "update", host=host)
+
+    assert code == 0, err
+    assert agent_built_from(layout.agent_app(new_version(layout))) == NEWER
+    [warning] = [line for line in out if line.startswith("  warning: ")]
+    assert warning.startswith(f"  warning: {layout.installed_agent} is corrupt (")
+    assert warning.endswith("), so the capture agent's source was taken as changed")
 
 
 @pytest.mark.parametrize("in_old_version", [True, False], ids=["old version", "installed app"])
@@ -150,7 +163,7 @@ def test_an_agent_that_cannot_be_built_stops_the_update_before_anything_changes(
     run: RunCli,
     layout: Layout,
     installed: str | None,
-    host_options: dict[str, object],
+    host_options: FakeHostOptions,
     error: str,
 ) -> None:
     if installed is not None:

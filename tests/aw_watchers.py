@@ -14,25 +14,24 @@ from typing import Any
 
 from fake_aw import FakeAW
 
+from computer_history.sources.activitywatch.pull import AFK_POLL_SECONDS, AFK_TIMEOUT_SECONDS
 from computer_history.store import to_utc
 
 WINDOW_BUCKET = "aw-watcher-window_test-host.local"
 AFK_BUCKET = "aw-watcher-afk_test-host.local"
 
-AFK_TIMEOUT = 180.0
-AFK_POLL_TIME = 5
+AFK_TIMEOUT = AFK_TIMEOUT_SECONDS
+AFK_POLL_TIME = AFK_POLL_SECONDS
 AFK_PULSETIME = AFK_TIMEOUT + AFK_POLL_TIME
 WINDOW_PULSETIME = max(1.0 * 1.5, 1.0 + 1.0)
 TD1MS = timedelta(milliseconds=1)
+LOCK_SCREEN_APP = "loginwindow"
 
 T0 = datetime(2026, 11, 17, 9, 0, tzinfo=UTC)
 
 
 class HeartbeatAW(FakeAW):
-    """The fake ActivityWatch API, taking heartbeats the way aw-server-rust merges them.
-
-    It starts with no buckets: each watcher creates its own when it starts.
-    """
+    """The fake ActivityWatch API, taking heartbeats the way aw-server-rust merges them."""
 
     def __init__(self) -> None:
         super().__init__({}, t0=T0)
@@ -46,7 +45,6 @@ class HeartbeatAW(FakeAW):
         pulsetime: float,
         duration: float = 0.0,
     ) -> None:
-        """Merge the heartbeat into the bucket's last event, or store it as a new event."""
         events = self.events[bucket_id]
         last = max(events, key=lambda raw: to_utc(raw["timestamp"])) if events else None
         if last is not None and last["data"] == data:
@@ -80,7 +78,7 @@ class WindowWatcher:
 
 
 class AfkWatcher:
-    """aw-watcher-afk's heartbeat loop, without screen locking."""
+    """aw-watcher-afk's heartbeat loop."""
 
     def __init__(self, aw: HeartbeatAW) -> None:
         self.aw = aw
@@ -88,12 +86,12 @@ class AfkWatcher:
         self.afk_start: datetime | None = None
         self.not_afk_start: datetime | None = None
 
-    def tick(self, now: datetime, last_input: datetime) -> None:
+    def tick(self, now: datetime, last_input: datetime, *, locked: bool) -> None:
         self.aw.create_bucket(AFK_BUCKET, "afkstatus", now)
         since = (now - last_input).total_seconds()
-        if self.not_afk_start is not None and last_input < self.not_afk_start:
-            last_input = self.not_afk_start
-        if self.afk and since < AFK_TIMEOUT:
+        if self.not_afk_start is not None and last_input < self.not_afk_start + TD1MS:
+            last_input = self.not_afk_start + TD1MS
+        if self.afk and not locked and since < AFK_TIMEOUT:
             unlocked = self.afk_start is not None and last_input <= self.afk_start
             afk_end = now if unlocked else last_input
             self.afk_start = None
@@ -101,20 +99,20 @@ class AfkWatcher:
             self._ping(True, afk_end)
             self.afk = False
             self._ping(False, afk_end + TD1MS)
-        elif not self.afk and since >= AFK_TIMEOUT:
-            self.afk_start = last_input
+        elif not self.afk and (since >= AFK_TIMEOUT or locked):
+            lock_triggered = locked and since < AFK_TIMEOUT
+            afk_start = now if lock_triggered else last_input
+            self.afk_start = afk_start
             self.not_afk_start = None
-            self._ping(False, last_input)
+            duration = 0.0 if lock_triggered else (now - afk_start).total_seconds()
+            self._ping(False, afk_start)
             self.afk = True
-            self._ping(True, last_input + TD1MS, (now - last_input).total_seconds())
+            self._ping(True, afk_start + TD1MS, duration)
         elif self.afk:
             start = self.afk_start or last_input
             self._ping(True, start + TD1MS, (now - start).total_seconds())
         else:
-            ts = last_input
-            if self.not_afk_start is not None and ts < self.not_afk_start + TD1MS:
-                ts = self.not_afk_start + TD1MS
-            self._ping(False, ts)
+            self._ping(False, last_input)
 
     def _ping(self, afk: bool, timestamp: datetime, duration: float = 0.0) -> None:
         data = {"status": "afk" if afk else "not-afk"}
@@ -123,9 +121,9 @@ class AfkWatcher:
 
 @dataclass(frozen=True)
 class Stretch:
-    """A stretch of the day: the user at the Mac, idle in front of it, or the Mac asleep."""
+    """A stretch of the day: the user at the Mac, idle, away with the screen locked, or asleep."""
 
-    kind: str  # 'active' | 'idle' | 'asleep'
+    kind: str  # 'active' | 'idle' | 'locked' | 'asleep'
     seconds: int
     app: str
 
@@ -156,9 +154,10 @@ def live_through(day: Day, aw: HeartbeatAW, poll: Poll) -> None:
             if stretch.kind != "asleep":
                 if stretch.kind == "active":
                     last_input = now
-                window.tick(now, stretch.app)
+                locked = stretch.kind == "locked"
+                window.tick(now, LOCK_SCREEN_APP if locked else stretch.app)
                 if awake % AFK_POLL_TIME == day.afk_phase:
-                    afk.tick(now, last_input)
+                    afk.tick(now, last_input, locked=locked)
                 if awake % POLL_EVERY == day.poll_phase or awake in day.extra_polls:
                     poll(now)
                 awake += 1
@@ -167,7 +166,6 @@ def live_through(day: Day, aw: HeartbeatAW, poll: Poll) -> None:
 
 
 def bucket_events(aw: HeartbeatAW, bucket_id: str) -> dict[str, tuple[str, float]]:
-    """Each event ActivityWatch holds, by its source id: when it starts and how long it lasts."""
     return {
         f"{bucket_id}/{raw['id']}": (raw["timestamp"], raw["duration"])
         for raw in aw.events.get(bucket_id, [])
@@ -175,7 +173,6 @@ def bucket_events(aw: HeartbeatAW, bucket_id: str) -> dict[str, tuple[str, float
 
 
 def stored_events(conn: sqlite3.Connection, stream: str) -> dict[str, tuple[str, float]]:
-    """Each stored observation of the stream, by its source id, as its payload gives it."""
     rows = conn.execute("SELECT source_id, payload FROM observations WHERE source = ?", (stream,))
     stored = {}
     for source_id, payload in rows:

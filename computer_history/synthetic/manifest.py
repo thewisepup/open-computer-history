@@ -1,5 +1,3 @@
-"""The true answers for a dataset, computed from its timeline and never from its database."""
-
 from __future__ import annotations
 
 import json
@@ -36,8 +34,6 @@ Piece = tuple[datetime, datetime, str]
 
 @dataclass(frozen=True)
 class Totals:
-    """Foreground and attended seconds per app, foreground seconds per domain, and AFK seconds."""
-
     foreground_app_seconds: Mapping[str, float]
     foreground_domain_seconds: Mapping[str, float]
     attended_app_seconds: Mapping[str, float]
@@ -46,8 +42,6 @@ class Totals:
 
 @dataclass(frozen=True)
 class CaptureCounts:
-    """The capture agent's records by kind, and those naming one by trigger and by app."""
-
     kinds: Mapping[str, int]
     triggers: Mapping[str, int]
     apps: Mapping[str, int]
@@ -55,10 +49,7 @@ class CaptureCounts:
 
 @dataclass(frozen=True)
 class Manifest:
-    """What a dataset holds: its inputs and range, time per local day and in total, counts and gaps.
-
-    Time counts only what the sources record, so an ActivityWatch outage adds no time.
-    """
+    """What a dataset holds, with time counted only where the sources record it."""
 
     generator_version: int
     inputs: DatasetInputs | None
@@ -84,7 +75,6 @@ def true_answers(
     rendered: Iterable[RenderedSource],
     content_digest: str,
 ) -> Manifest:
-    """The manifest for a timeline, with the observation counts its rendered sources hold."""
     afk = reported_afk(timeline)
     records = agent_captures(timeline)
     seen = [s for period in observed_periods(timeline, WINDOW_SOURCE) for s in period]

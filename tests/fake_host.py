@@ -7,6 +7,7 @@ import shutil
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypedDict
 
 from spool_records import spool_line
 
@@ -40,18 +41,15 @@ NOT_A_CHECKOUT = "could not read the checkout's HEAD: fatal: not a git repositor
 
 
 def gate_runs(**outcomes: CheckOutcome | None) -> list[CheckRun]:
-    """Every release-gate check passed, except the ones named (None leaves a check out)."""
     named = {name: CheckOutcome.SUCCESS for name in RELEASE_GATE} | outcomes
     return [CheckRun(name, outcome) for name, outcome in named.items() if outcome is not None]
 
 
 def installed_package(venv: Path) -> Path:
-    """Where a built environment holds the computer_history package."""
     return venv / "lib" / FAKE_PYTHON / "site-packages" / "computer_history"
 
 
 def write_stopgap_plist(layout: Layout) -> Path:
-    """Put the stopgap backend's plist where its hand-made install left it."""
     plist = layout.launch_agents / f"{STOPGAP_LABEL}.plist"
     plist.parent.mkdir(parents=True, exist_ok=True)
     plist.write_bytes(plistlib.dumps({"Label": STOPGAP_LABEL}))
@@ -59,7 +57,6 @@ def write_stopgap_plist(layout: Layout) -> Path:
 
 
 def agent_built_from(app: Path) -> str | None:
-    """The commit the fake build put into an agent app, or None when there is no app there."""
     executable = app / AGENT_EXECUTABLE
     if not executable.is_file():
         return None
@@ -67,7 +64,6 @@ def agent_built_from(app: Path) -> str | None:
 
 
 def lay_out_agent(app: Path, commit: str) -> None:
-    """Put an app where a fake agent build of the commit would leave it."""
     (app / AGENT_EXECUTABLE).parent.mkdir(parents=True)
     (app / AGENT_EXECUTABLE).write_text(f"agent built from {commit}\n")
 
@@ -78,8 +74,6 @@ BackendStart = Callable[["FakeHost"], None]
 def completes_a_cycle(
     health: HealthFile, *, error: str | None = None, sources_unavailable: bool = False
 ) -> BackendStart:
-    """A backend that runs its first ingest cycle at once, failing with the error if given one."""
-
     def start(_: FakeHost) -> None:
         now = datetime.now(UTC)
         if error is None:
@@ -114,15 +108,12 @@ AgentStart = Callable[["FakeHost"], None]
 
 
 def write_record(spool: Path, kind: str, at: datetime) -> None:
-    """Append one record of the kind, captured at the time, to the spool's open file."""
     spool.mkdir(parents=True, exist_ok=True)
     with (spool / "open.part").open("a", encoding="utf-8") as file:
         file.write(spool_line(None, at, kind) + "\n")
 
 
 def records(spool: Path, at: Callable[[], datetime], kind: str = CAPTURE_KIND) -> AgentStart:
-    """An agent that writes one record of the kind as it starts."""
-
     def start(_: FakeHost) -> None:
         write_record(spool, kind, at())
 
@@ -138,13 +129,35 @@ def fails_to_register(error: str) -> AgentStart:
     return start
 
 
-class FakeHost:
-    """Commits, check runs, the checkout's git state, backend starts, agent source trees (one
-    shared tree unless scripted), the agent toolchain, builds, unregisters and starts as scripted,
-    launchd as a dict, and ActivityWatch's app and notifications as flags and a list.
+class FakeHostOptions(TypedDict, total=False):
+    """FakeHost's keyword arguments, for helpers that pass them through."""
 
-    A booted-out job can stay loaded for a few more lookups or loads (which fail busy meanwhile),
-    and loads can fail busy first.
+    checks: Mapping[str, list[CheckRun]] | None
+    loaded: Iterable[str]
+    offline: bool
+    git: GitState | None
+    build_error: str | None
+    build_blocks_packages: bool
+    job_error: str | None
+    unload_lingers: int
+    busy_loads: int
+    backend_starts: Iterable[BackendStart]
+    activitywatch_running: bool
+    opening_starts_activitywatch: bool
+    notify_error: str | None
+    agent_trees: Mapping[str, str] | None
+    agent_tree_error: str | None
+    agent_toolchain_missing: str | None
+    agent_build_error: str | None
+    agent_build_interrupted: bool
+    agent_register_error: str | None
+    agent_unregister_errors: Iterable[str | None]
+    agent_starts: Iterable[AgentStart]
+
+
+class FakeHost:
+    """A scripted host adapter: commits, check runs, git state, builds, launchd jobs and
+    notifications. Booted-out jobs can linger loaded for a few lookups, and loads can fail busy.
     """
 
     def __init__(

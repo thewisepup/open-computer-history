@@ -51,7 +51,6 @@ def stored_totals(conn: sqlite3.Connection, lo: datetime, hi: datetime) -> Total
 
 
 def stored_days(conn: sqlite3.Connection, manifest: Manifest) -> dict[str, Totals]:
-    """The stored totals for each local day of the manifest's range."""
     return {
         day: stored_totals(conn, lo, hi)
         for day, (lo, hi) in local_days(manifest.start, manifest.end, manifest.timezone)

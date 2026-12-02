@@ -26,18 +26,15 @@ log = logging.getLogger(__name__)
 
 
 def default_log_dir(*, dev: bool) -> Path:
-    """The default log folder in the user's Library/Logs: stable's, or dev's beside it."""
     return Path.home() / "Library" / "Logs" / (DEV_LOG_FOLDER_NAME if dev else LOG_FOLDER_NAME)
 
 
 def resolve_log_dir(*, dev: bool) -> Path:
-    """Pick the log folder: $COMPUTER_HISTORY_LOG_DIR, else the profile's default, ~ expanded."""
     value = os.environ.get(LOG_DIR_ENV_VAR)
     return Path(value).expanduser() if value else default_log_dir(dev=dev)
 
 
 def resolve_level(explicit: str | None) -> int | None:
-    """The --log-level value, then $COMPUTER_HISTORY_LOG_LEVEL, or None when neither is set."""
     for name in (explicit, os.environ.get(LOG_LEVEL_ENV_VAR)):
         if name:
             if name.upper() not in LEVEL_NAMES:
@@ -58,10 +55,7 @@ def _not_shown(record: logging.LogRecord) -> bool:
 
 
 def configure(command: str, *, level: int | None, long_running: bool, log_dir: Path) -> Path | None:
-    """Send the package's records as text to stderr and as JSON lines to the log folder.
-
-    Without a level the file gets INFO and stderr WARNING, or INFO for a long-running command.
-    """
+    """Send the package's records as text to stderr and as JSON lines to the log folder."""
     reset()
     _command.set(command)
     _run_id.set(uuid.uuid4().hex[:8])
@@ -93,7 +87,6 @@ def configure(command: str, *, level: int | None, long_running: bool, log_dir: P
 
 
 def reset() -> None:
-    """Remove and close the package's handlers and clear its level."""
     package = logging.getLogger(PACKAGE_LOGGER)
     for handler in list(package.handlers):
         package.removeHandler(handler)

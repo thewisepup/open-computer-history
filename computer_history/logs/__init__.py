@@ -32,7 +32,7 @@ from computer_history.logs.formatters import (
     escape,
     text_line,
 )
-from computer_history.logs.query import LEVELS, log_files, read_records
+from computer_history.logs.query import LEVELS, LogRecords, log_files
 from computer_history.logs.rotation import SharedRotatingFileHandler
 from computer_history.logs.units import PROGRESS_RECORDS, Outcome, progress_step
 
@@ -50,6 +50,7 @@ __all__ = [
     "PROGRESS_RECORDS",
     "SHOWN_FIELD",
     "JsonFormatter",
+    "LogRecords",
     "Outcome",
     "SharedRotatingFileHandler",
     "TextFormatter",
@@ -58,7 +59,6 @@ __all__ = [
     "escape",
     "log_files",
     "progress_step",
-    "read_records",
     "reset",
     "resolve_level",
     "resolve_log_dir",

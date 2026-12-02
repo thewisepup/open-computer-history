@@ -3,10 +3,11 @@ from __future__ import annotations
 import os
 import plistlib
 from pathlib import Path
+from typing import Unpack
 
 import pytest
 from cli_output import RunCli
-from fake_host import FakeHost, gate_runs, installed_package, write_stopgap_plist
+from fake_host import FakeHost, FakeHostOptions, gate_runs, installed_package, write_stopgap_plist
 
 from computer_history.cli.profile import NOT_A_CHECKOUT
 from computer_history.host import CheckOutcome, JobState
@@ -325,11 +326,12 @@ def test_install_waits_for_the_stopgap_to_unload_before_starting_its_own_backend
 
 
 class VersionsWhileLoaded(FakeHost):
-    """A host that notes, at each lookup that finds the backend still loaded, whether its
-    versions folder is still there."""
+    """A host that records, at each lookup finding the backend loaded, whether its versions folder
+    exists.
+    """
 
-    def __init__(self, layout: Layout, **options: object) -> None:
-        super().__init__(**options)  # type: ignore[arg-type]
+    def __init__(self, layout: Layout, **options: Unpack[FakeHostOptions]) -> None:
+        super().__init__(**options)
         self.layout = layout
         self.versions_kept: list[bool] = []
 

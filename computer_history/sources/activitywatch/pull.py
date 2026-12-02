@@ -9,12 +9,15 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 
 from computer_history.sources.activitywatch.client import AWApi, AWError
-from computer_history.sources.activitywatch.discovery import AWSource, discover_sources
+from computer_history.sources.activitywatch.discovery import AFK_SOURCE, AWSource, discover_sources
 from computer_history.store import Observation, to_utc
 
 log = logging.getLogger(__name__)
 
 STABILITY_MARGIN_SECONDS = 120
+AFK_TIMEOUT_SECONDS = 180
+AFK_POLL_SECONDS = 5
+AFK_STABILITY_MARGIN_SECONDS = AFK_TIMEOUT_SECONDS + 2 * AFK_POLL_SECONDS
 CLIP_GUARD = timedelta(seconds=1)
 MAX_LOGGED_ID = 64
 _END_CLIP_TOLERANCE = timedelta(milliseconds=1)
@@ -61,11 +64,7 @@ def _parse_event(raw: Any, bucket_id: str) -> _Event | None:
 
 @dataclass(frozen=True)
 class _BucketPull:
-    """The settled events one bucket contributed to a pull.
-
-    Every event starting before the frontier is included, and held_back counts
-    the ones not settled yet.
-    """
+    """The settled events one bucket contributed to a pull, and how many it held back."""
 
     bucket_id: str
     observations: tuple[Observation, ...]
@@ -82,16 +81,13 @@ def _pull_bucket(
     end: datetime | None,
     now: datetime,
 ) -> _BucketPull:
-    """The settled events of one bucket that start in the range; writes nothing.
-
-    No start means the beginning of the bucket and no end means up to now, and a pull up to now
-    also keeps, whole, any event reaching into the range from before its start.
-    """
+    """The settled events of one bucket that start in the range."""
     start_dt = None if start is None else to_utc(start)
     end_dt = None if end is None else to_utc(end)
     if start_dt is not None and end_dt is not None and end_dt <= start_dt:
         raise ValueError(f"empty pull range: [{start_dt.isoformat()}, {end_dt.isoformat()})")
-    settled_before = now - timedelta(seconds=STABILITY_MARGIN_SECONDS)
+    margin = AFK_STABILITY_MARGIN_SECONDS if source == AFK_SOURCE else STABILITY_MARGIN_SECONDS
+    settled_before = now - timedelta(seconds=margin)
 
     newest_raw = client.get_events(bucket_id, limit=1)
     newest = _parse_event(newest_raw[0], bucket_id) if newest_raw else None
@@ -164,10 +160,7 @@ def pull_source(
     end: datetime | None = None,
     now: datetime,
 ) -> SourcePull:
-    """Pull the settled events of every bucket of one source for the range; writes nothing.
-
-    Its frontier is the earliest of the buckets' frontiers.
-    """
+    """Pull the settled events of every bucket of one source for the range."""
     now = to_utc(now)
     pulls = [
         _pull_bucket(client, source.name, bucket_id, start=start, end=end, now=now)
@@ -183,10 +176,7 @@ def pull_source(
 def newest_events(
     client: AWApi, source_name: str, buckets: Mapping[str, Any]
 ) -> list[tuple[str, Any]]:
-    """The newest raw event of every listed bucket feeding the source, with its bucket id.
-
-    It includes an event still growing.
-    """
+    """The newest raw event, even one still growing, of every listed bucket feeding the source."""
     return [
         (bucket_id, raw)
         for source in discover_sources(buckets)

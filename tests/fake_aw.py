@@ -33,7 +33,6 @@ class FakeAW:
         self._next_id = 1
 
     def create_bucket(self, bucket_id: str, bucket_type: str, created: datetime) -> None:
-        """Create an empty bucket, unless one with that id exists."""
         if bucket_id in self.buckets:
             return
         self.buckets[bucket_id] = {
@@ -106,8 +105,6 @@ def _sort_key(event: dict[str, Any]) -> datetime:
 
 
 class UnreachableAW(FakeAW):
-    """An ActivityWatch whose server refuses every connection."""
-
     def __init__(self, *args: object, **kwargs: object) -> None:
         super().__init__({})
 

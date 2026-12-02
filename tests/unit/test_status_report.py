@@ -1,5 +1,3 @@
-"""Status's report: the watchdog's verdicts, thresholds and saved state, read and never written."""
-
 from __future__ import annotations
 
 import json
@@ -49,7 +47,6 @@ def at(minutes: float, base: datetime = T0) -> datetime:
 
 
 def watchers(host: str = HOST, *, t0: datetime = T0, away_from: float = 60) -> FakeAW:
-    """ActivityWatch up to minute 60, with aw-afk active until away_from and away after it."""
     afk, window = f"aw-watcher-afk_{host}", f"aw-watcher-window_{host}"
     aw = FakeAW({afk: "afkstatus", window: "currentwindow"}, t0=t0)
     aw.add(window, 0, 60 * 60, {"app": "Editor", "title": "w"})

@@ -1,14 +1,11 @@
-"""The SQLite store: schema migrations and persistence.
+"""The SQLite store, the only package that knows SQL.
 
-Only this package knows SQL. Commands open the database with open_store,
-which reports its state. Ingest writes through insert_observations, the only
-way a source's progress moves. It and rebuild_signals both turn a stored
-payload into its signal with the projector the caller passes, and status and
-backfill use the read queries. content_digest hashes what the database holds,
-backup_database copies it while other connections keep writing, and
-restore_database puts a copy back, setting the database it replaces aside.
-SpoolHold is the file beside the database that keeps ingest from deleting
-spool files while an update waits for the backend's first cycle.
+open_store           -> connect / connect_readonly, migrate
+insert_observations  -> observations + signals + ingest progress, one transaction
+rebuild_signals      -> signals re-projected from stored observations
+status, screenshots  -> read queries
+backup, contents -> copies and digests
+paths, spool_hold    -> database location, live-folder refusal, the spool hold file
 """
 
 from computer_history.store.backup import (

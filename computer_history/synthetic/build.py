@@ -1,5 +1,3 @@
-"""Build a dataset: render every source, then ingest it through the real backfill and poll."""
-
 from __future__ import annotations
 
 import shutil
@@ -10,7 +8,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from computer_history.sources import plan_all_backfills, poll, run_backfill
-from computer_history.sources.activitywatch import STABILITY_MARGIN_SECONDS
+from computer_history.sources.activitywatch import (
+    AFK_STABILITY_MARGIN_SECONDS,
+    STABILITY_MARGIN_SECONDS,
+)
 from computer_history.store import DATABASE_NAME, connect, content_digest, sidecars
 from computer_history.synthetic.activitywatch import ActivityWatchRenderer
 from computer_history.synthetic.generate import DatasetInputs, generate_timeline
@@ -21,18 +22,16 @@ from computer_history.synthetic.spool import INGEST_FOLDER, SpoolRenderer
 from computer_history.synthetic.timeline import Timeline
 
 RENDERERS: tuple[Renderer, ...] = (ActivityWatchRenderer(), SpoolRenderer())
-SETTLE_AFTER = timedelta(seconds=STABILITY_MARGIN_SECONDS + 60)
+SETTLE_AFTER = timedelta(seconds=max(STABILITY_MARGIN_SECONDS, AFK_STABILITY_MARGIN_SECONDS) + 60)
 MANIFEST_NAME = "manifest.json"
 
 
 class BuildFailed(RuntimeError):
-    """Ingest could not read the rendered data into the dataset's database."""
+    pass
 
 
 @dataclass(frozen=True)
 class Dataset:
-    """A built dataset: its database and manifest files, and what they were made from."""
-
     db_path: Path
     manifest_path: Path
     timeline: Timeline
@@ -43,9 +42,8 @@ class Dataset:
 
 
 def build_dataset(inputs: DatasetInputs, folder: Path) -> Dataset:
-    """Generate, render and ingest the dataset into a new database in the folder, with its manifest.
-
-    A build that fails leaves no database behind.
+    """Generate, render and ingest the dataset into a new database in the folder, with its
+    manifest.
     """
     return build_timeline(generate_timeline(inputs), folder, seed=inputs.seed, inputs=inputs)
 
@@ -53,7 +51,6 @@ def build_dataset(inputs: DatasetInputs, folder: Path) -> Dataset:
 def build_timeline(
     timeline: Timeline, folder: Path, *, seed: int, inputs: DatasetInputs | None = None
 ) -> Dataset:
-    """Render and ingest a given timeline as build_dataset does, recording the inputs if any."""
     folder.mkdir(parents=True, exist_ok=True)
     db_path, manifest_path = folder / DATABASE_NAME, folder / MANIFEST_NAME
     if db_path.exists():
@@ -81,7 +78,6 @@ def build_timeline(
 
 
 def render_sources(timeline: Timeline, seed: int) -> dict[str, RenderedSource]:
-    """Every renderer's raw data for the timeline, by renderer name."""
     return {
         renderer.name: renderer.render(timeline, part_random(seed, renderer.name))
         for renderer in RENDERERS
@@ -91,7 +87,6 @@ def render_sources(timeline: Timeline, seed: int) -> dict[str, RenderedSource]:
 def backfill_feeds(
     conn: sqlite3.Connection, feeds: Sequence[Feed], *, start: datetime, now: datetime
 ) -> int:
-    """Backfill each stream of the feeds that keep history from the start; returns rows inserted."""
     inserted = 0
     for feed in feeds:
         if feed.history is None:
@@ -107,7 +102,6 @@ def backfill_feeds(
 
 
 def poll_feeds(conn: sqlite3.Connection, feeds: Sequence[Feed], *, now: datetime) -> int:
-    """Poll every stream of the feeds until none has more; returns rows inserted."""
     summary = poll(conn, [feed.source for feed in feeds], now=now)
     if not summary.ok:
         cause = next((f.exc for f in summary.failures if f.exc is not None), None)

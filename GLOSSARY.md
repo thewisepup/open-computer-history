@@ -123,7 +123,7 @@ Putting a backup in the database's place, the current database set aside (never 
 _Avoid_: Revert, recover, rollback (for this meaning)
 
 **Watchdog**:
-The stable install's every-minute check that the capture agent, ActivityWatch and the backend are recording, which notifies Brandon of a problem and reopens ActivityWatch when it is down. It calls the backend a problem only when it has gone silent; failing cycles are the failure streak's to report.
+The stable install's every-minute check that the capture agent, ActivityWatch and the backend are recording, which notifies Brandon of a problem and reopens ActivityWatch when it is down. It calls the backend a problem only when it has gone silent; failing cycles make it failing, which the failure streak notifies of.
 _Avoid_: Monitor, health check, supervisor
 
 **Finding**:
@@ -131,7 +131,7 @@ What one watchdog run, or `status` by the same rules, concluded about one subjec
 _Avoid_: Result, alert, status
 
 **Verdict**:
-A finding's conclusion: ok (clears a notified problem), problem (notifies, at most once an hour), or cannot tell (neither).
+A finding's conclusion: ok (clears a notified problem), problem (notifies, at most once an hour), failing (the backend runs but its cycles fail: clears a notified problem, never notifies), or cannot tell (neither).
 _Avoid_: Health, state, level
 
 **Threshold**:

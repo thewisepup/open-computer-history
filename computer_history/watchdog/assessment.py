@@ -99,7 +99,7 @@ def assess(
             watched_since=watched_since,
             silent_after=silent_after[Check.BACKEND],
         )
-        if store_error is not None and backend.verdict is not Verdict.OK:
+        if store_error is not None and not backend.verdict.clears:
             backend = replace(
                 backend, verdict=Verdict.UNKNOWN, reason=Reason.UNREADABLE, detail=store_error
             )

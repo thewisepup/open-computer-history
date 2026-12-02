@@ -114,8 +114,10 @@ observations (
 - Strictly insert-only: no updates, deletes, or upsert carve-outs. Triggers
   reject any `UPDATE` or `DELETE` on the table.
 - **Settled-events rule:** an event is ingested only once closed (superseded,
-  or older than a stability margin). Handles AW growing the current event in
-  place; the minutes of lag are invisible at hourly classification.
+  or older than a stability margin: 120 s, or 190 s for `aw-afk`, which
+  aw-watcher-afk can still extend for its 185 s pulsetime). Handles AW
+  growing the current event in place; the minutes of lag are invisible at
+  hourly classification.
 
 ### 3.2 Layer 1.5: `signals` (normalized, rebuildable)
 
@@ -785,6 +787,7 @@ in the live folder and starts the backend at login from it:
   restored. It first compares the database's schema version with the newest
   migration in the previous version's own package and, when that version
   cannot open it, refuses and names the pre-update backup to `restore` first.
+  When that package's migrations can't be read, it refuses too.
   With no previous version it changes nothing.
 - **Rollback leaves the capture agent** at the build `installed-agent.json`
   names and says so. A record kind or spool version the older backend doesn't
@@ -832,7 +835,7 @@ beside the database, which `status` shows under "Stable watchdog".
 |---|---|---|
 | capture agent | its newest record (stored, or still in the spool) is older than the threshold, by the same liveness `status` computes: aw-afk shows you active for over a minute since | yes |
 | ActivityWatch | unreachable for longer than the threshold, or this host's AFK or window source has not advanced for longer than it, judged by the source's most recently advanced bucket (a dead or empty sibling bucket, or one answering an error, is ignored) | no |
-| backend | the last cycle in `ingest-health.json` is older than the threshold: it is silent or dead. Failing cycles are not its problem; `ingest --watch`'s failure streak notifies of them | yes |
+| backend | the last cycle in `ingest-health.json` is older than the threshold: it is silent or dead. Recent cycles that fail make it "FAILING", which never notifies, since `ingest --watch`'s failure streak notifies of them | yes |
 
 - **Active** means aw-afk, from stored spans plus ActivityWatch's newest
   event, shows you active for over a minute inside the threshold before now.
@@ -844,8 +847,8 @@ beside the database, which `status` shows under "Stable watchdog".
   3 minutes resumes watching, and silence counts from no earlier than that
   run. After a wake every subject gets one full threshold to show it is
   alive; until then the finding is "cannot tell", which neither notifies nor
-  clears. A backend whose cycles fail is running, so its finding is "ok" and
-  clears a silent backend.
+  clears. A backend whose cycles fail is running, so its finding is "FAILING"
+  and clears a silent backend.
 - **A database read that fails** (`sqlite3.Error`) makes the capture agent,
   and the backend unless its last cycle is fresh, "cannot tell" for
   that run. The state is still saved, and silence keeps counting from where

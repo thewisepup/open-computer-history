@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Check a pull request description, read on stdin, against docs/agents/pull-requests.md.
 
-Prints one line per problem and exits 1 when there is any. With --paths-file, it also checks
-the changed files: the spool handoff needs a [Gap] call-out, and a workflow or git hook change
-needs docs/agents/checks.md, unless --labels-file holds checks-doc-unchanged.
+It must open with the decision box or the two-way line, and a decision box needs every item
+filled in, in order. Prints one line per problem and exits 1 when there is any. With
+--paths-file, it also checks the changed files: the spool handoff needs a [Gap] call-out, and a
+workflow or git hook change needs docs/agents/checks.md, unless --labels-file holds
+checks-doc-unchanged.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ import argparse
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from script_import import SCRIPTS, import_script  # noqa: E402
@@ -22,12 +25,11 @@ HANDOFF_PATHS = "formal/handoff-paths.txt"
 CHECKS_DOC = "docs/agents/checks.md"
 CHECKS_DOC_LABEL = "checks-doc-unchanged"
 CHECKS_DOC_FOLDERS = (".github/workflows/", ".githooks/")
-WHY = "Why you should care"
 CALL_OUTS = "Call-outs"
-PLAIN_SECTIONS = 5
+PLAIN_SECTIONS = 4
 SHAPE_ITEM = re.compile(r"^\d+\. \*\*(.+?)\*\*", re.MULTILINE)
-DOOR_LINE = re.compile(r"`(Door: [^`]+)`")
-DOOR_FIELD = re.compile(r"(\w+): ([^(]+?) \(")
+TWO_WAY_LINE = re.compile(r"`(\u2705 \*\*Two-way, merges itself\.\*\* Blast: [^`]+)`")
+BLAST_FIELD = re.compile(r"(\w+): ([^(]+?) \(")
 NAMED = re.compile(r"^## (.+?)[ \t]*$|^(?:<details>)?\s*<summary>(.+?)</summary>", re.MULTILINE)
 HEADING = re.compile(r"^## ", re.MULTILINE)
 FENCED = re.compile(r"^[ \t]*(```|~~~).*?(?:^[ \t]*\1[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)
@@ -60,15 +62,26 @@ def section(body: str, name: str) -> str:
     return rest[: end.start()] if end else rest
 
 
-def door_problems(doc: str, why: str) -> list[str]:
-    line = DOOR_LINE.search(doc)
-    assert line is not None, f"{PR_DOC} lost its `Door: ...` line"
-    problems: list[str] = []
-    for field, choices in DOOR_FIELD.findall(line.group(1)):
+def opening_problems(doc: str, box: Any) -> list[str]:
+    """What is wrong with the decision box or two-way line that opens the description."""
+    if box is None:
+        return [
+            "the description must open with the decision box or the two-way line, "
+            "before '## What this does'"
+        ]
+    merge_risk = import_script("merge-risk")
+    if box.one_way:
+        problems: list[str] = merge_risk.box_problems(box)
+        return problems
+    line = TWO_WAY_LINE.search(doc)
+    assert line is not None, f"{PR_DOC} lost its two-way line"
+    problems = []
+    for field, choices in BLAST_FIELD.findall(line.group(1)):
         options = [c.strip() for c in choices.split("|")]
-        filled = rf"\b{field}: (?:{'|'.join(map(re.escape, options))})\b(?!\s*\|)"
-        if not re.search(filled, why.replace("*", "")):
-            problems.append(f"'## {WHY}' has no '{field}: {' | '.join(options)}' with one picked")
+        picked = rf"\b{field}: (?:{'|'.join(map(re.escape, options))})\b(?!\s*\|)\s*\((.*)\)"
+        found = re.search(picked, box.header.replace("*", ""))
+        if found is None or merge_risk.empty(found[1]):
+            problems.append(f"the two-way line has no '{field}: {' | '.join(options)} (<who>)'")
     return problems
 
 
@@ -109,12 +122,14 @@ def check(body: str, paths: list[str] | None, labels: set[str]) -> list[str]:
     sections = shape(doc)
     present = named(body)
     problems = [f"missing section '{name}'" for name in sections if name not in present]
-    problems += door_problems(doc, section(body, WHY))
-    for name in sections[:PLAIN_SECTIONS]:
-        prose = NOT_PROSE.sub("", section(body, name))
+    box = import_script("merge-risk").decision_box(body)
+    problems += opening_problems(doc, box)
+    plain = [("the decision box", "" if box is None else "\n".join([box.header, *box.lines]))]
+    plain += [(f"'## {name}'", section(body, name)) for name in sections[:PLAIN_SECTIONS]]
+    for where, text in plain:
         problems += [
-            f"'## {name}' names a milestone or ticket ({found}); move it to Notes"
-            for found in dict.fromkeys(PREFIX.findall(prose))
+            f"{where} names a milestone or ticket ({found}); move it to Notes"
+            for found in dict.fromkeys(PREFIX.findall(NOT_PROSE.sub("", text)))
         ]
     if paths is not None:
         problems += path_problems(body, paths, labels)

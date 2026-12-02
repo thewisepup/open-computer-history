@@ -5,45 +5,53 @@
 # Each rule is a glob, then "# <trigger> <name>". "*" stays inside one folder,
 # "**" crosses folders, and a leading "**/" also matches at the top. "deleted
 # <glob>" matches only a file the PR deletes or moves away.
+# Triggers 1, 5 and 6 also have diff checks in scripts/merge-risk.
 
-computer_history/store/observations.py      # 1 observations
-computer_history/store/migrations/**        # 1 observations
-computer_history/sources/activitywatch/**   # 1 observations
+capture-agent/Sources/CaptureAgent/SpoolRecord.swift  # 2 spool record format
+computer_history/sources/capture_spool/record.py      # 2 spool record format
+fixtures/spool/**                                     # 2 spool record format
+capture-agent/Sources/CaptureAgent/SpoolWriter.swift  # 2 spool file naming
+computer_history/sources/capture_spool/spool.py       # 2 spool deletion
+computer_history/sources/capture_spool/adapter.py     # 2 spool deletion
+computer_history/store/spool_hold.py                  # 2 spool deletion
 
-computer_history/sources/capture_spool/**   # 2 spool handoff
-capture-agent/Sources/CaptureAgent/SpoolWriter.swift  # 2 spool handoff
-fixtures/spool/**                           # 2 spool handoff
-computer_history/store/spool_hold.py        # 2 spool handoff
+capture-agent/scripts/build.sh                        # 3 signing
+capture-agent/**/*.entitlements                       # 3 signing
+capture-agent/Bundle/Info.plist                       # 3 permissions
+capture-agent/Sources/CaptureAgent/Accessibility.swift  # 3 permissions
+capture-agent/Sources/CaptureAgent/Screenshots/ScreenRecordingSettings.swift  # 3 permissions
+capture-agent/Sources/CaptureAgent/Screenshots/PermissionReminder.swift  # 3 permissions
+computer_history/watchdog/**                          # 3 watchdog
+computer_history/cli/watchdog.py                      # 3 watchdog
 
-capture-agent/Sources/**                    # 3 capture
-capture-agent/scripts/**                    # 3 capture
-capture-agent/Bundle/**                     # 3 capture
-capture-agent/Package.swift                 # 3 capture
-computer_history/host/**                    # 3 capture
-computer_history/cli/agent_guard.py         # 3 capture
+computer_history/stable/updates/**                    # 4 update and rollback
+computer_history/cli/update.py                        # 4 update and rollback
+computer_history/stable/backups.py                    # 4 update and rollback
+computer_history/stable/versions.py                   # 4 update and rollback
+computer_history/store/backup.py                      # 4 update and rollback
+computer_history/stable/gate.py                       # 4 release gate
 
-computer_history/stable/**                  # 4 update and install
-computer_history/cli/install.py             # 4 update and install
-computer_history/cli/update.py              # 4 update and install
-computer_history/cli/backup.py              # 4 update and install
-computer_history/store/backup.py            # 4 update and install
+tests/live_data_guard.py                              # 5 guardrail
+tests/**/conftest.py                                  # 5 guardrail
+pyrightconfig.json                                    # 5 guardrail
+**/ruff.toml                                          # 5 guardrail
+**/.ruff.toml                                         # 5 guardrail
+pytest.ini                                            # 5 guardrail
+tox.ini                                               # 5 guardrail
+setup.cfg                                             # 5 guardrail
+.claude/hooks/**                                      # 5 guardrail
+.claude/settings.json                                 # 5 guardrail
+.githooks/**                                          # 5 guardrail
+.github/**                                            # 5 guardrail
+scripts/ci-changes                                    # 5 guardrail
+scripts/merge-risk                                    # 5 guardrail
+scripts/check-pr-body                                 # 5 guardrail
+scripts/pr-files                                      # 5 guardrail
+scripts/script_import.py                              # 5 guardrail
+scripts/merge-resolution                              # 5 guardrail
+scripts/waiting-on-you                                # 5 guardrail
+formal/handoff-paths.txt                              # 5 guardrail
+docs/agents/merge-risk*                               # 5 guardrail
 
-tests/live_data_guard.py                    # 5 guardrail
-tests/conftest.py                           # 5 guardrail
-.claude/hooks/**                            # 5 guardrail
-.claude/settings.json                       # 5 guardrail
-.githooks/**                                # 5 guardrail
-.github/**                                  # 5 guardrail
-scripts/ci-changes                          # 5 guardrail
-scripts/merge-risk                          # 5 guardrail
-scripts/check-pr-body                       # 5 guardrail
-scripts/pr-files                            # 5 guardrail
-scripts/script_import.py                    # 5 guardrail
-formal/handoff-paths.txt                    # 5 guardrail
-scripts/merge-resolution                    # 5 guardrail
-docs/agents/merge-risk*                     # 5 guardrail
-deleted tests/**                            # 5 guardrail
-
-**/.env*                                    # 6 secrets and exposure
-**/.gitleaks*                               # 6 secrets and exposure
-pyproject.toml                              # 6 secrets and exposure
+**/.env*                                              # 6 secrets and exposure
+**/.gitleaks*                                         # 6 secrets and exposure

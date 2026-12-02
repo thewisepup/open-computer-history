@@ -509,19 +509,17 @@ def test_the_pull_request_template_has_every_section_of_the_shape() -> None:
     )
 
 
-def test_the_pull_request_template_has_the_door_line_and_risk_items_of_the_shape() -> None:
+def test_the_pull_request_template_opens_with_the_decision_box_of_the_shape() -> None:
     doc = PR_DOC.read_text(encoding="utf-8")
     template = PR_TEMPLATE.read_text(encoding="utf-8")
-    door = re.search(r"`(Door: [^`]+)`", doc)
-    risk = doc[doc.index("**Risk**") : doc.index("**Testing**")]
-    items = re.findall(r"^\s+- \*\*(.+?)\*\*:", risk, re.MULTILINE)
+    two_way = check_pr_body.TWO_WAY_LINE.search(doc)
+    box = doc[doc.index("## The decision box") : doc.index("## The shape")]
+    box_lines = re.search(r"```markdown\n(.*?)```", box, re.DOTALL)
 
-    assert door is not None
-    assert f"- {door.group(1)}\n" in template, "copy the doc's Door line into the PR template"
-    assert items
-    assert [i for i in items if f"- {i}:\n" not in template] == [], (
-        "add these Risk items to the PR template"
-    )
+    assert two_way is not None
+    assert f"`{two_way.group(1)}`" in template, "copy the doc's two-way line into the PR template"
+    assert box_lines is not None
+    assert box_lines.group(1) in template, "copy the doc's decision box into the PR template"
 
 
 TEST_FOLDERS = ("unit", "data", "e2e")

@@ -6,6 +6,7 @@ from datetime import datetime
 from enum import Enum
 
 from computer_history.sources.contract import Pull, SourceUnavailable
+from computer_history.sources.projection import PROJECTION_VERSION
 from computer_history.store import ProgressUpdate, Projector, UnclaimedSource, insert_observations
 
 __all__ = [
@@ -26,7 +27,6 @@ class StrayObservation(ValueError):
 class Committed:
     inserted: int
     skipped: int
-    progress_sent: bool
     progress_moved: bool
 
 
@@ -57,11 +57,16 @@ def commit_pull(
             only_if_none=only_if_none,
         )
     written = insert_observations(
-        conn, pulled.observations, project=project, progress=update, now=now
+        conn,
+        pulled.observations,
+        project=project,
+        progress=update,
+        now=now,
+        projection=PROJECTION_VERSION,
     )
     if pulled.after_commit is not None:
         pulled.after_commit()
-    return Committed(written.inserted, written.skipped, update is not None, written.progress_moved)
+    return Committed(written.inserted, written.skipped, written.progress_moved)
 
 
 class FailureKind(Enum):

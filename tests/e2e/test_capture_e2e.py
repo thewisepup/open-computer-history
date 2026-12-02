@@ -20,12 +20,12 @@ from live_data_guard import LIVE_DATA_DIR
 
 from computer_history.cli.formatting import human_size, local_midnight, when
 from computer_history.sources.capture_spool import (
-    MAX_WINDOW_TEXT_LENGTH,
     SPOOL_ENV_VAR,
     resolve_spool_path,
 )
 from computer_history.store import DB_ENV_VAR, Profile, resolve_db_path
 from computer_history.store.timefmt import to_utc
+from computer_history.text import MAX_SIGNAL_TEXT_LENGTH
 
 AGENT_ENV_VAR = "CAPTURE_AGENT_BINARY"
 REPO = Path(__file__).resolve().parents[2]
@@ -290,7 +290,7 @@ def test_a_long_capture_is_cut_off_in_raw_and_capped_in_its_signal(session: Sess
     assert long["full_text_bytes"] == len(full)
     assert long["text"] == full[:50_000]
     _, _, text, extras = session.signals()[long["id"]]
-    assert text == full[:MAX_WINDOW_TEXT_LENGTH]
+    assert text == full[:MAX_SIGNAL_TEXT_LENGTH]
     assert json.loads(extras)["text_cut_off"] is True
 
 

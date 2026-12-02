@@ -103,9 +103,14 @@ Review findings ratchet into rules:
   `sqlite3.Error`) itself. **[checked]** in part: no `except` in `cli/`
   outside `app.py` names a builtin or standard-library exception type, beyond
   the reasoned exemptions in `CATCHES_A_LIBRARY_ERROR`.
-- **A13** A file or link rewritten in place (a state file, a pointer, the PATH
-  link) goes through the one atomic-write helper, `replace_atomically` in
-  `store/paths.py`, never its own staged write and `os.replace`.
+- **A13** **[checked]** A file or link rewritten in place (a state file, a
+  pointer, the PATH link) goes through the one atomic-write helper,
+  `replace_atomically` in `store/paths.py`, never its own staged write and
+  `os.replace`, and a directory swapped for a staged one goes through
+  `swap_directory`. Checked by
+  `test_files_and_directories_are_swapped_only_through_the_store_helpers` in
+  `tests/unit/test_standards.py` and the crash property test in
+  `tests/unit/test_swap_directory.py`.
 - **A14** No parameter, Protocol or option without a second real caller: a
   value only one caller ever passes is fixed where it is used, and a factory
   parameter every production caller fills with a placeholder is removed and
@@ -115,6 +120,8 @@ Review findings ratchet into rules:
 - **A15** **[checked]** Only `host/` starts processes (`subprocess`,
   `os.system` and the like), so `tests/fake_host.py` stands in for every
   `launchctl`, `codesign` and notification call.
+- **A16** **[checked]** Only `store/` and `sources/` read raw observation payloads;
+  every layer above reads scrubbed signals.
 
 ## Logging
 

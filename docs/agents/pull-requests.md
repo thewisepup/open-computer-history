@@ -57,7 +57,7 @@ description that drops a section or the Door and Blast line.
    - **Merge-conflict resolution**: "None", or a plain-words account of each
      conflict resolved and how, quoting the conflict fixer's comment.
 
-   What the `door` check requires of this section is in
+   What counts as filled in, and how the `door` check reports a gap, is in
    `docs/agents/merge-risk.md`.
 5. **Testing**: what was run and the verdict, in 2 to 4 bullets. For example,
    "CI green (9/9)" or "ran install, update and a forced fallback against an

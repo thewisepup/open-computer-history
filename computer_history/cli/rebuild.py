@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from computer_history.cli.db import db_busy_hint, store_unavailable
-from computer_history.sources import reproject_signals
+from computer_history.sources import PROJECTION_VERSION, reproject_signals
 from computer_history.store import Purpose, RebuildAborted, RebuildDatabaseError, open_store
 
 
@@ -46,6 +46,7 @@ def cmd_rebuild_signals(args: argparse.Namespace) -> int:
     print(f"  signals before   {result.signals_before:>10,}")
     print(f"  signals after    {result.signals_after:>10,}")
     print(f"  skipped          {result.skipped:>10,}  (malformed payloads)")
+    print(f"  projection       {f'v{PROJECTION_VERSION}':>10}  (secrets scrubbed)")
     if result.skipped:
         print(
             f"  warning: {result.skipped:,} observations could not be projected and now have"

@@ -287,7 +287,7 @@ def account(files: list[FileResolution], verdict: Door, base_name: str) -> str:
     else:
         lines.append(f"Door: one-way. Became one-way during conflict resolution: {why}.")
     lines.append(
-        "The door check waits for Brandon's `one-way-ok`. Quote this comment under "
+        "Auto-merge is off: Brandon merges this himself. Quote this comment under "
         '"Merge-conflict resolution" in the description\'s `## Risk` section.'
     )
     return "\n".join(lines) + "\n"

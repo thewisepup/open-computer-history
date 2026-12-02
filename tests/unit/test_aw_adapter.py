@@ -281,7 +281,7 @@ def test_extract_domain(url: str | None, domain: str | None) -> None:
 def test_text_hygiene_collapse_cap_and_empty() -> None:
     long_title = "word " * 1000
     payload = {"data": {"app": "  Code\t", "title": long_title}}
-    signal = project_signal(WINDOW_SOURCE, payload)
+    signal = AW(WINDOW_SOURCE, json.dumps(payload))
     assert signal is not None and signal.title is not None
     assert signal.app == "Code"
     assert len(signal.title) == MAX_TEXT_LENGTH
@@ -730,7 +730,7 @@ def test_stored_url_and_domain_come_from_the_same_sanitized_string() -> None:
 
 def test_url_is_capped() -> None:
     url = "https://example.com/" + "a" * 10_000
-    signal = project_signal(WEB_SOURCE, {"data": {"url": url}})
+    signal = AW(WEB_SOURCE, json.dumps({"data": {"url": url}}))
     assert signal is not None and signal.url is not None
     assert len(signal.url) == MAX_URL_LENGTH
     assert signal.domain == "example.com"

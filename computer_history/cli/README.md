@@ -432,6 +432,9 @@ Screenshots:
 Rows:
   ...
 
+Classification:
+  off: no API key, run `classifier set-key`
+
 Backups:
   latest        2026-11-20, taken 2026-11-20 08:14 (11h 13m ago), 18.8 MB
   daily         7 kept (the newest 7), oldest 2026-11-14
@@ -462,7 +465,9 @@ Stable watchdog:
 ```
 
 Read-only: it never creates, migrates or writes, never changes the spool, and
-never notifies. Everything down to `Backups:` is the given database's own; the
+never notifies. Everything down to `Backups:` is the given database's own, and
+`Classification:` checks this profile's Keychain entry for the OpenRouter key
+without reading the key; the
 three `Stable` sections describe the stable install whichever profile runs.
 `Watchdog checks` are the watchdog's findings, judged now by its thresholds,
 in the same words as `Stable watchdog`. Gaps are unobserved time, never assumed
@@ -485,6 +490,17 @@ Watchdog checks (run now, nothing notified):
   backend        FAILING: running, but its cycles fail (ingest alerts on that), last seen 2026-12-01 15:46 (8s ago) (aw-afk: database is locked)
 ```
 
+When the stored signals were projected before this code's scrubber (older
+signals may still hold API keys, tokens and passwords), the database section
+says so and names the fix:
+
+```
+Database:      .../history.db (5.2 MB, schema v7)
+ActivityWatch: http://127.0.0.1:5600/api/0 (sources: aw-afk, aw-web, aw-window)
+Ingest:        ok, last cycle 2026-12-02 10:10 (20s ago)
+  note: signals were projected with projection v0, before this code's v1, and may still hold secrets; run `computer-history rebuild-signals`
+```
+
 Before the agent has stored anything, or with no screenshot records, its
 section is one line:
 
@@ -499,7 +515,8 @@ profile line moves to stderr), with the same exit code. Times are UTC ISO
 8601, sizes and durations raw numbers, enum values lowercase names
 (`ok`/`problem`/`failing`/`unknown`), and every coverage gap carries `"state":
 "unobserved"`. Sections the database cannot answer yet (`sources`,
-`coverage_gaps`, `capture_agent`, `screenshots`, `rows`) are `null`, and a
+`coverage_gaps`, `capture_agent`, `screenshots`, `rows`, `signals_projection`)
+are `null`, and a
 database not created yet reads `"state": "missing", "created": false`. Real
 output on a `dev build-db` day dataset with ActivityWatch down, trimmed to
 one entry per list:
@@ -564,6 +581,7 @@ computer-history status --db-path /tmp/dev/history.db --aw-url http://127.0.0.1:
   "capture_agent": {"reported": true, "spool": {"waiting": 0, "...": "..."}, "...": "..."},
   "screenshots": {"reported": true, "...": "..."},
   "rows": {"observations": 6564, "signals": 6515, "...": "..."},
+  "signals_projection": {"stored": 1, "code": 1, "current": true},
   "backups": {"overdue": true, "daily": [], "pre_update": [], "...": "..."},
   "stable_install": {"this_run": "dev", "...": "..."},
   "launch_agents": {"error": null, "agents": ["..."]},
@@ -604,11 +622,15 @@ Rebuilt signals in .../history.db from stored observations
   signals before        5,960
   signals after         5,960
   skipped                   0  (malformed payloads)
+  projection               v1  (secrets scrubbed)
 ```
 
 Wipes `signals` and re-projects every stored observation through its source
-adapter's projector. Needed only after changing a projector
-(`activitywatch/normalize.py`, `capture_spool/normalize.py`) or `text.py`. It
+adapter's projector, which also strips invisible characters and replaces
+secrets with typed markers such as `[secret:github-pat]`; observations keep the
+original. It records the projection version, so `status` stops saying to run
+it. Needed after changing how signals are projected, and once after updating
+to a version whose projection is newer. It
 aborts and rolls back when too many rows fail to project, when the result
 would shrink suspiciously, or when observations come from a source this
 version has no adapter for:
@@ -677,6 +699,30 @@ The target is refused inside the live folder from any profile. `--force`
 refuses while another process has the target open. It copies the database
 only, so screenshot paths in the copy point at files dev doesn't have, and it
 never migrates: `ingest` does.
+
+## classifier set-key — the OpenRouter API key
+
+```bash
+computer-history classifier set-key   # asks for the key; typing is hidden
+computer-history status               # Classification: api key set
+```
+
+```
+$ computer-history classifier set-key
+Profile dev (branch 281-model-client-seam at 1a2b3c4)
+OpenRouter API key (typing is hidden):
+Stored the OpenRouter API key in the Keychain entry "ComputerHistory-dev OpenRouter API key".
+$ computer-history classifier set-key
+Profile dev (branch 281-model-client-seam at 1a2b3c4)
+OpenRouter API key (typing is hidden):
+classifier set-key failed: no key given, nothing stored
+```
+
+The key goes into the login Keychain, never a file, the database or a log:
+dev's entry is `ComputerHistory-dev OpenRouter API key`, stable's
+`ComputerHistory OpenRouter API key`, so each profile can carry its own key
+and spending limit. Running it again replaces the key. With no key,
+classification is off and `status` says so.
 
 ## logs — what the commands did
 

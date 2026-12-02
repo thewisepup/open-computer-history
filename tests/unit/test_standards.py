@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from computer_history import store
 from scripts.script_import import import_script
 
 REPO = Path(__file__).resolve().parents[2]
@@ -223,6 +224,7 @@ def test_no_private_names_imported_across_modules(path: Path) -> None:
 
 FORBIDDEN_IMPORTS = {
     "host": (
+        "computer_history.classify",
         "computer_history.store",
         "computer_history.sources",
         "computer_history.synthetic",
@@ -232,6 +234,7 @@ FORBIDDEN_IMPORTS = {
         "computer_history.cli",
     ),
     "store": (
+        "computer_history.classify",
         "computer_history.sources",
         "computer_history.synthetic",
         "computer_history.stable",
@@ -240,6 +243,7 @@ FORBIDDEN_IMPORTS = {
         "computer_history.cli",
     ),
     "sources": (
+        "computer_history.classify",
         "computer_history.synthetic",
         "computer_history.stable",
         "computer_history.watchdog",
@@ -266,10 +270,30 @@ FORBIDDEN_IMPORTS = {
         "computer_history.cli",
     ),
     "status": ("computer_history.synthetic", "computer_history.cli"),
+    "scrub": (
+        "computer_history.host",
+        "computer_history.logs",
+        "computer_history.store",
+        "computer_history.sources",
+        "computer_history.synthetic",
+        "computer_history.stable",
+        "computer_history.watchdog",
+        "computer_history.status",
+        "computer_history.cli",
+    ),
+    "classify": (
+        "computer_history.sources",
+        "computer_history.synthetic",
+        "computer_history.stable",
+        "computer_history.watchdog",
+        "computer_history.status",
+        "computer_history.cli",
+    ),
 }
 OPENERS = (
     "AWClient",
     "LiveHost",
+    "OpenRouterClient",
     "connect",
     "connect_immutable",
     "connect_readonly",
@@ -306,6 +330,49 @@ def test_only_the_store_runs_sql(path: Path) -> None:
         and node.func.attr in ("execute", "executemany", "executescript")
     ]
     assert not calls, f"{_rel(path)}: SQL belongs in computer_history/store: {calls}"
+
+
+RAW_PAYLOAD_LAYERS = ("store", "sources")
+PAYLOAD_READERS = frozenset(name for name in store.__all__ if "payload" in name.lower())
+BEYOND_RAW_PAYLOADS = [path for path in SOURCES if _layer(path) not in RAW_PAYLOAD_LAYERS]
+
+
+def _payload_reads(tree: ast.Module) -> list[str]:
+    """Each read of observations.payload: the payload attribute, or a store reader of it."""
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "payload":
+            found.append((node.lineno, ".payload"))
+        elif isinstance(node, ast.alias) and node.name in PAYLOAD_READERS:
+            found.append((node.lineno, f"import {node.name}"))
+        elif isinstance(node, ast.Attribute) and node.attr in PAYLOAD_READERS:
+            found.append((node.lineno, f".{node.attr}"))
+    return [f"line {line}: {read}" for line, read in sorted(found)]
+
+
+def test_the_payload_check_sees_every_form() -> None:
+    tree = ast.parse(
+        "from computer_history.store import payload_values\n"
+        "from computer_history.store import latest_payload_value as newest\n"
+        "import computer_history.store as s\n"
+        "def f(observation, payload):\n"
+        "    s.payload_values()\n    observation.payload\n    return payload\n"
+    )
+    assert _payload_reads(tree) == [
+        "line 1: import payload_values",
+        "line 2: import latest_payload_value",
+        "line 5: .payload_values",
+        "line 6: .payload",
+    ]
+
+
+@pytest.mark.parametrize("path", BEYOND_RAW_PAYLOADS, ids=_ids(BEYOND_RAW_PAYLOADS))
+def test_only_the_store_and_the_sources_read_raw_payloads(path: Path) -> None:
+    reads = _payload_reads(_tree(path))
+    assert not reads, (
+        f"{_rel(path)}: only scrubbed signals leave the Mac (A16); read signals, or project what"
+        f" you need from observations.payload in computer_history/sources: {reads}"
+    )
 
 
 @pytest.mark.parametrize("path", SOURCES, ids=_ids(SOURCES))
@@ -772,6 +839,7 @@ URL_HOST = re.compile(r"\b[a-z][a-z0-9+.-]*://([^/:?#\s{}]+)", re.IGNORECASE)
 ANY_ADDRESS = "0.0.0.0"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost"}
 OUTBOUND_HOSTS = {
+    ("computer_history/classify/client.py", "openrouter.ai"): "the classifier calls the model",
     ("computer_history/host/live.py", "api.github.com"): "update reads the release gate's checks",
     ("computer_history/host/live.py", "github.com"): "install and update pip-install from it",
 }
@@ -896,6 +964,10 @@ CLI_HANDLERS = [path for path in sorted(CLI.glob("*.py")) if path.name != "app.p
 CATCHES_A_LIBRARY_ERROR = {
     "computer_history/cli/backup.py::backup_arg::ValueError": "argparse's type hook: it turns"
     " date.fromisoformat's error into the ArgumentTypeError argparse prints",
+    "computer_history/cli/classifier.py::cmd_set_key::EOFError": "Ctrl-D at the hidden key prompt"
+    " is an empty answer, refused as no key given",
+    "computer_history/cli/classifier.py::cmd_set_key::KeyboardInterrupt": "Ctrl-C at the hidden"
+    " key prompt stores nothing and fails without a traceback",
     "computer_history/cli/ingest.py::cmd_ingest::KeyboardInterrupt": "Ctrl-C is how ingest"
     " --watch stops, and it exits 0",
     "computer_history/cli/logs.py::cmd_logs::BrokenPipeError": "whatever reads stdout (head, a"
@@ -1046,3 +1118,61 @@ def test_every_exported_name_is_used_outside_its_module(init: Path) -> None:
         if element.value not in _used_outside_package_inits()
     ]
     assert not bad, f"S11: drop these from __all__, nothing outside their module uses them: {bad}"
+
+
+SWAP_HELPERS = PACKAGE / "store" / "paths.py"
+OUTSIDE_THE_SWAP_HELPERS = [path for path in SOURCES if path != SWAP_HELPERS]
+SWAPS_BY_HAND = {
+    "computer_history/store/backup.py": "database files move with their sidecars under the"
+    " SQLite lock that lives there, and the restore crash test in test_backups.py covers them",
+}
+
+
+def _renames(tree: ast.Module) -> list[tuple[int, str]]:
+    """Each call that renames over a path: .rename, os.rename, os.replace and Path.replace."""
+    names = _imported_names(tree)
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        qualified = _qualified(node.func, names)
+        if qualified in ("os.rename", "os.replace"):
+            found.append((node.lineno, qualified))
+        elif isinstance(node.func, ast.Attribute) and (
+            node.func.attr == "rename"
+            or (node.func.attr == "replace" and len(node.args) == 1 and not node.keywords)
+        ):
+            found.append((node.lineno, f".{node.func.attr}"))
+    return found
+
+
+def test_the_rename_check_sees_every_form() -> None:
+    tree = ast.parse(
+        "import os\nfrom os import replace as swap\n"
+        "def f(path, other, moment, text):\n    path.rename(other)\n    os.rename(path, other)\n"
+        "    os.replace(path, other)\n    swap(path, other)\n    path.replace(other)\n"
+        "    text.replace('a', 'b')\n    moment.replace(microsecond=0)\n    os.link(path, other)\n"
+    )
+    assert _renames(tree) == [
+        (4, ".rename"),
+        (5, "os.rename"),
+        (6, "os.replace"),
+        (7, "os.replace"),
+        (8, ".replace"),
+    ]
+
+
+@pytest.mark.parametrize("path", OUTSIDE_THE_SWAP_HELPERS, ids=_ids(OUTSIDE_THE_SWAP_HELPERS))
+def test_files_and_directories_are_swapped_only_through_the_store_helpers(path: Path) -> None:
+    if _rel(path) in SWAPS_BY_HAND:
+        return
+    bad = [f"{_rel(path)}:{line}: {name}" for line, name in _renames(_tree(path))]
+    assert not bad, (
+        "A13: write a file with replace_atomically and swap a directory with swap_directory"
+        f" (store/paths.py), or add the file to SWAPS_BY_HAND with the reason: {bad}"
+    )
+
+
+def test_every_hand_written_swap_exemption_is_still_needed() -> None:
+    used = {_rel(path) for path in OUTSIDE_THE_SWAP_HELPERS if _renames(_tree(path))}
+    assert sorted(set(SWAPS_BY_HAND) - used) == []

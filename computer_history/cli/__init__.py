@@ -10,7 +10,8 @@ app.py         the command table (one Command record per command: help, handler,
   |                failure streak's notification after each cycle, and spool deletion
   |                held until a cycle completes while update asks for it
   +-- status.py    the status report formatted: the given database's ingest,
-  |                freshness, coverage gaps, row counts and backups, then the
+  |                freshness, coverage gaps, row counts, whether classification has its
+  |                API key, and backups, then the
   |                stable install's version and last update, its LaunchAgents and
   |                the watchdog's findings, or with --json the same report as one
   |                object through status_json.py (UTC ISO times, raw counts and sizes)
@@ -25,6 +26,8 @@ app.py         the command table (one Command record per command: help, handler,
   +-- backup.py    backup (the day's backup, the oldest past seven removed) and
   |                restore (a backup put in place, the backend, watchdog and daily
   |                backup stopped around it)
+  +-- classifier.py  classifier set-key: the OpenRouter API key, typed without
+  |                echo, stored in the profile's Keychain entry through the host adapter
   +-- logs.py      the JSON log's records, filtered, as text or raw lines
   +-- watchdog.py  one watchdog run: check, notify, reopen ActivityWatch, and its
   |                findings as lines

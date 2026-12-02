@@ -46,23 +46,28 @@ certificate, so it stays a step you run by hand.
 ## The merge door
 
 `.github/workflows/door.yml` runs one job, `door`, on every pull request
-event that can change its answer: opened, pushed to, reopened, edited, and a
-label added or removed. What it holds and why is in
-`docs/agents/merge-risk.md`; this is how it runs:
+event that can change its answer: opened, pushed to, reopened, edited, a
+label added or removed, and auto-merge turned on. What it does to a one-way
+pull request and why is in `docs/agents/merge-risk.md`; this is how it runs:
 
 - It triggers on `pull_request_target`, so GitHub runs `main`'s copy of the
   workflow, never the pull request's. It checks out `main` and fetches the
   pull request's head as data only: no code from the pull request runs.
-- It runs `main`'s `scripts/merge-risk`: `judge`, then `record` or
-  `approved` for the `one-way-ok` fingerprint, then `gate`, whose exit code
-  is the check's result.
-- It adds labels, removes only `one-way-ok`, and comments, through a token
-  that reads the repository and writes pull requests, nothing more.
+- It runs `main`'s `scripts/merge-risk`: `judge` for the log, then `notice`,
+  which prints the comment for a one-way pull request and nothing for a
+  two-way one. When it prints one, the next steps label, run
+  `gh pr merge --disable-auto` and check auto-merge is off, then post or
+  edit the comment marked `<!-- door-notice -->`. Any failed step fails the
+  check.
+- Its token writes pull requests (labels, comments) and contents, which
+  turning auto-merge off needs; the checkout keeps no credentials.
 - Runs for one pull request queue rather than cancel each other, in two
-  groups: the run that records `one-way-ok` and every other run, so a later
-  event can't drop a waiting record run. It runs in its own workflow, so a label or a description edit doesn't rerun or cancel
-  CI, and a label the job adds itself starts no new run, since GitHub doesn't
-  run workflows for its own token's events.
+  groups: auto-merge turned on, and every other event, so turning auto-merge
+  off never waits behind another run. Only the second group posts the
+  comment, so two runs never post it twice. It runs in its own workflow, so a label
+  or a description edit doesn't rerun or cancel CI, and a label the job adds
+  itself starts no new run, since GitHub doesn't run workflows for its own
+  token's events.
 - A change to `door.yml` or the script takes effect only once it is on
   `main`.
 
@@ -86,7 +91,8 @@ and no checkout. Its token writes issues and reads pull requests.
   creating it when it posts.
 - It lists every pull request merged since the window the last digest
   covered, up to 15 minutes ago so search has indexed it, that lacked
-  `one-way-ok` when it merged: `#n title — <Door · Blast line>`.
+  `door:one-way` when it merged, the ones that auto-merged:
+  `#n title — <Door · Blast line>`.
 - A day with nothing to list posts nothing; the next digest covers it.
 
 ## Merge conflicts
@@ -116,11 +122,10 @@ secret, and only `land` pushes:
 - It stops before the push on a path with a control character, a secret, a
   file the resolution wrote under `.github/`, `.githooks/` or `.claude/`, or
   a script that fails.
-- If the door is one-way, it adds `door:one-way` and removes `one-way-ok`
-  before the push, and checks the labels ended up that way. It never removes
-  `door:one-way` and never touches auto-merge. It pushes with the Claude
-  GitHub App's token: a plain push, never forced, so CI and the door check
-  run again.
+- If the door is one-way, it adds `door:one-way` and turns auto-merge off
+  before the push, and checks both took; turning it off is why its token
+  also writes contents. It pushes with the Claude GitHub App's token: a plain push, never
+  forced, so CI and the door check run again.
 
 `scripts/merge-resolution` holds the rules for when a resolution turns the
 door one-way: anything changed outside the conflicts, a conflict git can't
@@ -129,9 +134,9 @@ conflict side dropped whole. Its tests build each case as a real conflict.
 
 The comment gives one line per file on how it was resolved, then the door.
 Two-way: auto-merge carries it on green CI, with no review asked. One-way:
-why ("became one-way during conflict resolution: ..."), that the door check
-waits for `one-way-ok`, and that the description's Risk section should
-quote the comment.
+why ("became one-way during conflict resolution: ..."), that auto-merge is
+off and Brandon merges it himself, and that the description's Risk section
+should quote the comment.
 
 A real disagreement, or any failed check, gets a comment saying why the
 fixer stopped, no push, and the `no-autofix` label. On a pull request based
@@ -146,6 +151,8 @@ notes in that comment are redacted, cut to 40 lines and put in a code block.
   to this file can only be tested after it merges.
 - `gh workflow run fix-conflicts.yml -f pr=<number>` runs it by hand, label or
   not; on a pull request without conflicts it does nothing.
+- What the fixer gives up on, the hourly conflict routine picks up:
+  `docs/agents/conflict-routine.md`.
 
 ## Choosing a stage
 

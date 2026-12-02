@@ -30,6 +30,7 @@ TABLES = {
     "ingest_progress",
     "classification_runs",
     "observation_lengths",
+    "signals_projection",
 }
 VIEWS = {"block_evidence_v"}
 DEFAULT_TAIL = Path("Application Support", "ComputerHistory-dev", "history.db")

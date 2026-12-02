@@ -166,6 +166,10 @@ _Avoid_: Feature, normalized event
 A secret (an API key, token or password) replaced by a typed marker such as `[secret:api-key]` in a signal. The observation keeps the original; only signals ever leave the Mac.
 _Avoid_: Redaction (the wider, later feature), masked
 
+**Projection version**:
+The number that says which projection (and scrubber) made the stored signals. When the code's is newer, `status` says to run `rebuild-signals`, and classification waits until it has.
+_Avoid_: Mapping version, schema version (that is the database's)
+
 **Ingest**:
 Moving settled activity from a source into stored observations and signals.
 _Avoid_: Import, sync
@@ -226,6 +230,10 @@ _Avoid_: Category, activity, client, workstream
 A project the AI named that the user has not yet confirmed. Proposed projects are the approval queue.
 _Avoid_: Draft, suggested project
 
+**Match key**:
+The form of a project or work-type name that uniqueness is checked on: lowercased, trimmed, with runs of spaces, `-` and `_` collapsed to one space, so "Computer-History" and "computer history" are one project. The name itself is shown as first written.
+_Avoid_: Slug, normalized name, canonical name
+
 **Merge**:
 Folding one project into another, or one work type into another, so its name forever resolves to the survivor and every block moves to it, corrected blocks included.
 _Avoid_: Combine, dedupe
@@ -235,7 +243,7 @@ The kind of labor being done, from a closed vocabulary only the user owns. The A
 _Avoid_: Category, activity type, task type
 
 **Work-type suggestion**:
-A candidate work type, with a description, that the AI offers from real activity, or a proposal to widen an existing type to cover activity none fits. Nothing is stored until the user adds it.
+A candidate work type, with a definition, that the AI offers from real activity, or a proposal to widen an existing type to cover activity none fits. Nothing is stored until the user adds it.
 _Avoid_: Proposed work type (work types have no proposed status), seed list
 
 **Tag**:
@@ -254,12 +262,24 @@ _Avoid_: Chunk, group, page
 The summary of one classification window's signals that the classifier reads.
 _Avoid_: Context, prompt
 
+**Window label**:
+The model's validated answer for one classification window: project, work type, confidence, summary and tags. It is stored on the window's ledger row, and blocks are assembled from window labels.
+_Avoid_: Prediction, result, classification
+
+**Classified frontier**:
+How far classification has got, kept as a ledger with one row per classification window: its outcome (labelled, AFK, empty, unobserved, failed or capped), the sources missing when it was decided, and its window label. A window with no row is still to do; redoing time means deleting its rows.
+_Avoid_: Watermark, cursor, progress (that word is ingest's)
+
+**Startup gate**:
+The wait after a start or wake before any model call: until ActivityWatch has answered once and the spool backlog is drained, or 30 awake minutes have passed without ActivityWatch, after which windows are classified and marked as missing it.
+_Avoid_: Warm-up, cooldown, grace period
+
 **Block**:
 A continuous stretch of time carrying exactly one project and one work type.
 _Avoid_: Session, segment, entry, span
 
 **Unassigned**:
-A block with no project, because the classifier was not confident enough.
+A block with no project, because the classifier was not confident enough, said no project fits, proposed a name that broke the rules, or proposed one after the run's proposal cap was reached.
 _Avoid_: Unknown, uncategorized, other
 
 **Evidence**:
@@ -279,12 +299,16 @@ The classifier labelling again the uncorrected blocks of the last two weeks afte
 _Avoid_: Reclassify, refresh
 
 **Bootstrap re-label**:
-The one-time re-label of every uncorrected block when the user adds their first work type.
+The one-time re-label of every uncorrected block, over all history, queued when the user adds their first work type and started at the next classification run.
 _Avoid_: Backfill
 
 **Spend cap**:
 The most the classifier may spend on the model: $20 a calendar month, with a $2 limit on any one day. At either limit classification stops until the next day or month; nothing already labelled is lost.
 _Avoid_: Budget (the planned spend), quota, rate limit
+
+**Needs-you item**:
+Something classification can't settle without the user: unlabelled time past the 14-day horizon (with the backfill command and its cost), or the spend cap hit in 2 of the last 3 months. Each notifies once and shows in `status` until it clears.
+_Avoid_: Alert, warning, todo
 
 **Labelled window**:
 A classification window carrying the project and work type a person checked by hand, used to score models against. Real labelled windows come from the user's own history; synthetic ones are written for other kinds of work and audited.
@@ -321,7 +345,7 @@ One concrete automation proposed in a weekly review, with its evidence, the work
 _Avoid_: Recommendation, idea, tip
 
 **Nudge**:
-The reminder, shown in status and reviews, that no work types exist yet. It is the whole of onboarding.
+The reminder, shown in status and reviews, that no work types exist yet, or that more than a fifth of the last week fits none. It is the whole of onboarding.
 _Avoid_: Onboarding prompt, wizard
 
 ### Synthetic datasets

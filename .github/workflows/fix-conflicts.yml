@@ -396,7 +396,7 @@ jobs:
     timeout-minutes: 15
     # Runs no AI and none of the pull request's code.
     permissions:
-      contents: read
+      contents: write # turn auto-merge off on a one-way pull request
       pull-requests: write
       issues: write
       actions: write # delete the artifacts once done
@@ -517,17 +517,16 @@ jobs:
           fi
 
           if [ "$ONE_WAY" != no ]; then
-            gh label create door:one-way --repo "$REPO" --color B60205 \
-              --description "Hard to reverse: waits for Brandon's one-way-ok" 2>/dev/null || true
+            gh label create door:one-way --repo "$REPO" --color B60205 --force \
+              --description "Hard to reverse: never auto-merged, Brandon merges it" 2>/dev/null || true
             gh api -X POST "repos/$REPO/issues/$PR/labels" -f 'labels[]=door:one-way' > /dev/null || finish needs-you labels
             labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name') || finish needs-you labels
-            if grep -qx one-way-ok <<<"$labels"; then
-              gh api -X DELETE "repos/$REPO/issues/$PR/labels/one-way-ok" > /dev/null || finish needs-you labels
-              echo "removed=true" >> "$GITHUB_OUTPUT"
-              labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name') || finish needs-you labels
-            fi
             grep -qx door:one-way <<<"$labels" || finish needs-you labels
-            ! grep -qx one-way-ok <<<"$labels" || finish needs-you labels
+            armed() { gh pr view "$PR" --repo "$REPO" --json autoMergeRequest --jq '.autoMergeRequest != null'; }
+            if [ "$(armed)" = true ]; then
+              gh pr merge "$PR" --repo "$REPO" --disable-auto || finish needs-you auto-merge
+            fi
+            [ "$(armed)" = false ] || finish needs-you auto-merge
           fi
 
           # The Claude app's token, as the Claude action gets it (src/github/token.ts).
@@ -558,7 +557,6 @@ jobs:
           WHY: ${{ steps.push.outputs.why || steps.check.outputs.why }}
           FILES: ${{ steps.check.outputs.files }}
           MODEL: ${{ steps.check.outputs.model }}
-          REMOVED: ${{ steps.push.outputs.removed }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           files=${FILES// /\`, \`}
@@ -580,10 +578,6 @@ jobs:
               echo "Merged \`$BASE_BRANCH\` into this branch and resolved conflicts in \`$files\` ($MODEL). Ruff and \`tests/unit\` passed in the fixer's run before the push; CI is checking the rest."
               echo
               cat "$RUNNER_TEMP/judge/account.md"
-              if [ "$REMOVED" = true ]; then
-                echo
-                echo "Removed \`one-way-ok\`: it approved the code before this merge, so this needs your read again."
-              fi
               echo
               echo "[Workflow run]($RUN_URL)."
             } > "$RUNNER_TEMP/comment.md"
@@ -605,6 +599,7 @@ jobs:
             token) why="the fixer couldn't get the Claude app's token to push." ;;
             judge) why="the fixer couldn't check its resolution with \`$DEFAULT_BRANCH\`'s \`scripts/merge-resolution\`, so it didn't push." ;;
             labels) why="the fixer couldn't set the door labels, so it didn't push." ;;
+            auto-merge) why="the fixer couldn't turn auto-merge off on this one-way pull request, so it didn't push." ;;
             rejected) why="the push was rejected, most likely because someone pushed to the branch meanwhile." ;;
             *) why="the conflict fixer stopped without resolving \`$files\`." ;;
           esac

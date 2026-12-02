@@ -1,10 +1,9 @@
-"""scripts/merge-risk: which pull requests are one-way doors, and what holds them."""
+"""scripts/merge-risk and door.yml: which pull requests are one-way doors, and what they get."""
 
 from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
-import json
 import os
 import re
 import subprocess
@@ -247,107 +246,6 @@ def test_moving_a_test_counts_as_deleting_it(repo: Path, moved: str, to: str) ->
     assert judge(repo) == [f"5 guardrail: {moved} (tests/**)", "door=one-way"]
 
 
-def bot_comments(repo: Path, *bodies: str) -> Path:
-    path = repo / ".git" / f"comments-{len(list((repo / '.git').glob('comments-*')))}"
-    path.write_text("".join(json.dumps(body) + "\n" for body in bodies))
-    return path
-
-
-def record(repo: Path) -> str:
-    done = script(repo, "record", "--base", "main", "--head", "pr")
-    assert done.returncode == 0, done.stderr
-    return done.stdout
-
-
-def approved(repo: Path, comments: Path) -> bool:
-    done = script(
-        repo, "approved", "--base", "main", "--head", "pr", "--comments-file", str(comments)
-    )
-    assert done.returncode in (0, 1), done.stderr
-    return done.returncode == 0
-
-
-@pytest.fixture
-def approved_pr(repo: Path) -> tuple[Path, Path]:
-    commit(repo, "base")
-    git(repo, "checkout", "-q", "-b", "pr")
-    (repo / "guard" / "hook.py").write_text("x = 2\n")
-    commit(repo, "change")
-    comments = bot_comments(repo, "looks good", record(repo))
-    return repo, comments
-
-
-def test_one_way_ok_covers_the_change_it_was_recorded_for(approved_pr: tuple[Path, Path]) -> None:
-    repo, comments = approved_pr
-    assert approved(repo, comments)
-
-
-def test_a_merge_of_main_keeps_one_way_ok(approved_pr: tuple[Path, Path]) -> None:
-    repo, comments = approved_pr
-    git(repo, "checkout", "-q", "main")
-    (repo / "notes.md").write_text("main moved on\n")
-    commit(repo, "main moves")
-    git(repo, "checkout", "-q", "pr")
-    git(repo, "merge", "-q", "--no-edit", "main")
-
-    assert approved(repo, comments)
-
-
-def test_a_force_push_of_the_same_change_keeps_one_way_ok(approved_pr: tuple[Path, Path]) -> None:
-    repo, comments = approved_pr
-    git(repo, "commit", "-q", "--amend", "-m", "reworded")
-
-    assert approved(repo, comments)
-
-
-def test_a_push_that_changes_the_change_loses_one_way_ok(approved_pr: tuple[Path, Path]) -> None:
-    repo, comments = approved_pr
-    (repo / "guard" / "hook.py").write_text("x = 3\n")
-    commit(repo, "more")
-
-    assert not approved(repo, comments)
-
-
-def test_one_way_ok_without_a_record_or_with_a_stale_one_is_not_approval(
-    approved_pr: tuple[Path, Path],
-) -> None:
-    repo, comments = approved_pr
-    current = comments.read_text()
-    stale = merge_risk.approval_comment("0" * 40)
-
-    assert not approved(repo, bot_comments(repo, "looks good"))
-    assert not approved(repo, bot_comments(repo, json.loads(current.split("\n")[1]), stale))
-
-
-def test_a_comment_that_only_quotes_an_approval_record_is_not_one(repo: Path) -> None:
-    commit(repo, "base")
-    git(repo, "checkout", "-q", "-b", "pr")
-    (repo / "guard" / "hook.py").write_text("x = 2\n")
-    commit(repo, "change")
-    quoted = f"Conflict fixer: the tests printed\n```\n{record(repo)}\n```"
-
-    assert not approved(repo, bot_comments(repo, quoted))
-    assert approved(repo, bot_comments(repo, quoted, record(repo)))
-
-
-def test_a_clean_merge_of_main_near_the_change_keeps_one_way_ok(repo: Path) -> None:
-    lines = [f"line {n}\n" for n in range(1, 13)]
-    (repo / "code.py").write_text("".join(lines))
-    commit(repo, "base")
-    git(repo, "checkout", "-q", "-b", "pr")
-    (repo / "code.py").write_text("".join(lines[:4] + ["line 5 on the branch\n"] + lines[5:]))
-    commit(repo, "change line 5")
-    comments = bot_comments(repo, record(repo))
-    git(repo, "checkout", "-q", "main")
-    (repo / "code.py").write_text("".join(lines[:7] + ["line 8 on main\n"] + lines[8:]))
-    commit(repo, "change line 8")
-    git(repo, "checkout", "-q", "pr")
-    git(repo, "merge", "-q", "--no-edit", "main")
-
-    assert (repo / "code.py").read_text().count("on ") == 2
-    assert approved(repo, comments)
-
-
 def test_the_risk_items_match_the_pull_request_template() -> None:
     template = TEMPLATE.read_text(encoding="utf-8")
     risk = template[template.index("## Risk") : template.index("## Testing")]
@@ -425,29 +323,132 @@ def test_the_untouched_template_leaves_every_risk_item_empty() -> None:
     assert len(found) == len(merge_risk.RISK_ITEMS)
 
 
-ONE_WAY, APPROVED = merge_risk.ONE_WAY_LABEL, merge_risk.APPROVED_LABEL
-
-
-@pytest.mark.parametrize(
-    ("door", "labels", "body", "held"),
-    [
-        (Door.TWO_WAY, set(), "", False),
-        (Door.ONE_WAY, set(), FILLED_RISK, True),
-        (Door.ONE_WAY, {ONE_WAY, APPROVED}, FILLED_RISK, False),
-        (Door.ONE_WAY, {ONE_WAY, APPROVED}, "", True),
-        (Door.TWO_WAY, {ONE_WAY}, FILLED_RISK, True),
-        (Door.TWO_WAY, {ONE_WAY, APPROVED}, FILLED_RISK, False),
-    ],
-    ids=[
-        "two-way",
-        "one-way-unapproved",
-        "one-way-approved",
-        "approved-without-risk",
-        "labelled-by-the-classifier",
-        "labelled-and-approved",
-    ],
+ONE_WAY = merge_risk.ONE_WAY_LABEL
+REASON = "5 guardrail: guard/hook.py (guard/**)"
+HEADLINE = (
+    "One-way door: auto-merge is off. Brandon merges this himself after reading the Risk section."
 )
-def test_a_one_way_door_is_held_until_brandon_approves_it_with_a_risk_section(
-    door: object, labels: set[str], body: str, held: bool
+
+
+def test_a_two_way_door_gets_no_notice() -> None:
+    assert merge_risk.notice(Door.TWO_WAY, [], set(), "") is None
+
+
+def test_a_one_way_door_gets_a_notice_with_the_rules_that_matched() -> None:
+    text = merge_risk.notice(Door.ONE_WAY, [REASON], set(), FILLED_RISK)
+
+    assert text == f"{merge_risk.NOTICE_MARKER}\n{HEADLINE}\n\nWhy it's one-way:\n- `{REASON}`\n"
+
+
+def test_an_incomplete_risk_section_is_listed_in_the_notice() -> None:
+    text = merge_risk.notice(Door.ONE_WAY, [REASON], set(), "## What this does\n- x\n")
+
+    assert text is not None
+    assert text.endswith(
+        "\nThe Risk section still needs:\n- the description has no '## Risk' section\n"
+    )
+
+
+def test_a_labelled_pull_request_stays_one_way_when_no_rule_matches() -> None:
+    text = merge_risk.notice(Door.TWO_WAY, [], {ONE_WAY}, FILLED_RISK)
+
+    assert text is not None
+    assert f"- labelled `{ONE_WAY}`; no path rule matches" in text
+
+
+def test_a_path_in_the_notice_cant_break_out_of_its_code_span() -> None:
+    text = merge_risk.notice(Door.ONE_WAY, ["5 guardrail: a`b\n@c.py (**)"], set(), FILLED_RISK)
+
+    assert text is not None
+    assert "- `5 guardrail: a'b?@c.py (**)`\n" in text
+
+
+def notice_cli(repo: Path, labels: str = "", body: str = "", head: str = "pr") -> tuple[int, str]:
+    (repo / ".git" / "labels").write_text(labels)
+    (repo / ".git" / "body").write_text(body)
+    done = script(
+        repo,
+        *("notice", "--base", "main", "--head", head),
+        *("--labels-file", str(repo / ".git" / "labels")),
+        *("--body-file", str(repo / ".git" / "body")),
+    )
+    return done.returncode, done.stdout
+
+
+@pytest.fixture
+def ruled_repo(repo: Path) -> Path:
+    write_rules(repo, "guard/**  # 5 guardrail\n")
+    commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "pr")
+    return repo
+
+
+def test_the_notice_command_passes_a_one_way_door_with_a_missing_risk_section(
+    ruled_repo: Path,
 ) -> None:
-    assert bool(merge_risk.gate(door, labels, body)) is held
+    (ruled_repo / "guard" / "hook.py").write_text("x = 2\n")
+    commit(ruled_repo, "change")
+
+    code, out = notice_cli(ruled_repo)
+
+    assert code == 0
+    assert out.startswith(f"{merge_risk.NOTICE_MARKER}\n{HEADLINE}\n")
+    assert f"- `{REASON}`" in out
+    assert "- the description has no '## Risk' section" in out
+
+
+def test_the_notice_command_prints_nothing_for_a_two_way_door(ruled_repo: Path) -> None:
+    (ruled_repo / "notes.md").write_text("changed\n")
+    commit(ruled_repo, "docs")
+
+    assert notice_cli(ruled_repo) == (0, "")
+    assert notice_cli(ruled_repo, labels=f"{ONE_WAY}\n")[1].startswith(merge_risk.NOTICE_MARKER)
+
+
+def test_the_notice_command_fails_when_it_cant_judge_the_change(ruled_repo: Path) -> None:
+    code, out = notice_cli(ruled_repo, head="no-such-ref")
+
+    assert code == 2
+    assert out == ""
+
+
+WORKFLOWS = REPO / ".github" / "workflows"
+DOOR_WORKFLOW = (WORKFLOWS / "door.yml").read_text(encoding="utf-8")
+
+
+def steps(workflow: str) -> list[str]:
+    return re.split(r"^ {6}- ", workflow, flags=re.MULTILINE)[1:]
+
+
+def test_door_reruns_when_auto_merge_is_turned_on() -> None:
+    types = re.search(r"pull_request_target:\n\s+types: \[(.*)\]", DOOR_WORKFLOW)
+
+    assert types is not None
+    assert "auto_merge_enabled" in [t.strip() for t in types[1].split(",")]
+
+
+def test_door_turns_auto_merge_off_in_a_step_that_fails_the_job_if_it_cant() -> None:
+    disable = [step for step in steps(DOOR_WORKFLOW) if "--disable-auto" in step]
+
+    assert len(disable) == 1
+    assert "if: steps.judge.outputs.one_way == 'yes'" in disable[0]
+    assert "continue-on-error" not in disable[0]
+    assert not re.search(r"--disable-auto.*\|\|", disable[0])
+    assert '[ "$(armed)" = false ]' in disable[0]
+
+
+def test_door_checks_out_the_base_so_no_pull_request_code_runs_with_its_token() -> None:
+    checkout = steps(DOOR_WORKFLOW)[0]
+
+    assert "ref: ${{ github.event.pull_request.base.ref }}" in checkout
+    assert "persist-credentials: false" in checkout
+
+
+@pytest.mark.parametrize("workflow", sorted(p.name for p in WORKFLOWS.glob("*.yml")))
+def test_no_workflow_turns_auto_merge_on_or_removes_the_one_way_label(workflow: str) -> None:
+    text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+
+    for merge in re.findall(r"gh pr merge[^\n]*", text):
+        assert "--disable-auto" in merge, merge
+    assert f"labels/{ONE_WAY}" not in text
+    assert "--remove-label" not in text

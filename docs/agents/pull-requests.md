@@ -3,7 +3,8 @@
 Every pull request description follows this shape. The reader skims the top
 five sections to decide how hard to look and flag anything wrong, then opens
 the collapsed sections for detail. Write in plain bullets for a reviewer who
-has not seen the work.
+has not seen the work. The `pr-body` check (`docs/agents/checks.md`) fails a
+description that drops a section or the Door and Blast line.
 
 ## Writing rules
 
@@ -56,8 +57,8 @@ has not seen the work.
    - **Merge-conflict resolution**: "None", or a plain-words account of each
      conflict resolved and how, quoting the conflict fixer's comment.
 
-   `door`, the check in `docs/agents/checks.md`, fails a one-way pull request
-   whose Risk section is missing or says None.
+   What the `door` check requires of this section is in
+   `docs/agents/merge-risk.md`.
 5. **Testing**: what was run and the verdict, in 2 to 4 bullets. For example,
    "CI green (9/9)" or "ran install, update and a forced fallback against an
    isolated run; the fallback restored the backup". Then the evidence,

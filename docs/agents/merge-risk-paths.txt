@@ -36,6 +36,7 @@ tests/conftest.py                           # 5 guardrail
 .github/**                                  # 5 guardrail
 scripts/ci-changes                          # 5 guardrail
 scripts/merge-risk                          # 5 guardrail
+scripts/merge-resolution                    # 5 guardrail
 docs/agents/merge-risk*                     # 5 guardrail
 deleted tests/**                            # 5 guardrail
 

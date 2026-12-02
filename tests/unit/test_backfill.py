@@ -23,6 +23,7 @@ from computer_history.sources import (
     BACKFILL_CHUNK,
     BackfillProgress,
     BackfillResult,
+    ChunkDone,
     plan_backfill,
     run_backfill,
 )
@@ -495,6 +496,7 @@ def test_a_backfill_logs_its_start_progress_and_end(conn, caplog) -> None:
     assert all(r["levelno"] == logging.INFO for r in progress)
     assert len(logged(caplog, "chunk committed")) == chunks
     [finished] = logged(caplog, "backfill finished")
+    assert finished["levelno"] == logging.INFO and finished["exc_info"] is None
     assert (finished["outcome"], finished["chunks_done"], finished["inserted"]) == (
         "ok",
         chunks,
@@ -505,7 +507,7 @@ def test_a_backfill_logs_its_start_progress_and_end(conn, caplog) -> None:
     }
 
 
-def test_a_failed_backfill_logs_the_error_once_with_its_traceback_then_its_end(
+def test_a_failed_backfill_logs_its_end_as_an_error_with_the_traceback(
     capsys, use_aw, db_path: Path, caplog
 ) -> None:
     healthy = history_aw(NOW)
@@ -515,9 +517,57 @@ def test_a_failed_backfill_logs_the_error_once_with_its_traceback_then_its_end(
 
     run(capsys, "--db-path", str(db_path), "backfill")
 
-    [failed] = logged(caplog, "backfill failed")
-    assert failed["levelno"] == logging.ERROR and failed["stream"] == WINDOW_SOURCE
-    assert failed["exc_info"] is not None
     [finished] = logged(caplog, "backfill finished")
     assert (finished["outcome"], finished["chunks_done"]) == ("failed", 2)
-    assert finished["levelno"] == logging.INFO
+    assert finished["levelno"] == logging.ERROR and finished["stream"] == WINDOW_SOURCE
+    assert finished["exc_info"] is not None
+    assert [r.levelno for r in caplog.records if r.levelno >= logging.ERROR] == [logging.ERROR]
+
+
+def interrupt_after_first_chunk(done: ChunkDone) -> None:
+    raise KeyboardInterrupt
+
+
+def crash_after_first_chunk(done: ChunkDone) -> None:
+    raise RuntimeError("a bug")
+
+
+def test_an_interrupted_backfill_logs_its_end_as_an_error_without_a_traceback(conn, caplog) -> None:
+    plan = window_plan(history_aw(NOW), conn, chunk=timedelta(days=1))
+
+    stopped = run_backfill(
+        conn,
+        ActivityWatch(history_aw(NOW)),
+        [plan],
+        clock=lambda: NOW,
+        on_chunk=interrupt_after_first_chunk,
+    )
+
+    assert stopped.interrupted
+    [finished] = logged(caplog, "backfill finished")
+    assert finished["levelno"] == logging.ERROR and finished["exc_info"] is None
+    assert (finished["outcome"], finished["chunks_done"], finished["stream"]) == (
+        "interrupted",
+        1,
+        WINDOW_SOURCE,
+    )
+    assert isinstance(finished["inserted"], int) and isinstance(finished["duration_ms"], int)
+
+
+def test_a_crashed_backfill_logs_its_end_and_leaves_the_traceback_to_the_command(
+    conn, caplog
+) -> None:
+    plan = window_plan(history_aw(NOW), conn, chunk=timedelta(days=1))
+
+    with pytest.raises(RuntimeError):
+        run_backfill(
+            conn,
+            ActivityWatch(history_aw(NOW)),
+            [plan],
+            clock=lambda: NOW,
+            on_chunk=crash_after_first_chunk,
+        )
+
+    [finished] = logged(caplog, "backfill finished")
+    assert finished["levelno"] == logging.ERROR and finished["exc_info"] is None
+    assert (finished["outcome"], finished["chunks_done"]) == ("crashed", 1)

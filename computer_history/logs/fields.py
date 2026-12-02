@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import TypedDict, Unpack
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
-from computer_history.logs.units import Outcome
+if TYPE_CHECKING:
+    from computer_history.logs.units import Outcome
 
 
 class Fields(TypedDict, total=False):

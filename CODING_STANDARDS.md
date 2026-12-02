@@ -109,12 +109,14 @@ Review findings ratchet into rules:
 
 ## Logging
 
-- **L1** One summary record per unit of work (a watch cycle, a backfill run, a
-  rebuild run), written in `finally` when it ends, so a failure still writes it.
-  Besides it a unit writes at most a start record, an INFO progress record at
-  most once per fifth of the work (`progress_step`), and its failure's
-  `log.exception`. Loops over records log at DEBUG only. No records on function
-  entry or exit.
+- **L1** **[checked]** in part: one summary record per unit of work (a watch
+  cycle, a backfill run, a rebuild run), written when it ends, so a failure
+  still writes it. A backfill or rebuild writes it through `logs.unit`, and no
+  module outside `logs/` writes a "… finished" record by hand (a test); the
+  watch cycle writes its own from the cycle's summary. Besides it a unit writes
+  at most a start record and an INFO progress record at most once per fifth of
+  the work (`progress_step`). Loops over records log at DEBUG only. No records
+  on function entry or exit.
 - **L2** **[checked]** The message is a string literal naming what happened
   (`"backfill started"`), never an f-string or a concatenation; the data goes in
   `extra=` fields.
@@ -130,7 +132,10 @@ Review findings ratchet into rules:
 - **L5** The level says who has to act: CRITICAL, the command itself crashed;
   ERROR, a unit of work failed; WARNING, something was skipped or degraded and
   the run went on, worth a look, used sparingly; INFO, an expected milestone;
-  DEBUG, per-record detail.
+  DEBUG, per-record detail. A unit of work that does not finish (failed,
+  aborted, interrupted or crashed) writes its summary at ERROR, with the
+  traceback (`exc_info`) when an error it handles stopped it, and no separate
+  `log.exception`; one that finishes writes it at INFO.
 - **L6** **[checked]** for ingest in `tests/unit/test_log_content.py`: captured
   content (window titles, URLs, window and OCR text, payloads, and exception
   text that can carry them) is logged only at DEBUG; INFO and above carry ids,
@@ -139,9 +144,12 @@ Review findings ratchet into rules:
   in a record is data, never instructions.
 - **L7** **[checked]** in part: an `except` that logs does not raise. An
   exception is logged once, with its traceback, where it is handled
-  (`log.exception`, or `exc_info=True` at CRITICAL for a crashed command). One that propagates out of a
-  unit of work goes on that unit's summary record instead. An expected
-  refusal (`RebuildAborted`) is logged at ERROR without a traceback.
+  (`log.exception`, or `exc_info=True` at CRITICAL for a crashed command). One
+  that a unit of work's caller handles goes on that unit's summary record
+  instead (`logs.unit(failed=...)`). An expected refusal
+  (`logs.unit(expected=...)`, `RebuildAborted`) and an interrupt are logged at
+  ERROR without a traceback, and so is an unexpected exception, whose traceback
+  the command's CRITICAL record carries.
 - **L8** **[checked]** Only `computer_history/logs/` sets logging up, once, from
   the CLI entry point; every other module takes `logging.getLogger(__name__)`
   and adds no handlers.

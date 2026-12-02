@@ -54,6 +54,8 @@ ACTIVITYWATCH_PROCESS = "aw-qt"
 OSASCRIPT = "/usr/bin/osascript"
 XCRUN = "/usr/bin/xcrun"
 SECURITY = "/usr/bin/security"
+KEYCHAIN_ITEM_MISSING = 44
+KEYCHAIN_WRITE_TIMEOUT_SECONDS = 60
 DITTO = "/usr/bin/ditto"
 AGENT_SOURCE_FOLDER = "capture-agent"
 AGENT_BUILD_SCRIPT = Path("scripts") / "build.sh"
@@ -257,6 +259,27 @@ class LiveHost:
             timeout=QUICK_COMMAND_TIMEOUT_SECONDS,
         )
 
+    def keychain_password(self, service: str, account: str) -> str | None:
+        doing = f'read the Keychain entry "{service}"'
+        found = _command(
+            [SECURITY, "find-generic-password", "-s", service, "-a", account, "-w"],
+            doing,
+            timeout=QUICK_COMMAND_TIMEOUT_SECONDS,
+        )
+        if found.returncode == KEYCHAIN_ITEM_MISSING:
+            return None
+        if found.returncode != 0:
+            raise HostError(_keychain_failure(doing, found))
+        return found.stdout.removesuffix("\n")
+
+    def set_keychain_password(self, service: str, account: str, password: str) -> None:
+        doing = f'write the Keychain entry "{service}"'
+        data = password.encode().hex()
+        line = f'add-generic-password -U -s "{service}" -a "{account}" -X {data}\n'
+        done = _command([SECURITY, "-i"], doing, timeout=KEYCHAIN_WRITE_TIMEOUT_SECONDS, stdin=line)
+        if done.returncode != 0:
+            raise HostError(_keychain_failure(doing, done, password, data))
+
 
 def _hash(answer: object, doing: str) -> str:
     if isinstance(answer, str) and COMMIT_HASH.fullmatch(answer):
@@ -350,9 +373,12 @@ def _command(
     *,
     timeout: float = COMMAND_TIMEOUT_SECONDS,
     env: dict[str, str] | None = None,
+    stdin: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(command, capture_output=True, text=True, timeout=timeout, env=env)
+        return subprocess.run(
+            command, capture_output=True, text=True, timeout=timeout, env=env, input=stdin
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise HostError(f"could not {doing}: {exc}") from exc
 
@@ -360,6 +386,15 @@ def _command(
 def _failure(doing: str, done: subprocess.CompletedProcess[str]) -> str:
     detail = (done.stderr or done.stdout).strip().splitlines()
     return f"could not {doing}: {detail[-1] if detail else f'exit code {done.returncode}'}"
+
+
+def _keychain_failure(doing: str, done: subprocess.CompletedProcess[str], *secrets: str) -> str:
+    """Why security failed, from its last line of stderr only, with the secret cut out."""
+    lines = done.stderr.strip().splitlines()
+    detail = lines[-1] if lines else f"exit code {done.returncode}"
+    for secret in filter(None, secrets):
+        detail = detail.replace(secret, "[secret]")
+    return f"could not {doing}: {detail}"
 
 
 def _ref(command: list[str], doing: str, *, env: dict[str, str] | None = None) -> str | None:

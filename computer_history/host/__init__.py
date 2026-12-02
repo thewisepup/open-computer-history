@@ -14,7 +14,9 @@
                   toolchain check, build from a fresh export and install over its
                   fixed path through the newest app's install-app.sh, pgrep and
                   open for ActivityWatch, osascript for notifications under the
-                  one title, off when $COMPUTER_HISTORY_NOTIFY is 0
+                  one title, off when $COMPUTER_HISTORY_NOTIFY is 0, security for
+                  generic passwords in the login Keychain (written through its
+                  stdin, never its arguments)
 
 Commands build a LiveHost and pass it down; tests pass a fake that records calls.
 """

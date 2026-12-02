@@ -147,11 +147,14 @@ class FakeHostOptions(TypedDict, total=False):
     agent_register_error: str | None
     agent_unregister_errors: Iterable[str | None]
     agent_starts: Iterable[AgentStart]
+    keychain: Mapping[tuple[str, str], str] | None
+    keychain_error: str | None
 
 
 class FakeHost:
-    """A scripted host adapter: commits, check runs, git state, builds, launchd jobs and
-    notifications. Booted-out jobs can linger loaded for a few lookups, and loads can fail busy.
+    """A scripted host adapter: commits, check runs, git state, builds, launchd jobs,
+    notifications and Keychain entries. Booted-out jobs can linger loaded for a few lookups, and
+    loads can fail busy.
     """
 
     def __init__(
@@ -178,6 +181,8 @@ class FakeHost:
         agent_register_error: str | None = None,
         agent_unregister_errors: Iterable[str | None] = (),
         agent_starts: Iterable[AgentStart] = (),
+        keychain: Mapping[tuple[str, str], str] | None = None,
+        keychain_error: str | None = None,
     ) -> None:
         self.checks = dict(checks or {})
         self.jobs = {label: JobState(loaded=True, pid=100 + n) for n, label in enumerate(loaded)}
@@ -206,6 +211,8 @@ class FakeHost:
         self.agent_unregister_errors = list(agent_unregister_errors)
         self.agent_starts = list(agent_starts)
         self.screen_recording_requests: list[str] = []
+        self.keychain = dict(keychain or {})
+        self.keychain_error = keychain_error
         self.calls: list[tuple[str, str]] = []
 
     def main_commits(self, limit: int) -> list[str]:
@@ -331,3 +338,15 @@ class FakeHost:
         if self.notify_error is not None:
             raise HostError(self.notify_error)
         self.notifications.append(message)
+
+    def keychain_password(self, service: str, account: str) -> str | None:
+        self.calls.append(("keychain_password", service))
+        if self.keychain_error is not None:
+            raise HostError(self.keychain_error)
+        return self.keychain.get((service, account))
+
+    def set_keychain_password(self, service: str, account: str, password: str) -> None:
+        self.calls.append(("set_keychain_password", service))
+        if self.keychain_error is not None:
+            raise HostError(self.keychain_error)
+        self.keychain[(service, account)] = password

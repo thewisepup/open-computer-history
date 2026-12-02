@@ -879,3 +879,68 @@ def test_an_installed_agent_that_cannot_be_unregistered_is_left_as_it_was(
 
     assert log.read_text().splitlines() == ["old-agent uninstall"]
     assert (fixed / "Contents" / "MacOS" / "old-agent").is_file()
+
+
+def keychain_answers(
+    monkeypatch: pytest.MonkeyPatch, returncode: int = 0, stdout: str = "", stderr: str = ""
+) -> list[tuple[list[str], str | None]]:
+    ran: list[tuple[list[str], str | None]] = []
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        ran.append((command, kwargs.get("input")))
+        return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+
+    monkeypatch.setattr(live.subprocess, "run", run)
+    return ran
+
+
+def test_a_keychain_password_is_read_with_security(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran = keychain_answers(monkeypatch, stdout="sk-or-v1-abc\n")
+
+    assert LiveHost().keychain_password("Svc", "acct") == "sk-or-v1-abc"
+    assert ran == [
+        ([live.SECURITY, "find-generic-password", "-s", "Svc", "-a", "acct", "-w"], None)
+    ]
+
+
+def test_a_missing_keychain_entry_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    keychain_answers(
+        monkeypatch,
+        live.KEYCHAIN_ITEM_MISSING,
+        stderr="security: SecKeychainSearchCopyNext: The specified item could not be found in the"
+        " keychain.\n",
+    )
+
+    assert LiveHost().keychain_password("Svc", "acct") is None
+
+
+def test_a_keychain_that_refuses_a_read_is_a_host_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    keychain_answers(monkeypatch, 36, stderr="security: User interaction is not allowed.\n")
+
+    with pytest.raises(HostError, match='read the Keychain entry "Svc": .*not allowed'):
+        LiveHost().keychain_password("Svc", "acct")
+
+
+def test_a_keychain_password_is_written_through_stdin_never_the_arguments(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran = keychain_answers(monkeypatch)
+
+    LiveHost().set_keychain_password("Svc", "acct", "sk-or-v1-secret")
+
+    [(command, stdin)] = ran
+    assert command == [live.SECURITY, "-i"]
+    hex_key = b"sk-or-v1-secret".hex()
+    assert stdin == f'add-generic-password -U -s "Svc" -a "acct" -X {hex_key}\n'
+
+
+def test_a_refused_keychain_write_names_no_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    hex_key = b"sk-or-v1-secret".hex()
+    keychain_answers(monkeypatch, 2, stderr=f"bad item sk-or-v1-secret {hex_key}\n")
+
+    with pytest.raises(HostError) as raised:
+        LiveHost().set_keychain_password("Svc", "acct", "sk-or-v1-secret")
+
+    assert (
+        str(raised.value) == 'could not write the Keychain entry "Svc": bad item [secret] [secret]'
+    )

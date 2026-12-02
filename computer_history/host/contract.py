@@ -110,3 +110,12 @@ class Host(Protocol):
     def notify(self, message: str) -> None:
         """Post a user notification under the app's one title."""
         ...
+
+    def keychain_password(self, service: str, account: str) -> str | None:
+        """The generic password stored in the login Keychain under this service and account, or
+        None when there is none."""
+        ...
+
+    def set_keychain_password(self, service: str, account: str, password: str) -> None:
+        """Store a generic password in the login Keychain, replacing any stored before."""
+        ...

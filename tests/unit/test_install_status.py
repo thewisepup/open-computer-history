@@ -7,6 +7,7 @@ from cli_output import STATUS, UNREACHABLE_AW, RunCli, ingest_line, section
 from fake_aw import FakeAW
 from fake_host import FakeHost, gate_runs, installed_package
 
+from computer_history.classify import API_KEY_SERVICES
 from computer_history.cli import ingest as cli_ingest
 from computer_history.sources import HealthFile, runner
 from computer_history.stable import (
@@ -19,7 +20,7 @@ from computer_history.stable import (
     stable_layout,
     version_name,
 )
-from computer_history.store import DATABASE_NAME
+from computer_history.store import DATABASE_NAME, Profile
 
 COMMIT = "b" * 40
 INSTALL = "Stable install:"
@@ -127,4 +128,4 @@ def test_status_asks_launchd_nothing_without_a_live_folder_or_plists(
 
     run(checkout, "status", "--db-path", str(db_path), *UNREACHABLE_AW, host=host)
 
-    assert host.calls == []
+    assert host.calls == [("keychain_password", API_KEY_SERVICES[Profile.DEV])]

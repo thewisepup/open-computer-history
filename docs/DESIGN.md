@@ -644,8 +644,8 @@ in the live folder and starts the backend at login from it:
 ~/Library/Logs/computer-history-dev/computer-history.jsonl   # dev runs log here, apart from stable
 ```
 
-- **One at a time:** `install`, `uninstall`, `update`, `rollback` and a stable
-  `restore` hold an exclusive `flock` on the live folder itself while they
+- **One at a time:** `install`, `uninstall`, `update`, `rollback`,
+  `install-agent` and a stable `restore` hold an exclusive `flock` on the live folder itself while they
   run; a second one exits 1 at once, saying another is running.
 
 - **Release gate:** `stable/gate.py`'s `RELEASE_GATE` names the checks a
@@ -662,7 +662,9 @@ in the live folder and starts the backend at login from it:
   commits. Every unmet condition is listed with its fix; GitHub out of reach
   refuses; `--force` passes and lists what it skipped. It reads git (through
   the host adapter's `git_state`), GitHub and the `current` pointer, nothing
-  else.
+  else. After the build the script runs `computer-history install-agent` on
+  the built app, which puts it in place through the host adapter's
+  `install_agent`, the call `update` swaps the agent with.
 - **Install** with no current version builds the newest passing commit with
   `uv` (`uv venv`, `uv pip install git+...@<commit>`, a smoke run of
   `computer-history --help`, `uv pip freeze`), writes the marker last and
@@ -673,9 +675,7 @@ in the live folder and starts the backend at login from it:
   changes. With a current version it skips GitHub and uv and only repairs:
   the PATH link, the
   backend plist (reloaded: boot out, wait until launchd lets go of it, then
-  bootstrap, retried while launchd answers busy), and the stopgap
-  `io.github.thewisepup.computer-history.backend` job, booted out and its plist
-  deleted before the backend loads, so two backends never ingest at once.
+  bootstrap, retried while launchd answers busy).
 - **Backend LaunchAgent:** `current/venv/bin/computer-history ingest --watch`,
   `RunAtLoad`, `KeepAlive`, `ThrottleInterval` 30s. Through `current`, a
   pointer switch plus a restart moves it to another version.
@@ -812,8 +812,8 @@ in the live folder and starts the backend at login from it:
   `~/Applications/ComputerHistoryAgent.app`: the old app's `uninstall` (a
   failure raises `AgentNotUnregistered` and leaves everything as it was),
   `ditto`, `install` (its time returned as the swap time), then up to three tries of waiting for launchd to show it running,
-  each retry a `launchctl kickstart`, `uninstall` and `install` as
-  `scripts/install.sh` does), ActivityWatch's app
+  each retry a logged `launchctl kickstart`, `uninstall` and `install`;
+  `scripts/install.sh` reaches it through `install-agent`), ActivityWatch's app
   (`pgrep -x -U <uid> aw-qt`, and the same `open` the login agent runs) and
   user notifications. Nothing else in the install or the watchdog reaches
   macOS or the network.

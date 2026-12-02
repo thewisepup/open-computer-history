@@ -212,19 +212,14 @@ def _print_launch_agents(statuses: list[AgentStatus] | None, error: str | None) 
         return
     width = max(len(status.name) for status in statuses)
     for status in statuses:
-        if not status.shown:
-            continue
         print(f"  {status.name:<{width}}  {_job(status)}  {status.label}")
-        if status.lingering:
-            print(f"  warning: the {status.name} still runs; `computer-history install` retires it")
 
 
 def _job(status: AgentStatus) -> str:
     state = status.state
     if state is None or not state.loaded:
         return "installed, not loaded" if status.installed else "not installed"
-    shown = "loaded, not running" if state.pid is None else f"loaded, running (pid {state.pid})"
-    return shown if status.installed else f"{shown}, plist deleted"
+    return "loaded, not running" if state.pid is None else f"loaded, running (pid {state.pid})"
 
 
 def _print_backups(kept: BackupInventory, overdue: bool, now: datetime) -> None:

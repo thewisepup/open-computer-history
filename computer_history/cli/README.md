@@ -68,10 +68,10 @@ computer-history uninstall           # LaunchAgents, versions and the link; neve
 `install` builds the newest `main` commit that passed the release gate
 (`RELEASE_GATE` in `computer_history/stable/gate.py`) into
 `versions/<short commit>/`, points `current` at it, links
-`~/.local/bin/computer-history`, removes the stopgap backend LaunchAgent and
+`~/.local/bin/computer-history` and
 loads the backend, daily backup, watchdog and ActivityWatch LaunchAgents. Run
 again with a current version, it skips GitHub and `uv` and only repairs the
-link, the plists and the stopgap. Real output through the CLI with the test
+link and the plists. Real output through the CLI with the test
 suite's fake host adapter, in a temporary home (live folder shortened to
 `.../ComputerHistory`):
 
@@ -83,7 +83,6 @@ Release gate: lint, unit, data, poc, secrets, macos-capture-agent-tests, macos-c
 Installed version 572c48b (commit 572c48b111111111111111111111111111111111)
   current       .../ComputerHistory/current -> .../ComputerHistory/versions/572c48b
   PATH link     ~/.local/bin/computer-history -> .../ComputerHistory/current/venv/bin/computer-history
-  stopgap       io.github.thewisepup.computer-history.backend booted out and removed
   LaunchAgent   io.github.thewisepup.computer-history.ingest loaded: computer-history ingest --watch, restarted by launchd at most every 30s
   LaunchAgent   io.github.thewisepup.computer-history.backup loaded: computer-history backup, daily at 03:00 and at login
   LaunchAgent   io.github.thewisepup.computer-history.watchdog loaded: computer-history watchdog, every 60s
@@ -185,7 +184,7 @@ previous version opens, it refuses (illustrative):
 rollback failed: the database is at schema v6, newer than version 572c48b can open (v5); put its pre-update backup back first with `computer-history restore .../backups/pre-update/history-2026-11-20T191952-572c48b.db`, then roll back (nothing was changed)
 ```
 
-`install`, `uninstall`, `update`, `rollback` and a stable `restore` take turns
+`install`, `uninstall`, `update`, `rollback`, `install-agent` and a stable `restore` take turns
 on one lock on the live folder; a second one exits 1 at once (`update refused:
 another install, uninstall, update, rollback or restore is using
 .../ComputerHistory; run it again once that one has finished`).
@@ -225,6 +224,32 @@ Agent install refused: 3 unmet conditions for HEAD 572c48b (pass --force to inst
 
 With every condition met it prints `Agent install allowed: every condition
 holds for HEAD 572c48b` and exits 0.
+
+## install-agent — putting the hand-built capture agent in place
+
+```bash
+.venv/bin/computer-history install-agent capture-agent/.build/ComputerHistoryAgent.app
+```
+
+The capture agent's install script runs this once the guard allows it and the
+build is done. It is the same host adapter call `update` swaps the agent with:
+it unregisters the installed agent, copies the build to
+`~/Applications/ComputerHistoryAgent.app`, registers it and waits for launchd
+to show it running. An agent that does not start is kickstarted, unregistered
+and registered again a few times, each retry logged as a warning with the
+kickstart's error. It holds the install lock, so it never runs beside an
+`update`. Illustrative output:
+
+```
+$ .venv/bin/computer-history install-agent capture-agent/.build/ComputerHistoryAgent.app
+Profile dev (branch main at 572c48b), stable install .../ComputerHistory
+Running from ~/Applications/ComputerHistoryAgent.app
+```
+
+An agent that never starts exits 1 with `install-agent failed: the capture
+agent is registered but did not start (check: launchctl print
+gui/501/io.github.thewisepup.computer-history.agent)`. Passing the installed
+app itself is refused before anything changes.
 
 ## backup and restore — the daily backup and putting one back
 
@@ -420,11 +445,11 @@ Stable install:
   last update   updated 1f2e3d4 -> 572c48b, 2026-11-20 17:22 (2h 5m ago)
 
 Stable install's LaunchAgents:
-  backend          loaded, running (pid 4242)  io.github.thewisepup.computer-history.ingest
-  backup           loaded, not running  io.github.thewisepup.computer-history.backup
-  watchdog         loaded, not running  io.github.thewisepup.computer-history.watchdog
-  activitywatch    loaded, not running  io.github.thewisepup.computer-history.activitywatch
-  capture agent    loaded, running (pid 812)  io.github.thewisepup.computer-history.agent
+  backend        loaded, running (pid 4242)  io.github.thewisepup.computer-history.ingest
+  backup         loaded, not running  io.github.thewisepup.computer-history.backup
+  watchdog       loaded, not running  io.github.thewisepup.computer-history.watchdog
+  activitywatch  loaded, not running  io.github.thewisepup.computer-history.activitywatch
+  capture agent  loaded, running (pid 812)  io.github.thewisepup.computer-history.agent
 
 Stable watchdog:
   last run       2026-11-20 19:27 (30s ago)

@@ -83,9 +83,8 @@ class Host(Protocol):
         ...
 
     def install_agent(self, app: Path, fixed: Path) -> datetime:
-        """Replace the app at the agent's fixed path and register it, returning when it was
-        registered.
-        """
+        """Put an app over the agent's fixed path, register it and wait for it to run, registering
+        it again up to twice. Returns when it was first registered."""
         ...
 
     def job(self, label: str) -> JobState: ...

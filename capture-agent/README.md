@@ -41,7 +41,9 @@ commit, and the stable backend is at that commit or newer; it lists every
 unmet condition with its fix, and a refusal stops the script before the build
 or the old agent's unregistering. `scripts/install.sh --force` installs anyway
 and lists what it skipped. The conditions are in
-`computer_history/cli/README.md` under check-agent-install.
+`computer_history/cli/README.md` under check-agent-install. After the build it
+hands the app to `computer-history install-agent` (same README, install-agent),
+which puts it in place and starts it the way `update` does.
 
 With Xcode installed, plain `swift test` works too. Under Command Line Tools
 alone it cannot find the `Testing` module, so use `scripts/test.sh`. CI runs

@@ -278,10 +278,8 @@ def _launch_agents(statuses: list[AgentStatus] | None, error: str | None) -> JSO
                 "installed": status.installed,
                 "loaded": status.loaded,
                 "pid": None if status.state is None else status.state.pid,
-                "lingering": status.lingering,
             }
             for status in statuses
-            if status.shown
         ]
     return {"error": error, "agents": agents}
 

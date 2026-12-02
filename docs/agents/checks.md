@@ -43,23 +43,24 @@ certificate, so it stays a step you run by hand.
 
 `.github/workflows/door.yml` runs one job, `door`, on every pull request
 event that can change its answer: opened, pushed to, reopened, edited, and a
-label added or removed. It holds a one-way pull request for Brandon
-(`docs/agents/merge-risk.md`):
+label added or removed. What it holds and why is in
+`docs/agents/merge-risk.md`; this is how it runs:
 
-- It checks out the base branch and fetches the pull request's head as data
-  only, then runs the base branch's `scripts/merge-risk judge`, so both the
-  rules and the script that applies them come from `main`. Until the script
-  first reaches `main`, it runs the pull request's copy.
-- When a rule matches, it adds the `door:one-way` label, creating it and
-  `one-way-ok` when they don't exist yet. It never removes a label.
-- `merge-risk gate` then fails the job while the pull request carries
-  `door:one-way` without `one-way-ok`, or its Risk section is missing or
-  says None. Adding `one-way-ok` reruns it.
-
-Its token reads the repository and writes pull requests, nothing more. It runs in its own
-workflow, so a label or a description edit doesn't rerun or cancel CI. A
-label the job adds itself starts no new run, since GitHub doesn't run
-workflows for its own token's events.
+- It triggers on `pull_request_target`, so GitHub runs `main`'s copy of the
+  workflow, never the pull request's. It checks out `main` and fetches the
+  pull request's head as data only: no code from the pull request runs.
+- It runs `main`'s `scripts/merge-risk`: `judge`, then `record` or
+  `approved` for the `one-way-ok` fingerprint, then `gate`, whose exit code
+  is the check's result.
+- It adds labels, removes only `one-way-ok`, and comments, through a token
+  that reads the repository and writes pull requests, nothing more.
+- Runs for one pull request queue rather than cancel each other, in two
+  groups: the run that records `one-way-ok` and every other run, so a later
+  event can't drop a waiting record run. It runs in its own workflow, so a label or a description edit doesn't rerun or cancel
+  CI, and a label the job adds itself starts no new run, since GitHub doesn't
+  run workflows for its own token's events.
+- A change to `door.yml` or the script takes effect only once it is on
+  `main`.
 
 ## Merge conflicts
 

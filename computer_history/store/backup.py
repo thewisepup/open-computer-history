@@ -11,7 +11,12 @@ from pathlib import Path
 
 from computer_history.failures import LIBRARY_FAILURES, CommandFailed, named
 from computer_history.store import db
-from computer_history.store.paths import SHARED_MEMORY_SUFFIX, existing_database_files, sidecars
+from computer_history.store.paths import (
+    SHARED_MEMORY_SUFFIX,
+    existing_database_files,
+    is_present,
+    sidecars,
+)
 
 PARTIAL_SUFFIX = ".partial"
 REPLACED_SUFFIX = ".replaced"
@@ -84,7 +89,7 @@ def restore_database(source: Path, target: Path, aside: Path) -> RestoredCopy:
         raise DatabaseExists(f"{aside.parent} already holds {aside.name}")
     with _held(target, fold_wal=True):
         pass
-    if target.exists() or target.is_symlink():
+    if is_present(target):
         aside.parent.mkdir(parents=True, exist_ok=True)
     with _partial_beside(target) as partial:
         schema = _copy(source, partial)
@@ -95,14 +100,15 @@ def restore_database(source: Path, target: Path, aside: Path) -> RestoredCopy:
 
 def _replace_keeping(partial: Path, target: Path, aside: Path) -> bool:
     with _held(target):
-        present = target.exists() or target.is_symlink()
+        present = is_present(target)
         moved: list[tuple[Path, Path]] = []
         linked = False
         try:
             if present:
-                aside.parent.mkdir(parents=True, exist_ok=True)
+                os.link(target, aside, follow_symlinks=False)
+                linked = True
             for journal, aside_journal in zip(sidecars(target), sidecars(aside), strict=True):
-                if not (journal.exists() or journal.is_symlink()):
+                if not is_present(journal):
                     continue
                 if present and not journal.name.endswith(SHARED_MEMORY_SUFFIX):
                     journal.rename(aside_journal)
@@ -112,14 +118,12 @@ def _replace_keeping(partial: Path, target: Path, aside: Path) -> bool:
             if not present:
                 _link_in(partial, target)
                 return False
-            os.link(target, aside, follow_symlinks=False)
-            linked = True
             os.replace(partial, target)
         except BaseException:
-            if linked:
-                aside.unlink(missing_ok=True)
             for path, to in reversed(moved):
                 to.rename(path)
+            if linked:
+                aside.unlink(missing_ok=True)
             raise
     return True
 
@@ -212,16 +216,16 @@ def _link_in(partial: Path, target: Path) -> None:
 
 
 def _swap_in(partial: Path, target: Path) -> None:
-    for leftover in target.parent.glob(f".{target.name}.*{REPLACED_SUFFIX}"):
-        shutil.rmtree(leftover, ignore_errors=True)
     with _held(target):
+        for leftover in target.parent.glob(f".{target.name}.*{REPLACED_SUFFIX}"):
+            shutil.rmtree(leftover, ignore_errors=True)
         aside = Path(
             tempfile.mkdtemp(prefix=f".{target.name}.", suffix=REPLACED_SUFFIX, dir=target.parent)
         )
         moved: list[Path] = []
         try:
             for path in sidecars(target):
-                if path.exists() or path.is_symlink():
+                if is_present(path):
                     path.rename(aside / path.name)
                     moved.append(path)
             os.replace(partial, target)

@@ -130,14 +130,17 @@ def set_aside_fallen_back(layout: Layout, version: Path, restored: Path) -> Path
     fell_back_from = _note(layout, version)
     note.unlink(missing_ok=True)
     swap_directory(staged, app, keep=kept)
+    built_from = _note(layout, restored)
+    if built_from is not None:
+        note.write_text(f"{built_from}\n", encoding="utf-8")
+    if not kept.is_dir():
+        kept_note.unlink(missing_ok=True)
+        raise FileNotFoundError(f"{kept} is missing after the swap")
     if fell_back_from is None:
         kept_note.unlink(missing_ok=True)
     else:
         line = f"{fell_back_from}\n"
         replace_atomically(kept_note, lambda path: path.write_text(line, encoding="utf-8"))
-    built_from = _note(layout, restored)
-    if built_from is not None:
-        note.write_text(f"{built_from}\n", encoding="utf-8")
     return kept
 
 

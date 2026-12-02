@@ -78,20 +78,20 @@ def swap_directory(staged: Path, target: Path, *, keep: Path | None = None) -> N
     The old one passes through a fixed aside, so the next call repairs a crash between renames.
     """
     old = target.with_name(f".{target.name}.old")
-    if _present(old):
-        if _present(target):
+    if is_present(old):
+        if is_present(target):
             _remove(old)
         else:
             old.rename(target)
-    if _present(target):
+    if is_present(target):
         target.rename(old)
     try:
         staged.rename(target)
     except BaseException:
-        if _present(old) and not _present(target):
+        if is_present(old) and not is_present(target):
             old.rename(target)
         raise
-    if not _present(old):
+    if not is_present(old):
         return
     with contextlib.suppress(OSError):
         if keep is None:
@@ -101,7 +101,7 @@ def swap_directory(staged: Path, target: Path, *, keep: Path | None = None) -> N
             old.rename(keep)
 
 
-def _present(path: Path) -> bool:
+def is_present(path: Path) -> bool:
     return path.exists() or path.is_symlink()
 
 

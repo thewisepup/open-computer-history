@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import plistlib
 import sqlite3
-from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -11,6 +10,7 @@ import pytest
 from cli_output import STATUS, RunCli, section
 from db_states import damaged, integrity, left_with_a_wal, stored_ids, writer
 from fake_host import FakeHost, gate_runs, installed_package
+from fault_injection import Killed, faults
 
 from computer_history.cli import formatting as cli_formatting
 from computer_history.cli.formatting import human_size, when
@@ -526,27 +526,7 @@ def test_a_wrong_restore_is_undone_by_restoring_the_database_it_set_aside(
     assert out[1] == f"Restored {wrong} into {live / DATABASE_NAME}"
 
 
-class _Killed(BaseException):
-    pass
-
-
-def killed_from(monkeypatch: pytest.MonkeyPatch, step: int) -> None:
-    """From the given filesystem call on, every one dies before it touches the disk."""
-    count = [0]
-
-    def counted(real: Callable[..., object]) -> Callable[..., object]:
-        def call(*args: object, **kwargs: object) -> object:
-            count[0] += 1
-            if count[0] > step:
-                raise _Killed
-            return real(*args, **kwargs)
-
-        return call
-
-    monkeypatch.setattr(Path, "rename", counted(Path.rename))
-    monkeypatch.setattr(Path, "unlink", counted(Path.unlink))
-    monkeypatch.setattr(os, "link", counted(os.link))
-    monkeypatch.setattr(os, "replace", counted(os.replace))
+RESTORE_CALLS = ((Path, "rename"), (Path, "unlink"), (os, "link"), (os, "replace"))
 
 
 def test_a_restore_killed_at_any_step_leaves_a_whole_database_at_the_target(
@@ -561,12 +541,11 @@ def test_a_restore_killed_at_any_step_leaves_a_whole_database_at_the_target(
             pass
         backup_database(folder / "scratch" / DATABASE_NAME, source)
         left_with_a_wal(target, folder, "kept in the backup", "after the backup")
-        with pytest.MonkeyPatch.context() as patch:
-            killed_from(patch, step)
+        with faults(RESTORE_CALLS, "crash", step):
             try:
                 restore_database(source, target, aside)
                 finished = True
-            except _Killed:
+            except Killed:
                 pass
 
         assert integrity(target) == ["ok"], step
@@ -576,7 +555,10 @@ def test_a_restore_killed_at_any_step_leaves_a_whole_database_at_the_target(
         ), step
         if finished:
             assert stored_ids(target) == ["kept in the backup"]
-            assert stored_ids(aside) == ["after the backup", "kept in the backup"]
+        if aside.exists():
+            assert stored_ids(aside) == ["after the backup", "kept in the backup"], step
+        else:
+            assert not finished
         step += 1
     assert step > 2
 

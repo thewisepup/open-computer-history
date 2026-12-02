@@ -3,11 +3,9 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
 from pathlib import Path
 
-import pytest
+from fault_injection import Fault, Killed, faults
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -15,10 +13,6 @@ from computer_history.store import swap_directory
 
 Tree = tuple[str, object] | None
 MAX_STEP = 6
-
-
-class _Killed(BaseException):
-    pass
 
 
 def snapshot(path: Path) -> Tree:
@@ -46,34 +40,7 @@ def place(path: Path, kind: str, label: str) -> None:
         path.symlink_to(f"elsewhere-{label}")
 
 
-@contextmanager
-def faults(kind: str, step: int) -> Iterator[None]:
-    """Count the filesystem calls swap_directory makes, failing or dying from the given one."""
-    count = [0]
-    failed = [False]
-
-    def counted(real: Callable[..., object]) -> Callable[..., object]:
-        def call(*args: object, **kwargs: object) -> object:
-            current = count[0]
-            count[0] += 1
-            if kind == "crash" and current >= step:
-                raise _Killed
-            if kind == "fail" and current == step and not failed[0]:
-                failed[0] = True
-                raise OSError("injected")
-            return real(*args, **kwargs)
-
-        return call
-
-    patch = pytest.MonkeyPatch()
-    patch.setattr(Path, "rename", counted(Path.rename))
-    patch.setattr(Path, "unlink", counted(Path.unlink))
-    patch.setattr(os, "replace", counted(os.replace))
-    patch.setattr(shutil, "rmtree", counted(shutil.rmtree))
-    try:
-        yield
-    finally:
-        patch.undo()
+FILESYSTEM_CALLS = ((Path, "rename"), (Path, "unlink"), (os, "replace"), (shutil, "rmtree"))
 
 
 @given(
@@ -84,7 +51,7 @@ def faults(kind: str, step: int) -> Iterator[None]:
     step=st.integers(0, MAX_STEP),
 )
 def test_a_failed_or_killed_swap_leaves_a_whole_tree_and_the_next_one_repairs_it(
-    target_kind: str, keep_kind: str, leftover: bool, fault: str, step: int
+    target_kind: str, keep_kind: str, leftover: bool, fault: Fault, step: int
 ) -> None:
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
@@ -104,10 +71,10 @@ def test_a_failed_or_killed_swap_leaves_a_whole_tree_and_the_next_one_repairs_it
         earlier = {snapshot(keep) if keep is not None else None, old}
 
         raised = None
-        with faults(fault, step):
+        with faults(FILESYSTEM_CALLS, fault, step):
             try:
                 swap_directory(staged, target, keep=keep)
-            except (OSError, _Killed) as exc:
+            except (OSError, Killed) as exc:
                 raised = exc
 
         if fault == "fail":

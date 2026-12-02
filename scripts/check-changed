@@ -388,7 +388,7 @@ def print_plan(paths: list[str], label: str, plan: Plan, ci: ModuleType, linted:
 def run_steps(plan: Plan, linted: list[str], py: str) -> int:
     steps: list[tuple[str, list[str] | None]] = []
     targets = [UNIT] if plan.everything else sorted(plan.tests)
-    steps.append(("pytest", [py, "-m", "pytest", "-q", "-n", "4", *targets] if targets else None))
+    steps.append(("pytest", [py, "-m", "pytest", "-q", "-n", "auto", *targets] if targets else None))
     lint = bool(linted)
     steps.append(("ruff check", [py, "-m", "ruff", "check", *linted] if lint else None))
     steps.append(

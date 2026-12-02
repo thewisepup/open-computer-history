@@ -7,13 +7,24 @@
 ## Why you should care
 
 -
-- Review effort: skim | read | careful, because
+- Door: one-way | two-way (<trigger or why>) · Blast: low | medium | high (<who it hits>)
 
 ## Call-outs
 
 - [Action]
 - [Choice]
 - [Gap]
+
+## Risk
+
+<!-- A two-way door may replace this list with "None: two-way door". -->
+- Why you're reading this:
+- What could go wrong:
+- Why we think it won't:
+- Not proven:
+- How you'd notice:
+- How to undo:
+- Merge-conflict resolution:
 
 ## Testing
 

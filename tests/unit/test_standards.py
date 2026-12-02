@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import functools
 import io
 import re
 import tokenize
@@ -348,6 +349,21 @@ def test_the_pull_request_template_has_every_section_of_the_shape() -> None:
     )
 
 
+def test_the_pull_request_template_has_the_door_line_and_risk_items_of_the_shape() -> None:
+    doc = PR_DOC.read_text(encoding="utf-8")
+    template = PR_TEMPLATE.read_text(encoding="utf-8")
+    door = re.search(r"`(Door: [^`]+)`", doc)
+    risk = doc[doc.index("**Risk**") : doc.index("**Testing**")]
+    items = re.findall(r"^\s+- \*\*(.+?)\*\*:", risk, re.MULTILINE)
+
+    assert door is not None
+    assert f"- {door.group(1)}\n" in template, "copy the doc's Door line into the PR template"
+    assert items
+    assert [i for i in items if f"- {i}:\n" not in template] == [], (
+        "add these Risk items to the PR template"
+    )
+
+
 TEST_FOLDERS = ("unit", "data", "e2e")
 
 
@@ -578,3 +594,205 @@ def test_every_real_clock_exemption_is_still_needed() -> None:
         for owner, _, _ in _real_clock_uses(_tree(path))
     }
     assert sorted(set(NEEDS_THE_REAL_CLOCK) - used) == []
+
+
+ACTIVITYWATCH = sorted((PACKAGE / "sources" / "activitywatch").rglob("*.py"))
+WRITE_VERBS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _keyword(call: ast.Call, name: str) -> ast.expr | None:
+    return next((keyword.value for keyword in call.keywords if keyword.arg == name), None)
+
+
+@pytest.mark.parametrize("path", ACTIVITYWATCH, ids=_ids(ACTIVITYWATCH))
+def test_activitywatch_is_only_read(path: Path) -> None:
+    bad = []
+    for node in ast.walk(_tree(path)):
+        if isinstance(node, ast.Constant) and node.value in WRITE_VERBS:
+            bad.append(f"{_rel(path)}:{node.lineno}: {node.value}")
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+            continue
+        method = _keyword(node, "method")
+        if node.func.id == "Request" and not (
+            isinstance(method, ast.Constant) and method.value == "GET"
+        ):
+            bad.append(f"{_rel(path)}:{node.lineno}: Request() without method='GET'")
+        if node.func.id == "urlopen" and (len(node.args) > 1 or _keyword(node, "data")):
+            bad.append(f"{_rel(path)}:{node.lineno}: urlopen() with a body")
+    assert not bad, f"AGENTS.md 'Read-only toward ActivityWatch': send only GET requests: {bad}"
+
+
+URL_HOST = re.compile(r"\b[a-z][a-z0-9+.-]*://([^/:?#\s{}]+)", re.IGNORECASE)
+ANY_ADDRESS = "0.0.0.0"
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost"}
+OUTBOUND_HOSTS = {
+    ("computer_history/host/live.py", "api.github.com"): "update reads the release gate's checks",
+    ("computer_history/host/live.py", "github.com"): "install and update pip-install from it",
+}
+
+
+def _named_hosts(tree: ast.Module) -> set[tuple[int, str]]:
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            hosts = URL_HOST.findall(node.value) + [ANY_ADDRESS] * (ANY_ADDRESS in node.value)
+            found |= {(node.lineno, host) for host in hosts if host not in LOOPBACK_HOSTS}
+    return found
+
+
+@pytest.mark.parametrize("path", SOURCES, ids=_ids(SOURCES))
+def test_only_loopback_addresses_are_named(path: Path) -> None:
+    hosts = _named_hosts(_tree(path))
+    exempt = {host for file, host in OUTBOUND_HOSTS if file == _rel(path)}
+    bad = sorted(f"{_rel(path)}:{line}: {host}" for line, host in hosts if host not in exempt)
+    assert not bad, (
+        "AGENTS.md 'Everything binds to loopback': use 127.0.0.1, or add an outbound call"
+        f" to OUTBOUND_HOSTS with the reason: {bad}"
+    )
+    stale = sorted(exempt - {host for _, host in hosts})
+    assert not stale, f"{_rel(path)}: remove these from OUTBOUND_HOSTS: {stale}"
+
+
+HOST_ADAPTER = PACKAGE / "host"
+OUTSIDE_THE_HOST_ADAPTER = [path for path in SOURCES if not path.is_relative_to(HOST_ADAPTER)]
+PROCESS_STARTERS = ("subprocess", "os.system", "os.popen", "os.exec", "os.spawn", "os.posix_spawn")
+
+
+def _process_starts(tree: ast.Module) -> list[tuple[int, str]]:
+    names = _imported_names(tree)
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            used = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            used = [f"{node.module}.{alias.name}" for alias in node.names]
+        elif isinstance(node, ast.Attribute):
+            used = [_qualified(node, names) or ""]
+        else:
+            continue
+        found += [(node.lineno, name) for name in used if name.startswith(PROCESS_STARTERS)]
+    return found
+
+
+@pytest.mark.parametrize("path", OUTSIDE_THE_HOST_ADAPTER, ids=_ids(OUTSIDE_THE_HOST_ADAPTER))
+def test_only_the_host_adapter_starts_processes(path: Path) -> None:
+    bad = [f"{_rel(path)}:{line}: {name}" for line, name in _process_starts(_tree(path))]
+    assert not bad, f"A15: start processes through the Host in computer_history/host: {bad}"
+
+
+CLI = PACKAGE / "cli"
+CLI_README = CLI / "README.md"
+
+
+def _subcommands(function: ast.FunctionDef) -> list[tuple[str, int]]:
+    return [
+        (str(call.args[0].value), call.lineno)
+        for call in ast.walk(function)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Attribute)
+        and call.func.attr == "add_parser"
+        and call.args
+        and isinstance(call.args[0], ast.Constant)
+    ]
+
+
+def _cli_commands() -> dict[str, str]:
+    """Each command, or each subcommand of one that has them, with the line defining it."""
+    trees = {path: _tree(path) for path in sorted(CLI.glob("*.py"))}
+    functions = {
+        node.name: (path, node)
+        for path, tree in trees.items()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef)
+    }
+    commands: dict[str, str] = {}
+    for path, tree in trees.items():
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "Command"
+                and isinstance(node.args[0], ast.Constant)
+            ):
+                continue
+            name = str(node.args[0].value)
+            arguments = node.args[3] if len(node.args) > 3 else None
+            if isinstance(arguments, ast.Name) and arguments.id in functions:
+                owner, function = functions[arguments.id]
+                subcommands = {
+                    f"{name} {sub}": f"{_rel(owner)}:{line}" for sub, line in _subcommands(function)
+                }
+                if subcommands:
+                    commands.update(subcommands)
+                    continue
+            commands[name] = f"{_rel(path)}:{node.lineno}"
+    return commands
+
+
+def test_every_command_has_one_readme_section() -> None:
+    from computer_history.cli import COMMANDS
+
+    commands = _cli_commands()
+    readme = CLI_README.read_text(encoding="utf-8")
+    headings = re.findall(r"^## (.+?)(?: — .*)?$", readme, re.MULTILINE)
+    named = [name for heading in headings for name in re.split(r", | and ", heading)]
+
+    assert {name.partition(" ")[0] for name in commands} == set(COMMANDS)
+    bad = [
+        f"{where}: {name!r} has {named.count(name)} sections"
+        for name, where in sorted(commands.items())
+        if named.count(name) != 1
+    ]
+    assert not bad, f"H9: give each command one '## <command>' section in {_rel(CLI_README)}: {bad}"
+
+
+PACKAGE_INITS = sorted(PACKAGE.rglob("__init__.py"))
+
+
+def _used_names(path: Path) -> set[str]:
+    """Names this file imports, or reads as an attribute of a module it imports."""
+    tree = _tree(path)
+    modules = set(_imported_names(tree))
+    used = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            used |= {alias.name for alias in node.names}
+        elif (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id in modules
+        ):
+            used.add(node.attr)
+    return used
+
+
+def _exports(init: Path) -> list[ast.Constant]:
+    return [
+        element
+        for node in _tree(init).body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "__all__" for target in node.targets)
+        and isinstance(node.value, ast.List | ast.Tuple)
+        for element in node.value.elts
+        if isinstance(element, ast.Constant)
+    ]
+
+
+EXPORTING_PACKAGES = [init for init in PACKAGE_INITS if _exports(init)]
+
+
+@functools.cache
+def _used_outside_package_inits() -> frozenset[str]:
+    return frozenset(
+        name for path in COMMENTED if path not in PACKAGE_INITS for name in _used_names(path)
+    )
+
+
+@pytest.mark.parametrize("init", EXPORTING_PACKAGES, ids=_ids(EXPORTING_PACKAGES))
+def test_every_exported_name_is_used_outside_its_module(init: Path) -> None:
+    bad = [
+        f"{_rel(init)}:{element.lineno}: {element.value}"
+        for element in _exports(init)
+        if element.value not in _used_outside_package_inits()
+    ]
+    assert not bad, f"S11: drop these from __all__, nothing outside their module uses them: {bad}"

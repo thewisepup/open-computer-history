@@ -1,14 +1,14 @@
 # Pull requests
 
 Every pull request description follows this shape. The reader skims the top
-four sections to decide how hard to look and flag anything wrong, then opens
+five sections to decide how hard to look and flag anything wrong, then opens
 the collapsed sections for detail. Write in plain bullets for a reviewer who
 has not seen the work.
 
 ## Writing rules
 
 - Bullets, one idea each, one or two lines long. No paragraphs.
-- The top four sections use plain words. Leave out function names, internal
+- The top five sections use plain words. Leave out function names, internal
   terms, milestone and ticket numbers. If a sentence only makes sense to
   someone who read the code, rewrite it or move it into the Walkthrough.
 - Say each thing once and in one place.
@@ -26,8 +26,12 @@ has not seen the work.
    - schema or storage change: the effect on performance and on features;
    - fix: what was broken and who it hit.
 
-   End with one line, `Review effort: skim | read | careful`, and the reason
-   (for example, "careful: touches live data").
+   End with one line,
+   `Door: one-way | two-way (<trigger or why>) · Blast: low | medium | high (<who it hits>)`.
+   The door says who merges and the blast says what breaks if it is wrong,
+   both as `docs/agents/merge-risk.md` defines them (for example,
+   "Door: one-way (trigger 2, spool handoff) · Blast: high (capture could
+   lose records)").
 3. **Call-outs**: one sentence per item, each tagged:
    - `[Action]` something you must do (merge order, a new dependency, steps
      after merging), in one line; the steps themselves go in Try it yourself;
@@ -37,7 +41,24 @@ has not seen the work.
 
    Write "None" when there are none. No rationale paragraphs: if the reason
    takes more than a clause, it goes in the Walkthrough.
-4. **Testing**: what was run and the verdict, in 2 to 4 bullets. For example,
+4. **Risk**: what Brandon needs to judge a merge without reading the code.
+   A two-way door may say "None: two-way door". A one-way door fills in every
+   item, in plain words:
+   - **Why you're reading this**: the trigger, from `docs/agents/merge-risk.md`;
+   - **What could go wrong**: the concrete failure, and who it hits;
+   - **Why we think it won't**: only claims a test or command backs, run for
+     this change, with its output in Testing;
+   - **Not proven**: the `[Gap]`s, or "None";
+   - **How you'd notice**: the symptom, and where it shows (`status`, a
+     notification, CI);
+   - **How to undo**: the revert and anything it leaves behind (a migrated
+     database, a reinstalled agent);
+   - **Merge-conflict resolution**: "None", or a plain-words account of each
+     conflict resolved and how, quoting the conflict fixer's comment.
+
+   `door`, the check in `docs/agents/checks.md`, fails a one-way pull request
+   whose Risk section is missing or says None.
+5. **Testing**: what was run and the verdict, in 2 to 4 bullets. For example,
    "CI green (9/9)" or "ran install, update and a forced fallback against an
    isolated run; the fallback restored the backup". Then the evidence,
    collapsed, pasted from real runs and never summarised:
@@ -51,7 +72,7 @@ has not seen the work.
      `![what it shows](https://github.com/thewisepup/open-computer-history/blob/pr-evidence/<pr-number>/<file>.png?raw=true)`;
    - the test that fails without the change;
    - review findings and what was done about each.
-5. **Try it yourself**: what only you can check, as copy-paste steps from the
+6. **Try it yourself**: what only you can check, as copy-paste steps from the
    `pr-checklist` skill. Each step says whether it runs in the dev checkout or
    the stable install, the exact command, what to expect and how long to wait.
    Steps needed after merging (`computer-history update`, reinstalling the
@@ -59,16 +80,16 @@ has not seen the work.
    Anything a command can show is checked by the agent and lands in Testing
    instead. With nothing left for you, write "Nothing to do by hand: all
    checked above."
-6. **Walkthrough**, collapsed, written with the `pr-walkthrough` skill:
+7. **Walkthrough**, collapsed, written with the `pr-walkthrough` skill:
    - **New files**: each file created and why it exists.
    - **Data models**: record formats, tables and types created or changed,
      each with a sample value before and after.
    - **Workflow**: how the code flows end to end, as numbered steps.
    - **Key functions**: the high-level functions and methods added, and what
      each does.
-7. **How to review**, collapsed: the order to read files in, and what is
+8. **How to review**, collapsed: the order to read files in, and what is
    skim-only (fixtures, generated output, renames).
-8. **Notes**: bookkeeping. The milestone or spec, "folds the milestone's
+9. **Notes**: bookkeeping. The milestone or spec, "folds the milestone's
    stack into one PR", `Closes #…`, and follow-ups.
 
 ## Example
@@ -85,12 +106,16 @@ Illustrative, the top of a refactor:
 ## Why you should care
 - There is one place that decides where to resume reading ActivityWatch, so
   the tests exercise exactly what production runs.
-- Review effort: skim. It's a pure refactor and CI covers it.
+- Door: two-way (a pure refactor CI covers) · Blast: medium (wrong answers
+  from the stable install until a revert)
 
 ## Call-outs
 - [Choice] Kept `pull.py` as its own file rather than merging it into a
   ~300-line adapter.
 - [Action] Conflicts with #127 in two export lists: keep #127's names.
+
+## Risk
+- None: two-way door
 ```
 
 ## Keeping the diff reviewable

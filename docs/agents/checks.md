@@ -5,12 +5,12 @@ earliest stage it fits; move it later when it outgrows that stage.
 
 | Stage | Runs | Budget | Holds |
 |---|---|---|---|
-| Pre-commit hook (`.githooks/pre-commit`) | on every commit, on your machine | seconds; nothing enforces it. A slow unit test is made faster; a test that builds a dataset goes in `tests/data/` | gitleaks on the staged changes, ruff check and format, `pytest -n 4 tests/unit`, pyright. Beside it, `.githooks/commit-msg` refuses a ticket or milestone prefix on the subject |
+| Pre-commit hook (`.githooks/pre-commit`) | on every commit, on your machine | seconds; nothing enforces it. A slow unit test is made faster; a test that builds a dataset goes in `tests/data/` | gitleaks on the staged changes, ruff check and format, `pytest -n auto tests/unit` (four workers off CI, capped in `tests/conftest.py`), pyright. It refuses to run while `core.hooksPath` is absolute. Beside it, `.githooks/commit-msg` refuses a ticket or milestone prefix on the subject |
 | Pull request CI (`.github/workflows/ci.yml`) | on every pull request and push to `main` | about 20 min per job | `lint`: ruff check and ruff format --check. `unit`: `pytest -n auto tests/unit`, with its temporary files on tmpfs (`/dev/shm`). `data`: `pytest -n auto --dist worksteal tests/data`, one pytest-xdist worker per core. `poc`: a placeholder that only reports success, since the POC is deleted (see below the table). `secrets`: gitleaks on the history. `typecheck`: pyright (`computer_history` strict, `tests` standard). `changes`: decides which of the others a pull request's diff reaches (see below). `macos-capture-agent-tests`: the Swift tests and a release build of the app bundle, signed ad hoc. `macos-capture-agent-e2e`: the end-to-end check through the real agent |
 
 `main` requires `lint`, `unit`, `data`, `secrets`, `macos-capture-agent-tests` and `macos-capture-agent-e2e` to pass before a merge.
 The branch ruleset still requires `poc` too, and so does the release gate of a stable install from before the POC's deletion: the placeholder stays until the stable install has updated past that commit and the ruleset no longer requires it.
-`typecheck` is required on pull requests too; the release gate leaves it out.
+`typecheck` and `door` are required on pull requests too; the release gate leaves them out.
 Push to `main` reruns pull request CI; there is no separate main-only stage.
 `scripts/check-changed` (AGENTS.md, "Setup and checks") is a helper for
 while you work, not a stage: it gates nothing.
@@ -38,6 +38,28 @@ The Python jobs install with uv (`astral-sh/setup-uv`, no cache: a cold
 install takes about 3s).
 Installing the agent (`install.sh`) needs a login session and your signing
 certificate, so it stays a step you run by hand.
+
+## The merge door
+
+`.github/workflows/door.yml` runs one job, `door`, on every pull request
+event that can change its answer: opened, pushed to, reopened, edited, and a
+label added or removed. It holds a one-way pull request for Brandon
+(`docs/agents/merge-risk.md`):
+
+- It checks out the base branch and fetches the pull request's head as data
+  only, then runs the base branch's `scripts/merge-risk judge`, so both the
+  rules and the script that applies them come from `main`. Until the script
+  first reaches `main`, it runs the pull request's copy.
+- When a rule matches, it adds the `door:one-way` label, creating it and
+  `one-way-ok` when they don't exist yet. It never removes a label.
+- `merge-risk gate` then fails the job while the pull request carries
+  `door:one-way` without `one-way-ok`, or its Risk section is missing or
+  says None. Adding `one-way-ok` reruns it.
+
+Its token reads the repository and writes pull requests, nothing more. It runs in its own
+workflow, so a label or a description edit doesn't rerun or cancel CI. A
+label the job adds itself starts no new run, since GitHub doesn't run
+workflows for its own token's events.
 
 ## Merge conflicts
 

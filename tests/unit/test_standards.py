@@ -118,6 +118,97 @@ def test_comments_are_single_plain_lines(path: Path) -> None:
     )
 
 
+COMMENT_ALLOWLIST = REPO / "tests" / "comment_allowlist.txt"
+PRAGMA = re.compile(
+    r"#\s*(?:noqa\b|pyright:\s*(?:ignore|basic|standard|strict)\b|type:\s*ignore\b"
+    r"|pragma:\s*no\s+(?:cover|branch)\b)"
+)
+VALUE_ENUMERATION = re.compile(r"""(['"])[^'"]*\1(?:\s*\|\s*(['"])[^'"]*\2)+""")
+ENCODING_COOKIE = re.compile(r"#\s*(?:-\*-\s*)?coding[:=]")
+
+
+def _comments(path: Path) -> list[tuple[int, str]]:
+    source = path.read_text(encoding="utf-8")
+    return [
+        (tok.start[0], tok.string)
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline)
+        if tok.type == tokenize.COMMENT
+    ]
+
+
+def _allowed_without_listing(line: int, comment: str) -> bool:
+    return bool(
+        PRAGMA.match(comment)
+        or VALUE_ENUMERATION.search(comment)
+        or (line == 1 and comment.startswith("#!"))
+        or (line <= 2 and ENCODING_COOKIE.match(comment))
+    )
+
+
+def _comment_text(comment: str) -> str:
+    return comment.removeprefix("#").strip()
+
+
+def _allowlist_lines() -> list[str]:
+    return COMMENT_ALLOWLIST.read_text(encoding="utf-8").splitlines()
+
+
+@functools.cache
+def _allowlist() -> frozenset[tuple[str, str]]:
+    return frozenset(
+        (path, text) for path, _, text in (line.partition(": ") for line in _allowlist_lines())
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "comment", "allowed"),
+    [
+        (1, "#!/usr/bin/env python3", True),
+        (2, "#!/usr/bin/env python3", False),
+        (2, "# -*- coding: utf-8 -*-", True),
+        (3, "# coding: utf-8", False),
+        (5, "# noqa: E501", True),
+        (5, "# type: ignore[arg-type]", True),
+        (5, "# pyright: ignore[reportPrivateUsage]", True),
+        (5, "# pragma: no cover", True),
+        (5, "# 'aw-window' | 'aw-afk' | \"aw-web\"", True),
+        (5, "# 'aw-window'", False),
+        (5, "# type: the kind of record", False),
+        (5, "# pragma: keep this", False),
+        (2, "# the decoding: utf-8", False),
+        (5, "# the database is locked", False),
+    ],
+)
+def test_the_comment_check_lets_through_only_pragmas_enumerations_and_file_headers(
+    line: int, comment: str, allowed: bool
+) -> None:
+    assert _allowed_without_listing(line, comment) is allowed
+
+
+@pytest.mark.parametrize("path", COMMENTED, ids=_ids(COMMENTED))
+def test_every_comment_is_a_pragma_an_enumeration_or_allowlisted(path: Path) -> None:
+    unlisted = [
+        f"{_rel(path)}:{line}: {comment}"
+        for line, comment in _comments(path)
+        if not _allowed_without_listing(line, comment)
+        and (_rel(path), _comment_text(comment)) not in _allowlist()
+    ]
+    assert not unlisted, (
+        f"delete these comments, or list them in {COMMENT_ALLOWLIST.name} (C2):\n"
+        + "\n".join(unlisted)
+    )
+
+
+def test_the_comment_allowlist_is_sorted_and_every_entry_still_matches() -> None:
+    lines = _allowlist_lines()
+    assert lines == sorted(set(lines)), f"{COMMENT_ALLOWLIST.name}: sort it and drop duplicates"
+    present = {
+        (_rel(path), _comment_text(comment)) for path in COMMENTED for _, comment in _comments(path)
+    }
+    stale = [f"{path}: {text}" for path, text in sorted(_allowlist() - present)]
+    assert not stale, f"{COMMENT_ALLOWLIST.name}: remove entries no comment matches: {stale}"
+
+
 @pytest.mark.parametrize("path", SOURCES, ids=_ids(SOURCES))
 def test_no_private_names_imported_across_modules(path: Path) -> None:
     private = [

@@ -9,11 +9,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from computer_history.failures import CommandFailed
 from computer_history.store import db
 from computer_history.store.paths import SHARED_MEMORY_SUFFIX, existing_database_files, sidecars
 
 PARTIAL_SUFFIX = ".partial"
 REPLACED_SUFFIX = ".replaced"
+SNAPSHOT_FAILURES = (OSError, ValueError, LookupError, sqlite3.Error, RuntimeError)
 
 
 class DatabaseExists(FileExistsError):
@@ -24,7 +26,11 @@ class DatabaseInUse(RuntimeError):
     pass
 
 
-class IntegrityCheckFailed(RuntimeError):
+class IntegrityCheckFailed(CommandFailed, RuntimeError):
+    pass
+
+
+class SnapshotFailed(CommandFailed):
     pass
 
 
@@ -64,6 +70,20 @@ def backup_database(source: Path, target: Path, *, replace: bool = False) -> Dat
         for path in (partial, *sidecars(partial)):
             path.unlink(missing_ok=True)
     return DatabaseCopy(target, schema, target.stat().st_size)
+
+
+def snapshot_database(source: Path, target: Path, *, replace: bool) -> DatabaseCopy:
+    """Copy the live database into the dev one, raising SnapshotFailed for any failure but a
+    refusal or a failed integrity check.
+    """
+    try:
+        return backup_database(source, target, replace=replace)
+    except (DatabaseExists, DatabaseInUse, IntegrityCheckFailed):
+        raise
+    except FileNotFoundError as exc:
+        raise SnapshotFailed(str(exc)) from exc
+    except SNAPSHOT_FAILURES as exc:
+        raise SnapshotFailed(f"{type(exc).__name__}: {exc}") from exc
 
 
 def restore_database(source: Path, target: Path, aside: Path) -> RestoredCopy:

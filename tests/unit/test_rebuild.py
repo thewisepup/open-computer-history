@@ -24,6 +24,7 @@ from computer_history.sources.activitywatch import (
     ActivityWatch,
 )
 from computer_history.store import (
+    DatabaseBusy,
     RebuildAborted,
     connect,
     rebuild_signals,
@@ -543,7 +544,7 @@ def test_cli_rebuild_logs_a_database_failure_with_its_traceback(
     connect(db_path).close()
 
     def locked(*args: Any, **kwargs: Any) -> None:
-        raise sqlite3.OperationalError("database is locked")
+        raise DatabaseBusy("database is locked")
 
     monkeypatch.setattr(projection, "rebuild_signals", locked)
 

@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import argparse
-import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from computer_history.cli.db import db_busy_hint, store_unavailable
 from computer_history.sources import reproject_signals
-from computer_history.store import Purpose, RebuildAborted, open_store
+from computer_history.store import DatabaseBusy, Purpose, RebuildAborted, open_store
 
 
 def cmd_rebuild_signals(args: argparse.Namespace) -> int:
@@ -39,7 +38,7 @@ def cmd_rebuild_signals(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
             return 1
-        except sqlite3.OperationalError as exc:
+        except DatabaseBusy as exc:
             print(f"rebuild-signals failed, signals unchanged: {exc}", file=sys.stderr)
             print(db_busy_hint(db_path), file=sys.stderr)
             return 1

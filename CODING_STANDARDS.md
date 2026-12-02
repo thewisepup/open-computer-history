@@ -91,9 +91,14 @@ Review findings ratchet into rules:
 - **A10** Folded into A14.
 - **A11** A Bool flag that picks between two counters becomes two methods.
 - **A12** A command's failures reach the CLI as one domain exception the layer
-  below raises (`InstallFailed`, `BackupFailed`, `RestoreFailed`), carrying
-  the message to print; the CLI never catches a tuple of library exceptions
-  (`OSError`, `sqlite3.Error`) itself.
+  below raises, a subclass of `CommandFailed` (`computer_history/failures.py`:
+  `InstallFailed`, `BackupFailed`, `DatabaseBusy`) carrying the message to
+  print and the exit code. `cli/app.py` prints `<command> failed: <message>`
+  for all of them; a handler keeps its own `except` for a domain type only to
+  print something more. The CLI never catches a library exception (`OSError`,
+  `sqlite3.Error`) itself. **[checked]** in part: no `except` in `cli/`
+  outside `app.py` names a builtin or standard-library exception type, beyond
+  the reasoned exemptions in `CATCHES_A_LIBRARY_ERROR`.
 - **A13** A file or link rewritten in place (a state file, a pointer, the PATH
   link) goes through the one atomic-write helper, `replace_atomically` in
   `store/paths.py`, never its own staged write and `os.replace`.

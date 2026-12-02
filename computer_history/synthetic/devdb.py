@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import os
 import shutil
+import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from computer_history.sources.capture_spool import configured_spool_path
 from computer_history.store import (
+    LiveDatabaseRefused,
     Profile,
     configured_db_path,
     default_db_path,
@@ -16,12 +18,13 @@ from computer_history.store import (
     refuse_live,
     sidecars,
 )
-from computer_history.synthetic.build import DATABASE_NAME, MANIFEST_NAME
+from computer_history.synthetic.build import DATABASE_NAME, MANIFEST_NAME, BuildFailed
 from computer_history.synthetic.cache import CachedDataset, cached_dataset, copy_dataset
 from computer_history.synthetic.generate import DatasetInputs
 
 KNOWN_DATABASE_NAMES = (DATABASE_NAME, *(path.name for path in sidecars(Path(DATABASE_NAME))))
 KNOWN_NAMES = (MANIFEST_NAME, *KNOWN_DATABASE_NAMES)
+BUILD_FAILURES = (OSError, ValueError, LookupError, sqlite3.Error, RuntimeError)
 
 
 class OutputNotAFolder(NotADirectoryError):
@@ -55,6 +58,17 @@ def make_dev_database(
     force: bool = False,
 ) -> DevDatabase:
     """Build or reuse the cached dataset and copy its files into the out folder."""
+    try:
+        return _make_dev_database(inputs, out, cache=cache, live=live, force=force)
+    except (LiveDatabaseRefused, OutputExists, OutputNotAFolder):
+        raise
+    except BUILD_FAILURES as exc:
+        raise BuildFailed(f"{type(exc).__name__}: {exc}") from exc
+
+
+def _make_dev_database(
+    inputs: DatasetInputs, out: Path, *, cache: Path, live: Sequence[Path], force: bool
+) -> DevDatabase:
     target = out.expanduser().resolve()
     refuse_live([target], live)
     if target.exists() and not target.is_dir():

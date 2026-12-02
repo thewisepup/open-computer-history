@@ -58,6 +58,7 @@ from computer_history.synthetic.generate import (
     PERSONAS,
     TIERS,
     DatasetInputs,
+    InvalidDatasetInputs,
     generate_timeline,
 )
 from computer_history.synthetic.manifest import (
@@ -85,6 +86,7 @@ __all__ = [
     "ExplainedGap",
     "Fault",
     "FaultKind",
+    "InvalidDatasetInputs",
     "Manifest",
     "OutputExists",
     "OutputNotAFolder",

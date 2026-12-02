@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from computer_history.failures import CommandFailed
 from computer_history.sources import plan_all_backfills, poll, run_backfill
 from computer_history.sources.activitywatch import (
     AFK_STABILITY_MARGIN_SECONDS,
@@ -26,7 +27,7 @@ SETTLE_AFTER = timedelta(seconds=max(STABILITY_MARGIN_SECONDS, AFK_STABILITY_MAR
 MANIFEST_NAME = "manifest.json"
 
 
-class BuildFailed(RuntimeError):
+class BuildFailed(CommandFailed, RuntimeError):
     pass
 
 

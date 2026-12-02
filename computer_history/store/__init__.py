@@ -12,9 +12,9 @@ from computer_history.store.backup import (
     DatabaseCopy,
     DatabaseExists,
     DatabaseInUse,
-    IntegrityCheckFailed,
     backup_database,
     restore_database,
+    snapshot_database,
 )
 from computer_history.store.contents import content_digest
 from computer_history.store.db import (
@@ -62,6 +62,7 @@ from computer_history.store.screenshots import (
     screenshot_totals,
 )
 from computer_history.store.signals import (
+    DatabaseBusy,
     Projector,
     RebuildAborted,
     RebuildResult,
@@ -96,12 +97,12 @@ __all__ = [
     "SHORT_COMMIT_LENGTH",
     "STATUS_WINDOW",
     "VERSIONS_FOLDER_NAME",
+    "DatabaseBusy",
     "DatabaseCopy",
     "DatabaseExists",
     "DatabaseInUse",
     "Gap",
     "InsertResult",
-    "IntegrityCheckFailed",
     "LiveDatabaseRefused",
     "Migration",
     "Observation",
@@ -150,6 +151,7 @@ __all__ = [
     "schema_version",
     "screenshot_totals",
     "sidecars",
+    "snapshot_database",
     "source_summary",
     "spool_hold_path",
     "status_reads",

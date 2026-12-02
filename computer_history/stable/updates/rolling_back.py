@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
+from computer_history.failures import CommandFailed
 from computer_history.host import Host, HostError
 from computer_history.stable.backups import pre_update_backup_of
 from computer_history.stable.capture_agent import InstalledAgent, installed_agent
@@ -21,7 +22,7 @@ from computer_history.stable.versions import (
 from computer_history.store import stored_schema_version
 
 
-class RollbackFailed(Exception):
+class RollbackFailed(CommandFailed):
     pass
 
 

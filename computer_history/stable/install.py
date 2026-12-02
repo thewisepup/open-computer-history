@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from computer_history.failures import CommandFailed
 from computer_history.host import Host, HostError
 from computer_history.stable.gate import GateVerdict, newest_passing, none_passed
 from computer_history.stable.launch_agents import (
@@ -25,7 +26,7 @@ from computer_history.stable.versions import (
 )
 
 
-class InstallFailed(Exception):
+class InstallFailed(CommandFailed):
     pass
 
 

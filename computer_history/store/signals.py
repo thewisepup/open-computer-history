@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Generator, Iterable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from computer_history.failures import CommandFailed
 from computer_history.logs import progress_step
 from computer_history.store.db import transaction
 
@@ -85,6 +87,20 @@ class RebuildAborted(RuntimeError):
         self.unclaimed = unclaimed
 
 
+class DatabaseBusy(CommandFailed, sqlite3.OperationalError):
+    """SQLite refused the rebuild's reads or writes, most often because another process holds
+    the write lock.
+    """
+
+
+@contextmanager
+def _as_database_busy() -> Generator[None]:
+    try:
+        yield
+    except sqlite3.OperationalError as exc:
+        raise DatabaseBusy(str(exc)) from exc
+
+
 def rebuild_signals(
     conn: sqlite3.Connection,
     project: Projector,
@@ -115,7 +131,7 @@ def rebuild_signals(
                 failed_ids=tuple(failed_ids),
             )
 
-    with transaction(conn):
+    with _as_database_busy(), transaction(conn):
         if claimed is not None:
             _refuse_unclaimed(conn, claimed)
         before = conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0]

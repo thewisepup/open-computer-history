@@ -5,31 +5,26 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "computer-history"
 version = "0.1.0"
-description = "Local activity store and ActivityWatch ingest, plus the original HTTP/MCP POC bridge"
+description = "Local activity store and ActivityWatch ingest"
 requires-python = ">=3.11"
-dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "mcp==2.3.0"]
+dependencies = []
 
 [project.optional-dependencies]
-test = ["httpx>=0.27,<1"]
-dev = ["watchfiles>=0.21,<2", "pytest>=8,<10", "pytest-xdist>=3.6,<4", "ruff==0.17.6", "hypothesis>=6.100,<7", "pyright==1.1.414"]
+test = []
+dev = ["pytest>=8,<10", "pytest-xdist>=3.6,<4", "ruff==0.17.6", "hypothesis>=6.100,<7", "pyright==1.1.414"]
 # Installed by scripts/mutate.sh, never with dev: mutmut pulls in setproctitle,
 # which pytest-xdist then uses to rename every worker before every test, and on
 # macOS each rename goes through LaunchServices and stalls every open app.
 mutation = ["mutmut>=3.8,<4"]
 
 [project.scripts]
-history = "history:main"
 computer-history = "computer_history.cli:main"
-
-[tool.setuptools]
-py-modules = ["history", "history_mcp"]
 
 [tool.setuptools.packages.find]
 include = ["computer_history*"]
 
 [tool.setuptools.package-data]
 "computer_history.store" = ["migrations/*.sql"]
-"computer_history.synthetic" = ["perf_baselines/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -61,7 +56,6 @@ pytest_add_cli_args_test_selection = [
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-extend-exclude = ["history.py", "history_mcp.py", "test_history.py", "test_mcp.py"]
 
 [tool.pyright]
 include = ["computer_history", "tests"]

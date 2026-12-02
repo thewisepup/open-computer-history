@@ -1,37 +1,28 @@
-"""The synthetic datasets keep up with every stream, table, timeline field and store read."""
+"""The synthetic datasets keep up with every stream, table and timeline field."""
 
 from __future__ import annotations
 
-import inspect
-import sys
-import threading
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import MISSING, fields, replace
 from datetime import UTC, datetime, timedelta
 from enum import Enum
-from pathlib import Path
-from types import CodeType
 
 import pytest
 
-import computer_history.store as store
 from computer_history.sources import KNOWN_SOURCES
 from computer_history.sources.activitywatch import WINDOW_SOURCE
 from computer_history.store import source_summary, table_counts
 from computer_history.synthetic import (
-    GATE_DATASETS,
-    OPERATIONS,
     RENDERERS,
-    SMALLEST_DATASET,
+    CachedDataset,
+    DatasetInputs,
     Fault,
     FaultKind,
-    GateDataset,
     Stretch,
     StretchKind,
     Timeline,
     cached_dataset,
-    gate_dataset,
     open_cached,
 )
 from computer_history.synthetic.build import render_sources
@@ -48,18 +39,6 @@ TABLE_EXEMPTIONS: Mapping[str, str] = {
 }
 FIELD_EXEMPTIONS: Mapping[tuple[type, str], str] = {
     (Stretch, "work_type"): "a classifier-eval label the manifest records once M5 needs it",
-}
-STORE_EXEMPTIONS: Mapping[str, str] = {
-    "content_digest": "the build's determinism check, never run by the product",
-    "migrate": "runs once as a connection opens, before any operation starts",
-    "schema_version": "runs once as a connection opens, before any operation starts",
-    "page_counts": "the cost meter's own measurement of database pages",
-    "scanned_tables": "the cost meter's own reading of query plans",
-    "sqlite_build": "the cost meter's record of the SQLite it ran on",
-    "first_screenshot_at": (
-        "runs only once records say no-permission, and the synthetic agent always holds"
-        " the Screen Recording grant; it is one seek in the screenshot status index"
-    ),
 }
 PROBES: Mapping[tuple[type, str], object] = {
     (Fault, "sources"): (WINDOW_SOURCE,),
@@ -99,17 +78,19 @@ PROBE_TIMELINE = Timeline(
 )
 
 
+DAY = DatasetInputs("developer", "messy", "day", 1)
+
+
 @pytest.fixture(scope="module")
-def gate_day(tmp_path_factory: pytest.TempPathFactory) -> GateDataset:
-    inputs = GATE_DATASETS[SMALLEST_DATASET]
-    return gate_dataset(inputs, cached_dataset(inputs, tmp_path_factory.mktemp("cache")))
+def day(tmp_path_factory: pytest.TempPathFactory) -> CachedDataset:
+    return cached_dataset(DAY, tmp_path_factory.mktemp("cache"))
 
 
-def test_every_stream_a_source_projects_has_a_renderer(gate_day: GateDataset) -> None:
+def test_every_stream_a_source_projects_has_a_renderer(day: CachedDataset) -> None:
     projected = {stream for source in KNOWN_SOURCES for stream in source.projectors}
     claims = Counter(stream for renderer in RENDERERS for stream in renderer.streams)
     rendered = {stream: renderer.name for renderer in RENDERERS for stream in renderer.streams}
-    conn = open_cached(gate_day.entry)
+    conn = open_cached(day)
     try:
         stored = {row.source: row.observation_count for row in source_summary(conn)}
     finally:
@@ -125,13 +106,13 @@ def test_every_stream_a_source_projects_has_a_renderer(gate_day: GateDataset) ->
     assert not stale, f"renderers feed {stale}, which no source in KNOWN_SOURCES projects"
     empty = sorted(stream for stream in projected if not stored.get(stream))
     assert not empty, (
-        f"the {SMALLEST_DATASET} gate dataset stores no observations of {empty}: ingest kept"
+        f"the {DAY.tier} dataset stores no observations of {empty}: ingest kept"
         f" nothing the {', '.join(rendered[s] for s in empty)} renderer wrote for it"
     )
 
 
-def test_every_table_holds_rows_or_has_an_exemption(gate_day: GateDataset) -> None:
-    conn = open_cached(gate_day.entry)
+def test_every_table_holds_rows_or_has_an_exemption(day: CachedDataset) -> None:
+    conn = open_cached(day)
     try:
         counts = table_counts(conn)
     finally:
@@ -139,7 +120,7 @@ def test_every_table_holds_rows_or_has_an_exemption(gate_day: GateDataset) -> No
 
     empty = sorted(t for t, n in counts.items() if not n and t not in TABLE_EXEMPTIONS)
     assert not empty, (
-        f"the {SMALLEST_DATASET} gate dataset leaves {empty} empty: render the data ingest fills "
+        f"the {DAY.tier} dataset leaves {empty} empty: render the data ingest fills "
         "them from, or exempt each in TABLE_EXEMPTIONS with a reason"
     )
     stale = sorted(t for t in TABLE_EXEMPTIONS if counts.get(t, 0) or t not in counts)
@@ -233,58 +214,6 @@ def test_changing_a_timeline_field_changes_a_renderer_or_the_manifest(cls: type,
         f"changing {cls.__name__}.{name} changes no renderer's output and not the manifest: "
         "render it, record its truth in the manifest, or exempt it in FIELD_EXEMPTIONS"
     )
-
-
-def _on_a_connection() -> dict[CodeType, str]:
-    found = {}
-    for name in store.__all__:
-        function = inspect.unwrap(getattr(store, name))
-        if not inspect.isfunction(function):
-            continue
-        parameters = inspect.signature(function).parameters.values()
-        if any(p.name == "conn" or "Connection" in str(p.annotation) for p in parameters):
-            found[function.__code__] = name
-    return found
-
-
-def _calls(action: Callable[[], object], watched: Mapping[CodeType, str]) -> set[str]:
-    called: set[str] = set()
-
-    def profile(frame, event: str, arg: object) -> None:
-        if event == "call" and frame.f_code in watched:
-            called.add(watched[frame.f_code])
-
-    previous, previous_threads = sys.getprofile(), threading.getprofile()
-    sys.setprofile(profile)
-    threading.setprofile(profile)
-    try:
-        action()
-    finally:
-        sys.setprofile(previous)
-        threading.setprofile(previous_threads)
-    return called
-
-
-def test_every_public_store_read_and_write_runs_in_a_gate_operation(
-    gate_day: GateDataset, tmp_path: Path
-) -> None:
-    reads = _on_a_connection()
-    measured: dict[str, set[str]] = {}
-    for operation in OPERATIONS.values():
-        session = operation.start(gate_day, tmp_path / operation.name)
-        try:
-            for read in _calls(session.action, reads):
-                measured.setdefault(read, set()).add(operation.name)
-        finally:
-            session.conn.close()
-
-    unmeasured = sorted(set(reads.values()) - measured.keys() - STORE_EXEMPTIONS.keys())
-    assert not unmeasured, (
-        f"no gate operation runs store.{', store.'.join(unmeasured)}: add an Operation to "
-        "OPERATIONS in synthetic/operations.py, or exempt it in STORE_EXEMPTIONS with a reason"
-    )
-    stale = sorted(r for r in STORE_EXEMPTIONS if r in measured or r not in reads.values())
-    assert not stale, f"remove {stale} from STORE_EXEMPTIONS: each is measured or gone"
 
 
 @pytest.mark.parametrize("kind", list(FaultKind), ids=lambda kind: kind.name)

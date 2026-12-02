@@ -95,7 +95,8 @@ argues for a wider denylist, not for less content.
   file on the window (`AXDocument`), browsers report `AXURL`, and the focused
   element and selected text show what the user is acting on. One file path can
   name the project. Which of the apps in use actually expose these is
-  unmeasured; `.scratch/m2-capture-agent/ax-measure/` is the tool to adapt.
+  unmeasured; the ax-measure tool that could be adapted to find out was
+  removed and is in git history (`.scratch/m2-capture-agent/ax-measure/`).
 - **Keep the element type:** the agent flattens everything into plain text
   (`WindowWalk.swift`). A light tag (heading, editor, sidebar) would let the
   cleanup step keep editor content and drop sidebars.

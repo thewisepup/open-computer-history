@@ -23,7 +23,8 @@ def history_floor(buckets: Mapping[str, JsonValue], source: AWSource) -> datetim
         when = _created_time(value)
         if when is None:
             log.warning(
-                "bucket has no usable created time", extra={"bucket": bucket_id, "bucket_created": repr(value)}
+                "bucket has no usable created time",
+                extra={"bucket": bucket_id, "bucket_created": repr(value)},
             )
         else:
             created.append(when)

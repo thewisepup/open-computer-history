@@ -34,8 +34,8 @@ still win over the defaults, but dev refuses, with exit code 1, any of them
 inside the live folder, including through a symlink or in another letter case.
 The screenshots sit beside the database, so the database's refusal covers them.
 The capture agent writes into the live folder, so a dev `ingest` with no flags
-reads ActivityWatch and an empty dev spool. `dev build-db` and `dev perf`
-open neither the database nor the spool, so they are never refused;
+reads ActivityWatch and an empty dev spool. `dev build-db` opens neither
+the database nor the spool, so it is never refused;
 `dev snapshot` is the one command that reads live data from dev.
 
 Every command's first line names the profile, the version (stable) or the
@@ -78,7 +78,7 @@ suite's fake host adapter, in a temporary home (live folder shortened to
 ```
 $ .venv/bin/computer-history install
 Profile dev (branch 106-install-stable at f3eb7a0), stable install ~/Library/Application Support/ComputerHistory
-Release gate: lint, unit, data, poc, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
+Release gate: lint, unit, data, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
   skipped 5e26ac9: unit failure
 Installed version 572c48b (commit 572c48b111111111111111111111111111111111)
   current       .../ComputerHistory/current -> .../ComputerHistory/versions/572c48b
@@ -142,7 +142,7 @@ Real output through the CLI with the test suite's fake host adapter:
 ```
 $ computer-history update
 Profile stable (version 572c48b), stable install .../ComputerHistory
-Release gate: lint, unit, data, poc, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
+Release gate: lint, unit, data, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
   skipped 9f0e1d2: unit failure
 Updated to version 8d23e3a (commit 8d23e3a222222222222222222222222222222222) from 572c48b
   backup        .../ComputerHistory/backups/pre-update/history-2026-11-20T191952-572c48b.db (schema v5)
@@ -152,7 +152,7 @@ Updated to version 8d23e3a (commit 8d23e3a222222222222222222222222222222222) fro
   agent         updated and verified: the new capture agent records
 $ computer-history update
 Profile stable (version 8d23e3a), stable install .../ComputerHistory
-Release gate: lint, unit, data, poc, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
+Release gate: lint, unit, data, secrets, macos-capture-agent-tests, macos-capture-agent-e2e
 Update to version 9f0e1d2 fell back: the backend crashed before its first ingest cycle
   backup        .../ComputerHistory/backups/pre-update/history-2026-11-20T191952-8d23e3a.db (schema v5)
   database      kept as it is (the schema did not change)
@@ -674,82 +674,6 @@ The target is refused inside the live folder from any profile. `--force`
 refuses while another process has the target open. It copies the database
 only, so screenshot paths in the copy point at files dev doesn't have, and it
 never migrates: `ingest` does.
-
-## dev perf — the performance gate
-
-```bash
-computer-history dev perf                      # day and month, against the committed baseline
-computer-history dev perf --update-baselines   # record a deliberate change of cost
-computer-history dev perf --dataset day --dataset year   # a nightly dataset (also: heavy-year)
-computer-history dev perf --counters costs.json          # also write what an update would write
-computer-history dev perf --baseline /tmp/sqlite-<version>.json   # another file; its name gives its SQLite
-```
-
-Real output, on a Mac whose SQLite is not CI's:
-
-```
-SQLite 3.54.1, 54 compile options:
-  ATOMIC_INTRINSICS=1 COMPILER=clang-21.0.0 DEFAULT_AUTOVACUUM ...
-Baseline: .../computer_history/synthetic/perf_baselines/sqlite-3.45.1.json
-  SQLite 3.54.1 is not the baseline's 3.45.1: compared statements, full scans and pages but not VM steps, which CI's perf job checks
-
-operation        dataset      statements      VM steps    pages
-ingest           day              13,558       466,079    4,210
-rebuild-signals  day               5,192       332,768    4,210
-status-reads     day                  15       102,448        -
-...
-expected to fail, status-reads on month: 340,382 VM steps, over the 45,986 the day dataset allows
-...
-
-Performance gate passed.
-```
-
-Runs each operation (`ingest` into an empty database, `rebuild-signals`, the
-store reads `status` makes, and the capture agent's health) on the developer
-persona's `messy` datasets from the dataset cache, once untimed and once with
-SQLite's work counted: statements run, VM instructions, full table scans in
-the query plans of the reads it ran, and the pages of a database it writes.
-It compares those with the committed baseline (`BASELINE` in
-`computer_history/synthetic/baseline.py`), counted on the SQLite CI's `perf`
-job runs and named for it, and exits 1 on any difference: statements,
-scans and pages exactly, VM steps past 2%, cheaper ones too, so an improvement
-is locked in by rerunning with `--update-baselines` and saying why in the pull
-request. A scan fails unless its statement is on the gate's short allowlist
-(the row counts and source totals `status` prints, and rebuild's pass over
-every observation). The scaling check fails when a windowed read on month
-costs more than twice its day cost, or another operation grows half again
-faster than the events; the two known failures are tracked in #84. Each
-failure names the operation, counter, before and after, and the statements
-that changed most:
-
-```
-ingest on day: statements 8,861 -> 12,535 (+41.5%), worse than the baseline
-  statements that changed most:
-    0 -> 3,674 runs, 0 -> 29,392 VM steps: SELECT id FROM observations WHERE id = ?
-```
-
-VM steps differ between SQLite versions (by up to 11% between two recent
-ones), while statements, scans and pages match exactly. So on another SQLite
-the gate leaves VM steps out and says so in one line, and `--update-baselines`
-rewrites everything but them, taking this machine's VM steps only for an entry
-or statement the baseline lacks. If CI's `perf` job then fails on VM steps
-alone, take its counters, the file an update on CI would write:
-
-```bash
-gh run download <run-id> -n perf-counters -D /tmp/perf
-cp /tmp/perf/perf-counters.json <the committed baseline>
-```
-
-CI's `perf` job fails when its own SQLite is not the baseline's, since it
-would otherwise skip VM steps unseen. After a runner image upgrade, rename
-the baseline to `sqlite-<the runner's version>.json` along with `BASELINE`,
-push, and if VM steps then fail, take that run's counters as above.
-
-The scaling check needs `day` beside a larger dataset and says so when it is
-missing. A dataset with no entry reports `no baseline yet` until it is recorded
-with `--update-baselines`. The nightly run measures day, year and heavy-year
-on `ubuntu-24.04` in about two hours; heavy-year peaks near 12 GB of memory,
-and at 17 GB it is built afresh each night rather than cached.
 
 ## logs — what the commands did
 

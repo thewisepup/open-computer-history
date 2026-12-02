@@ -22,7 +22,8 @@ automation suggestions.
 - Corrections and project/work-type management in v1, via MCP write tools and
   the UI. (PRD Later's "manual corrections" = corrections-as-rules.)
 - One hard-coded OpenRouter model.
-- Full rewrite as a Python package; POC deleted once replaced (M6).
+- Full rewrite as a Python package; the POC was deleted on 2026-12-01,
+  before M6 replaces it.
 
 **Principles (kept from the POC):**
 

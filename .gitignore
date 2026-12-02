@@ -2,7 +2,6 @@
 __pycache__/
 *.egg-info/
 output/
-.scratch/m2-capture-agent/ax-measure/measure
 formal/spool/out/
 .hypothesis/
 .claude/worktrees/

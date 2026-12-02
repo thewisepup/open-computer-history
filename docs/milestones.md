@@ -5,8 +5,8 @@ Section references (§3, §8.1) point into [DESIGN.md](DESIGN.md).
 **Ordering principle: all ingestion before any intelligence.** The classifier
 is built once against the full signal set; weeks of data accumulate as an
 eval corpus; the scariest risk (TCC under LaunchAgents) is exercised first.
-Accepted cost: the aha moment arrives at M5. The POC serves AI clients until
-M5 deletes it; AI clients wait for M6.
+Accepted cost: the aha moment arrives at M5. The POC was deleted on
+2026-12-01, so AI clients have no REST or MCP until M6.
 
 ### M1 — Package + store + AW ingest ✅ (2026-11-17)
 
@@ -150,7 +150,9 @@ per keep-after limit while its text is read. All on Brandon's Mac.
       nothing, and the bootstrap re-label on the first add.
 - [ ] Results visible without SQL: a `timeline` command and a classification
       section in `status`.
-- [ ] POC (`history.py` / `history_mcp.py`, its tests and CI job) deleted.
+- [x] POC (`history.py` / `history_mcp.py` and its tests) deleted on
+      2026-12-01; its `poc` CI job stays as a placeholder
+      (`docs/agents/checks.md`).
 - [ ] A day of multi-source activity → labelled blocks within an hour;
       re-running the same range changes nothing.
 - [ ] Verification: a `verify-classification` skill whose feature map has

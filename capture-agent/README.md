@@ -618,13 +618,16 @@ reads only `*.jsonl`, never sees a partial file.
 
 Finished files are named `<yyyyMMdd'T'HHmmss.SSS'Z'>.jsonl` in UTC, for
 example `20261118T090100.000Z.jsonl`. Each name is at least one millisecond
-after every name the running agent has used and the newest name in the folder
-when it started, so two finishes in the same millisecond, a leftover file
-finished at start, or a clock that steps back never produce a name that sorts
-out of order or replaces a file. The rename refuses to overwrite.
+after every name the agent has used, across restarts too: before each rename
+the agent writes the name to `last-finished` in the spool folder, and on start
+it reads that back, along with the newest finished name in the folder. So two
+finishes in the same millisecond, a leftover file finished at start, or a
+clock that steps back never produce a name that sorts out of order, replaces
+a file, or repeats the name of a file the backend already removed. The rename
+refuses to overwrite.
 
 Only the owner can read the spool: the folder is `0700` and `open.part`,
-the finished files and `agent.lock` are `0600`. On start the agent tightens a
+the finished files, `agent.lock` and `last-finished` are `0600`. On start the agent tightens a
 folder, lock file or leftover `open.part` that is more open than that, and
 carries on as before when it is not allowed to.
 

@@ -18,7 +18,7 @@ from computer_history.stable import (
     UpdateFailed,
 )
 
-REASON = "the reason (nothing was changed)"
+REASON = "fake reason for the test"
 DOMAIN_FAILURES = [
     (("backup",), cli_backup, "take_daily_backup", BackupFailed),
     (("restore", "2026-01-02"), cli_backup, "restore_backup", RestoreFailed),

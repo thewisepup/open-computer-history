@@ -62,9 +62,9 @@ from computer_history.store.screenshots import (
     screenshot_totals,
 )
 from computer_history.store.signals import (
-    DatabaseBusy,
     Projector,
     RebuildAborted,
+    RebuildDatabaseError,
     RebuildResult,
     Signal,
     UnclaimedSource,
@@ -97,7 +97,6 @@ __all__ = [
     "SHORT_COMMIT_LENGTH",
     "STATUS_WINDOW",
     "VERSIONS_FOLDER_NAME",
-    "DatabaseBusy",
     "DatabaseCopy",
     "DatabaseExists",
     "DatabaseInUse",
@@ -113,6 +112,7 @@ __all__ = [
     "Projector",
     "Purpose",
     "RebuildAborted",
+    "RebuildDatabaseError",
     "RebuildResult",
     "RunningCode",
     "Signal",

@@ -49,7 +49,6 @@ from computer_history.synthetic.cache import (
 from computer_history.synthetic.devdb import (
     OutputExists,
     OutputNotAFolder,
-    live_folders,
     make_dev_database,
 )
 from computer_history.synthetic.gaps import ExplainedGap
@@ -102,7 +101,6 @@ __all__ = [
     "copy_dataset",
     "dataset_key",
     "generate_timeline",
-    "live_folders",
     "make_dev_database",
     "open_cached",
     "poll_feeds",

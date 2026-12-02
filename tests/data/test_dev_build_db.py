@@ -12,6 +12,7 @@ from computer_history.sources.capture_spool import SPOOL_ENV_VAR, resolve_spool_
 from computer_history.store import DB_ENV_VAR, Profile, connect, content_digest
 from computer_history.store.db import WalUnavailable
 from computer_history.synthetic import (
+    CACHE_ENV_VAR,
     DATABASE_NAME,
     HEAVY,
     MANIFEST_NAME,
@@ -225,6 +226,39 @@ def test_a_database_already_in_the_output_is_refused_before_anything_is_built(
     assert code == 1
     assert "already holds history.db" in said
     assert list(dataset_cache.iterdir()) == []
+
+
+UNEXPANDABLE = "~nosuchuser/history.db"
+
+
+@pytest.mark.parametrize(
+    ("flags", "env_var"),
+    [
+        (("--db-path", UNEXPANDABLE), None),
+        ((), DB_ENV_VAR),
+        ((), SPOOL_ENV_VAR),
+        ((), CACHE_ENV_VAR),
+    ],
+    ids=["--db-path", DB_ENV_VAR, SPOOL_ENV_VAR, CACHE_ENV_VAR],
+)
+def test_a_path_whose_home_cannot_be_found_fails_with_a_message_not_a_traceback(
+    capsys: pytest.CaptureFixture[str],
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: tuple[str, ...],
+    env_var: str | None,
+) -> None:
+    if env_var is not None:
+        monkeypatch.setenv(env_var, UNEXPANDABLE)
+
+    code = cli.main([*flags, "dev", "build-db", *DEVELOPER_DAY, "--out", str(tmp_path / "dev")])
+    said = capsys.readouterr().err
+
+    assert (code, said) == (
+        1,
+        "dev build-db failed: RuntimeError: Could not determine home directory.\n",
+    )
 
 
 def test_a_database_that_cannot_be_opened_fails_with_a_message_not_a_traceback(

@@ -87,18 +87,16 @@ class RebuildAborted(RuntimeError):
         self.unclaimed = unclaimed
 
 
-class DatabaseBusy(CommandFailed, sqlite3.OperationalError):
-    """SQLite refused the rebuild's reads or writes, most often because another process holds
-    the write lock.
-    """
+class RebuildDatabaseError(CommandFailed, sqlite3.OperationalError):
+    """SQLite refused the rebuild's reads or writes."""
 
 
 @contextmanager
-def _as_database_busy() -> Generator[None]:
+def _as_rebuild_database_error() -> Generator[None]:
     try:
         yield
     except sqlite3.OperationalError as exc:
-        raise DatabaseBusy(str(exc)) from exc
+        raise RebuildDatabaseError(str(exc)) from exc
 
 
 def rebuild_signals(
@@ -131,7 +129,7 @@ def rebuild_signals(
                 failed_ids=tuple(failed_ids),
             )
 
-    with _as_database_busy(), transaction(conn):
+    with _as_rebuild_database_error(), transaction(conn):
         if claimed is not None:
             _refuse_unclaimed(conn, claimed)
         before = conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0]

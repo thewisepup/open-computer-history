@@ -92,10 +92,10 @@ Review findings ratchet into rules:
 - **A11** A Bool flag that picks between two counters becomes two methods.
 - **A12** A command's failures reach the CLI as one domain exception the layer
   below raises, a subclass of `CommandFailed` (`computer_history/failures.py`:
-  `InstallFailed`, `BackupFailed`, `DatabaseBusy`) carrying the message to
+  `InstallFailed`, `BackupFailed`, `SnapshotFailed`) carrying the message to
   print and the exit code. `cli/app.py` prints `<command> failed: <message>`
   for all of them; a handler keeps its own `except` for a domain type only to
-  print something more. The CLI never catches a library exception (`OSError`,
+  print something the boundary can't (a refusal, an extra hint). The CLI never catches a library exception (`OSError`,
   `sqlite3.Error`) itself. **[checked]** in part: no `except` in `cli/`
   outside `app.py` names a builtin or standard-library exception type, beyond
   the reasoned exemptions in `CATCHES_A_LIBRARY_ERROR`.

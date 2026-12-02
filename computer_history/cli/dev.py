@@ -28,8 +28,6 @@ from computer_history.synthetic import (
     InvalidDatasetInputs,
     OutputExists,
     OutputNotAFolder,
-    cache_root,
-    live_folders,
     make_dev_database,
 )
 
@@ -103,11 +101,7 @@ def cmd_build_db(args: argparse.Namespace) -> int:
         return exc.exit_code
     try:
         made = make_dev_database(
-            inputs,
-            args.out,
-            cache=cache_root(),
-            live=live_folders(args.db_path, args.profile),
-            force=args.force,
+            inputs, args.out, explicit_db=args.db_path, profile=args.profile, force=args.force
         )
     except REFUSALS as exc:
         print(f"dev build-db refused: {exc}", file=sys.stderr)

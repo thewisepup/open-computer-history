@@ -138,7 +138,9 @@ per keep-after limit while its text is read. All on Brandon's Mac.
       merge forwarding.
 - [ ] Work types: selected from active list only; unknown value rejected →
       NULL; confidence < threshold → NULL project.
-- [ ] Block assembly: merge same-label windows, split at >5-min AFK gaps.
+- [ ] Block assembly: merge same-label windows, split at any unlabelled
+      window; uncorrected blocks rebuilt from stored window labels
+      (`docs/adr/0001`).
 - [ ] Corrected-block guard in every write statement (race test: correct a
       block mid-run, verify it survives).
 - [ ] Hourly scheduler + 14-day horizon; `classification_runs` recorded;

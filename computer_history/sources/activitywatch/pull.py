@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
 
+from computer_history.logs import fields
 from computer_history.sources.activitywatch.client import AWApi, AWError
 from computer_history.sources.activitywatch.discovery import AFK_SOURCE, AWSource, discover_sources
 from computer_history.store import Observation, to_utc
@@ -52,11 +53,11 @@ def _parse_event(raw: Any, bucket_id: str) -> _Event | None:
         raw_id = cast("dict[str, Any]", raw).get("id") if isinstance(raw, dict) else None
         log.warning(
             "malformed event skipped",
-            extra={"bucket": bucket_id, "event_id": _loggable(raw_id), "error": type(exc).__name__},
+            extra=fields(bucket=bucket_id, event_id=_loggable(raw_id), error=type(exc).__name__),
         )
         log.debug(
             "malformed event detail",
-            extra={"bucket": bucket_id, "raw_id": repr(raw_id), "error": repr(exc)},
+            extra=fields(bucket=bucket_id, raw_id=repr(raw_id), error=repr(exc)),
         )
         return None
     return _Event(raw, event_id, start, end)
@@ -123,12 +124,12 @@ def _pull_bucket(
             held.append(event)
             log.debug(
                 "event held back: still growing",
-                extra={
-                    "bucket": bucket_id,
-                    "event_id": event.id,
-                    "ends": event.end.isoformat(),
-                    "title": _shown(event.raw),
-                },
+                extra=fields(
+                    bucket=bucket_id,
+                    event_id=event.id,
+                    ends=event.end.isoformat(),
+                    title=_shown(event.raw),
+                ),
             )
         else:
             observations.append(_observation(source, bucket_id, event))
@@ -190,7 +191,7 @@ def _refetch(client: AWApi, bucket_id: str, clipped: _Event) -> _Event | None:
     raw = client.get_event(bucket_id, clipped.id)
     if raw is None:
         log.warning(
-            "event vanished during the pull", extra={"bucket": bucket_id, "event_id": clipped.id}
+            "event vanished during the pull", extra=fields(bucket=bucket_id, event_id=clipped.id)
         )
         return None
     event = _parse_event(raw, bucket_id)

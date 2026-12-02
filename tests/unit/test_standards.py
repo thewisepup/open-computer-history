@@ -557,6 +557,34 @@ def test_log_messages_are_string_literals(path: Path) -> None:
     assert not bad, f"{_rel(path)}: log a literal message and put the data in extra=: {bad}"
 
 
+def _untyped_extras(tree: ast.Module) -> list[int]:
+    return [
+        keyword.value.lineno
+        for call in _log_calls(tree, _logger_names(tree))
+        for keyword in call.keywords
+        if keyword.arg == "extra"
+        and not (
+            isinstance(keyword.value, ast.Call)
+            and isinstance(keyword.value.func, ast.Name)
+            and keyword.value.func.id == "fields"
+        )
+    ]
+
+
+def test_the_extra_check_flags_a_dict_and_passes_fields() -> None:
+    tree = ast.parse(
+        "import logging\nlog = logging.getLogger(__name__)\n"
+        "log.info('a', extra={'duraton_ms': 1})\nlog.info('b', extra=fields(duration_ms=1))\n"
+    )
+    assert _untyped_extras(tree) == [3]
+
+
+@pytest.mark.parametrize("path", SOURCES, ids=_ids(SOURCES))
+def test_every_log_extra_is_built_by_fields(path: Path) -> None:
+    bad = _untyped_extras(_tree(path))
+    assert not bad, f"{_rel(path)}: pass extra=fields(...) so pyright checks the keys: {bad}"
+
+
 @pytest.mark.parametrize("path", SOURCES, ids=_ids(SOURCES))
 def test_a_handler_that_logs_does_not_reraise(path: Path) -> None:
     tree = _tree(path)

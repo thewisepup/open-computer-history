@@ -39,9 +39,10 @@ then `Sub-features`, `How to get to it (user POV)`, `Driving it with chv`
 ## Features
 
 - [Ingest](./ingest.md): one poll and `--watch` across ActivityWatch and the
-  spool; idempotence, held-back events, rejected spool lines.
+  spool; idempotence, held-back events, rejected spool lines, ActivityWatch down.
 - [Status](./status.md): database, sources, coverage gaps, capture agent,
-  row counts and the stable sections; read-only on a missing database.
+  row counts and the stable sections, as text or `--json`; read-only on a
+  missing database.
 - [Backfill](./backfill.md): dry-run plan and the chunked history import.
 - [Rebuild signals](./rebuild-signals.md): re-projecting the derived layer
   from stored observations.

@@ -42,6 +42,17 @@ def reaches(*paths: str) -> dict[str, bool]:
         (("fixtures/spool/records.jsonl",), True, True, True),
         ((".github/workflows/ci.yml",), True, True, True),
         (("scripts/check-changed", "tests/unit/test_check_changed.py"), True, False, False),
+        (
+            (
+                "scripts/merge-risk",
+                "docs/agents/merge-risk-paths.txt",
+                ".github/workflows/door.yml",
+                "tests/unit/test_merge_risk.py",
+            ),
+            True,
+            False,
+            False,
+        ),
         (("pyproject.toml",), True, True, False),
         (("somewhere/new.py",), True, True, False),
         ((), True, True, True),

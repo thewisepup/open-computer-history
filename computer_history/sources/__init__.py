@@ -20,9 +20,10 @@ capture_spool/   the same for the capture spool's ax-text and screenshot streams
   backfill.py    plan a stream's history in chunks, then ingest them oldest first
       |
   projection.py  routes each observation to the projector of the source that
-      |          claims its stream, then strips invisible characters and scrubs
-      |          secrets from the signal: ingest and rebuild-signals both use it;
-      |          the projection version says whether stored signals are current
+      |          claims its stream: ingest and rebuild-signals both use it; the
+      |          projection version says whether stored signals are current
+  scrubbing.py   every projected signal without invisible characters or secrets,
+      |          each field cut to its cap after scrubbing
   commit.py      shared by poll and backfill: one pull, its signals and its
       |          progress in one commit, then the pull's after-commit step,
       |          and which failures stop a run

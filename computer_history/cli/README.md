@@ -509,11 +509,9 @@ Screenshots: none stored yet (no screenshot records)
 profile line moves to stderr), with the same exit code. Times are UTC ISO
 8601, sizes and durations raw numbers, enum values lowercase names
 (`ok`/`problem`/`failing`/`unknown`), and every coverage gap carries `"state":
-"unobserved"`. `signals_projection` is the projection version the stored
-signals were made with (`stored`, `null` when no signal predates the version
-being recorded), this code's (`code`), and whether they are `current`.
-Sections the database cannot answer yet (`sources`, `coverage_gaps`,
-`capture_agent`, `screenshots`, `rows`, `signals_projection`) are `null`, and a
+"unobserved"`. Sections the database cannot answer yet (`sources`,
+`coverage_gaps`, `capture_agent`, `screenshots`, `rows`, `signals_projection`)
+are `null`, and a
 database not created yet reads `"state": "missing", "created": false`. Real
 output on a `dev build-db` day dataset with ActivityWatch down, trimmed to
 one entry per list:
@@ -623,13 +621,11 @@ Rebuilt signals in .../history.db from stored observations
 ```
 
 Wipes `signals` and re-projects every stored observation through its source
-adapter's projector, which also strips invisible characters (zero-width, bidi
-controls, Unicode tags, ESC, BEL) and replaces secrets in titles, URLs and text
-with typed markers such as `[secret:github-pat]` (`computer_history/scrub/`).
-Observations keep the original. It records the projection version, so
-`status` stops saying to run it. Needed after changing a projector
-(`activitywatch/normalize.py`, `capture_spool/normalize.py`), `text.py` or the
-scrubber, and once after updating to a version whose projection is newer. It
+adapter's projector, which also strips invisible characters and replaces
+secrets with typed markers such as `[secret:github-pat]`; observations keep the
+original. It records the projection version, so `status` stops saying to run
+it. Needed after changing how signals are projected, and once after updating
+to a version whose projection is newer. It
 aborts and rolls back when too many rows fail to project, when the result
 would shrink suspiciously, or when observations come from a source this
 version has no adapter for:

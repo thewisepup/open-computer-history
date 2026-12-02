@@ -19,6 +19,7 @@ import pytest
 
 from computer_history.scrub import scrub_secrets
 from computer_history.scrub.gitleaks import CONFIG_NAME, go_to_python, rule_set
+from computer_history.scrub.markers import Priority, Span, replace_spans
 
 ALNUM = string.ascii_letters + string.digits
 URL_SAFE = ALNUM + "_-"
@@ -151,6 +152,58 @@ def test_a_secret_named_query_parameter_becomes_a_marker(parameter: str) -> None
     assert out.endswith(f"&{parameter}=[secret:url-query-secret]&next=/home")
 
 
+def generic_key() -> str:
+    return secret("generic-key", lambda r: chars(r, 24))
+
+
+@pytest.mark.parametrize(
+    "before",
+    ['import { a } from "b" config', 'SRCREV = "abc" config', "--mount=type=secret,id=x config"],
+    ids=["js-import", "yocto-src", "docker-mount"],
+)
+def test_a_line_allowlist_elsewhere_in_collapsed_text_exempts_no_key(before: str) -> None:
+    key = generic_key()
+
+    assert scrub_secrets(f'{before} api_key = "{key}"') == (
+        f'{before} api_key = "[secret:generic-api-key]"'
+    )
+
+
+def test_a_token_in_a_url_fragment_becomes_a_marker() -> None:
+    token = secret("fragment", lambda r: "ya29." + chars(r, 40))
+
+    out = assert_scrubbed(
+        f"https://app.example.com/cb#access_token={token}&token_type=Bearer", token
+    )
+
+    assert (
+        out == "https://app.example.com/cb#access_token=[secret:url-query-secret]&token_type=Bearer"
+    )
+
+
+def test_a_secret_right_after_non_ascii_letters_becomes_a_marker() -> None:
+    key = secret("aws-access-key", PREFIXED["aws-access-key"][0])
+
+    assert scrub_secrets(f"\u65e5\u672c{key} x") == "\u65e5\u672c[secret:aws-access-token] x"
+
+
+def test_partly_overlapping_spans_become_one_marker_labelled_by_the_longer() -> None:
+    text = "".join(string.ascii_letters[:50])
+    spans = [Span(10, 20, "a", Priority.NAMED), Span(15, 40, "b", Priority.NAMED)]
+
+    assert replace_spans(text, spans) == f"{text[:10]}[secret:b]{text[40:]}"
+
+
+def test_a_named_rule_labels_a_secret_a_generic_span_starts_before() -> None:
+    text = "x" * 30
+    spans = [
+        Span(4, 25, "generic-api-key", Priority.GENERIC),
+        Span(5, 25, "github-pat", Priority.NAMED),
+    ]
+
+    assert replace_spans(text, spans) == "xxxx[secret:github-pat]xxxxx"
+
+
 def test_a_private_key_block_is_scrubbed_whole() -> None:
     r = random.Random(SECRET_SEED)
     body = [base64.b64encode(r.randbytes(48)).decode() for _ in range(12)]
@@ -242,7 +295,6 @@ def test_every_rule_in_the_vendored_config_loads_except_the_file_name_ones() -> 
     loaded = rule_set()
 
     assert {rule.id for rule in loaded.rules} == regex_rules - path_rules
-    assert set(loaded.path_only) == path_rules
 
 
 @pytest.mark.parametrize(

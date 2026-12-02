@@ -15,8 +15,6 @@ from computer_history.sources.contract import StreamProjector
 from computer_history.store import Signal
 from computer_history.text import clean_text
 
-MAX_WINDOW_TEXT_LENGTH = 10_000
-MAX_RECOGNIZED_TEXT_LENGTH = 10_000
 CAPTURE_EXTRA_KEYS = (
     "bundle_id",
     "trigger",
@@ -38,9 +36,9 @@ def project_capture(payload: str) -> Signal | None:
     data = record.fields
     extras = {key: data[key] for key in CAPTURE_EXTRA_KEYS if data.get(key) is not None}
     return Signal(
-        app=clean_text(data.get("app_name")),
-        title=clean_text(data.get("window_title")),
-        text=clean_text(data.get("text"), MAX_WINDOW_TEXT_LENGTH),
+        app=clean_text(data.get("app_name"), None),
+        title=clean_text(data.get("window_title"), None),
+        text=clean_text(data.get("text"), None),
         extras=json.dumps(extras, sort_keys=True) if extras else None,
     )
 
@@ -49,9 +47,9 @@ def project_screenshot(payload: str) -> Signal:
     data = parse_record(payload).fields
     extras = {key: data[key] for key in SCREENSHOT_EXTRA_KEYS if data.get(key) is not None}
     return Signal(
-        app=clean_text(data.get("app_name")),
-        title=clean_text(data.get("window_title")),
-        text=clean_text(data.get("text"), MAX_RECOGNIZED_TEXT_LENGTH),
+        app=clean_text(data.get("app_name"), None),
+        title=clean_text(data.get("window_title"), None),
+        text=clean_text(data.get("text"), None),
         extras=json.dumps(extras, sort_keys=True),
     )
 

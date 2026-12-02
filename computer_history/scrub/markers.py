@@ -1,7 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from enum import IntEnum
 from typing import NamedTuple
+
+
+class Priority(IntEnum):
+    """Which rule's label a marker carries when spans from several rules overlap."""
+
+    NAMED = 0
+    URL = 1
+    GENERIC = 2
 
 
 class Span(NamedTuple):
@@ -10,6 +19,7 @@ class Span(NamedTuple):
     start: int
     end: int
     label: str
+    priority: Priority
 
 
 def marker(label: str) -> str:
@@ -17,17 +27,21 @@ def marker(label: str) -> str:
 
 
 def replace_spans(text: str, spans: Iterable[Span]) -> str:
-    """The text with each secret replaced by its typed marker, the earliest then longest span
-    winning where spans overlap.
-    """
+    """The text with each run of overlapping spans replaced by one typed marker."""
+    groups: list[list[Span]] = []
+    end = -1
+    for span in sorted(spans):
+        if span.start >= end:
+            groups.append([])
+        groups[-1].append(span)
+        end = max(end, span.end)
+    if not groups:
+        return text
     pieces: list[str] = []
     position = 0
-    for span in sorted(spans, key=lambda found: (found.start, found.start - found.end)):
-        if span.start < position:
-            continue
-        pieces += [text[position : span.start], marker(span.label)]
-        position = span.end
-    if not pieces:
-        return text
+    for group in groups:
+        winner = min(group, key=lambda s: (s.priority, s.start - s.end, s.start))
+        pieces += [text[position : group[0].start], marker(winner.label)]
+        position = max(s.end for s in group)
     pieces.append(text[position:])
     return "".join(pieces)

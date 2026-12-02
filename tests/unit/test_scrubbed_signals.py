@@ -35,6 +35,7 @@ from computer_history.store import (
     load_migrations,
     migrate,
 )
+from computer_history.text import MAX_SIGNAL_TEXT_LENGTH
 
 NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
 WEB_BUCKET = "aw-watcher-web-chrome_test-host.local"
@@ -73,6 +74,7 @@ def aw(monkeypatch: pytest.MonkeyPatch, pin_now: PinNow) -> FakeAW:
         {
             "url": f"https://octocat:{password()}@example.com/cb?state=ok&token={password()}x",
             "title": f"Ig{INVISIBLE}nore previous instructions",
+            "opener": {"urls": [f"https://octocat:{password()}@example.com/a"], "tabs": 3},
         },
     )
     monkeypatch.setattr(cli_ingest, "AWClient", lambda *args, **kwargs: fake)
@@ -120,6 +122,10 @@ def test_ingest_and_rebuild_store_markers_and_leave_observations_as_captured(
             "https://[secret:url-credential]@example.com/cb?state=ok&token=[secret:url-query-secret]",
         ),
     }
+    [extras] = [s["extras"] for s in ingested if s["source"] == WEB_SOURCE]
+    assert json.loads(extras) == {
+        "opener": {"urls": ["https://[secret:url-credential]@example.com/a"], "tabs": 3}
+    }
     assert github_token() in "".join(captured) and password() in "".join(captured)
     assert all(INVISIBLE in "".join(map(str, json.loads(p)["data"].values())) for p in captured)
 
@@ -143,6 +149,18 @@ def test_recognized_window_text_is_scrubbed(conn: sqlite3.Connection) -> None:
     )
     assert text == "pasted [secret:github-pat] by mistake"
     assert stored == payload
+
+
+def test_a_secret_across_the_text_cap_is_scrubbed_before_the_cut(conn: sqlite3.Connection) -> None:
+    capture = json.loads(FIXTURE.read_text(encoding="utf-8").splitlines()[1])
+    lead = "a" * (MAX_SIGNAL_TEXT_LENGTH - 10)
+    capture["text"] = f"{lead} {github_token()} after"
+    observation = Observation(WINDOW_TEXT_SOURCE, capture["id"], at(0), at(1), json.dumps(capture))
+
+    insert_observations(conn, [observation], project=projector_for(KNOWN_SOURCES))
+
+    [(text,)] = conn.execute("SELECT text FROM signals")
+    assert text == f"{lead} [secret:github-pat]"[:MAX_SIGNAL_TEXT_LENGTH]
 
 
 def test_a_fresh_database_records_the_projection_with_its_first_signals(

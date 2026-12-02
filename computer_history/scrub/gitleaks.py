@@ -13,7 +13,7 @@ from functools import cache
 from importlib import resources
 from typing import Any, cast
 
-from computer_history.scrub.markers import Span
+from computer_history.scrub.markers import Priority, Span
 
 CONFIG_NAME = "gitleaks.toml"
 GENERIC_RULE = "generic-api-key"
@@ -39,15 +39,18 @@ class Target(Enum):
 
 @dataclass(frozen=True)
 class Allowlist:
-    """A rule's exception: regexes against one part of a finding, stopwords against its secret."""
+    """A rule's exception: regexes against one part of a finding, stopwords against its secret,
+    and file names, which a signal never has.
+    """
 
     regexes: tuple[re.Pattern[str], ...]
     target: Target
     stopwords: tuple[str, ...]
+    names_paths: bool
     require_all: bool
 
     def allows(self, secret: str, match: str, line: str) -> bool:
-        checks: list[bool] = []
+        checks: list[bool] = [False] if self.names_paths else []
         if self.regexes:
             against = {Target.SECRET: secret, Target.MATCH: match, Target.LINE: line}[self.target]
             checks.append(any(regex.search(against) for regex in self.regexes))
@@ -75,7 +78,6 @@ class RuleSet:
     rules: tuple[Rule, ...]
     allowed: tuple[re.Pattern[str], ...]
     stopwords: tuple[str, ...]
-    path_only: tuple[str, ...]
 
     def spans(self, text: str) -> Iterator[Span]:
         lowered = text.lower()
@@ -89,7 +91,8 @@ class RuleSet:
                 secret = found.group(group)
                 if not secret or self._allowed(rule, text, found, secret):
                     continue
-                yield Span(*found.span(group), rule.id)
+                priority = Priority.GENERIC if rule.id == GENERIC_RULE else Priority.NAMED
+                yield Span(*found.span(group), rule.id, priority)
 
     def _allowed(self, rule: Rule, text: str, found: re.Match[str], secret: str) -> bool:
         if rule.entropy and shannon_entropy(secret) <= rule.entropy:
@@ -100,10 +103,7 @@ class RuleSet:
             return True
         if not rule.allowlists:
             return False
-        line_start = text.rfind("\n", 0, found.start()) + 1
-        line_end = text.find("\n", found.end())
-        line = text[line_start : len(text) if line_end < 0 else line_end]
-        return any(a.allows(secret, found.group(0), line) for a in rule.allowlists)
+        return any(a.allows(secret, found.group(0), _line(text, found)) for a in rule.allowlists)
 
 
 def shannon_entropy(value: str) -> float:
@@ -112,11 +112,7 @@ def shannon_entropy(value: str) -> float:
 
 
 def go_to_python(pattern: str) -> str:
-    """The Go regular expression gitleaks writes, in Python's re syntax.
-
-    Go scopes an inline flag such as (?i) to the rest of its group and across |, which Python
-    writes as a (?i:...) group closed before each | and reopened after it.
-    """
+    """The Go regular expression gitleaks writes, in Python's re syntax."""
     for posix, plain in _POSIX_CLASSES.items():
         pattern = pattern.replace(posix, plain)
     pattern = pattern.replace(r"\z", r"\Z")
@@ -171,17 +167,13 @@ def rule_set() -> RuleSet:
 def parse_rule_set(config: Mapping[str, Any]) -> RuleSet:
     """The rule set a gitleaks config describes, leaving out rules that fire only on file names."""
     rules: list[Rule] = []
-    path_only: list[str] = []
     for entry in _tables(config.get("rules", [])):
-        if "regex" not in entry:
-            continue
-        if "path" in entry:
-            path_only.append(entry["id"])
+        if "regex" not in entry or "path" in entry:
             continue
         rules.append(
             Rule(
                 id=entry["id"],
-                regex=re.compile(go_to_python(entry["regex"])),
+                regex=_compile(entry["regex"]),
                 keywords=tuple(k.lower() for k in entry.get("keywords", [])),
                 entropy=float(entry.get("entropy", 0)),
                 secret_group=int(entry.get("secretGroup", 0)),
@@ -191,19 +183,33 @@ def parse_rule_set(config: Mapping[str, Any]) -> RuleSet:
     allowlist: Mapping[str, Any] = config.get("allowlist", {})
     return RuleSet(
         rules=tuple(rules),
-        allowed=tuple(re.compile(go_to_python(r)) for r in allowlist.get("regexes", [])),
+        allowed=tuple(_compile(r) for r in allowlist.get("regexes", [])),
         stopwords=tuple(s.lower() for s in allowlist.get("stopwords", [])),
-        path_only=tuple(path_only),
     )
 
 
 def _allowlist(entry: Mapping[str, Any]) -> Allowlist:
     return Allowlist(
-        regexes=tuple(re.compile(go_to_python(r)) for r in entry.get("regexes", [])),
+        regexes=tuple(_compile(r) for r in entry.get("regexes", [])),
         target=Target(entry.get("regexTarget", Target.SECRET.value)),
         stopwords=tuple(s.lower() for s in entry.get("stopwords", [])),
+        names_paths=bool(entry.get("paths")),
         require_all=entry.get("condition", "OR") == "AND",
     )
+
+
+def _compile(pattern: str) -> re.Pattern[str]:
+    """A Go pattern compiled so word, space, digit and boundary classes are ASCII-only, as in Go."""
+    return re.compile(go_to_python(pattern), re.ASCII)
+
+
+def _line(text: str, found: re.Match[str]) -> str:
+    """The line a match sits on, or only the match in text whose line breaks were collapsed."""
+    if "\n" not in text:
+        return found.group(0)
+    start = text.rfind("\n", 0, found.start()) + 1
+    end = text.find("\n", found.end())
+    return text[start : len(text) if end < 0 else end]
 
 
 def _tables(value: object) -> Sequence[Mapping[str, Any]]:

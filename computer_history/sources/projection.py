@@ -7,10 +7,10 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from computer_history.logs import Fields, Outcome, fields
-from computer_history.scrub import scrub_secrets
 from computer_history.sources.activitywatch.adapter import ActivityWatch
 from computer_history.sources.capture_spool.adapter import CaptureSpool
 from computer_history.sources.contract import Projecting, StreamProjector
+from computer_history.sources.scrubbing import scrub_signal
 from computer_history.store import (
     Projector,
     RebuildAborted,
@@ -20,7 +20,6 @@ from computer_history.store import (
     projection_version,
     rebuild_signals,
 )
-from computer_history.text import strip_invisible
 
 __all__ = [
     "KNOWN_SOURCES",
@@ -50,9 +49,7 @@ class ProjectionState:
 
 
 def projection_state(conn: sqlite3.Connection) -> ProjectionState:
-    """Whether stored signals were projected with this code's scrubber, which classification
-    needs before any signal leaves the Mac.
-    """
+    """The projection version stored signals were made with, against this code's."""
     return ProjectionState(projection_version(conn), PROJECTION_VERSION)
 
 
@@ -68,23 +65,9 @@ def projector_for(sources: Iterable[Projecting | type[Projecting]]) -> Projector
         if route is None:
             raise UnclaimedSource(source)
         signal = route(payload)
-        return None if signal is None else _scrubbed(signal)
+        return None if signal is None else scrub_signal(signal)
 
     return project
-
-
-def _scrubbed(signal: Signal) -> Signal:
-    """The signal without invisible characters, and with secrets in its title, URL and text
-    replaced by typed markers.
-    """
-    return Signal(
-        app=_visible(signal.app),
-        domain=_visible(signal.domain),
-        url=_scrub(signal.url),
-        title=_scrub(signal.title),
-        text=_scrub(signal.text),
-        extras=signal.extras,
-    )
 
 
 def reproject_signals(
@@ -139,14 +122,6 @@ def reproject_signals(
                 extra=fields(**record),
                 exc_info=error if outcome is Outcome.FAILED else None,
             )
-
-
-def _visible(value: str | None) -> str | None:
-    return None if value is None else strip_invisible(value) or None
-
-
-def _scrub(value: str | None) -> str | None:
-    return None if value is None else scrub_secrets(strip_invisible(value)) or None
 
 
 def _routes(sources: Iterable[Projecting | type[Projecting]]) -> dict[str, StreamProjector]:

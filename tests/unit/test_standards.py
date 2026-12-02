@@ -358,8 +358,8 @@ def test_the_payload_check_sees_every_form() -> None:
 def test_only_the_store_and_the_sources_read_raw_payloads(path: Path) -> None:
     reads = _payload_reads(_tree(path))
     assert not reads, (
-        f"{_rel(path)}: only scrubbed signals leave the Mac; read signals, or project what you"
-        f" need from observations.payload in computer_history/sources: {reads}"
+        f"{_rel(path)}: only scrubbed signals leave the Mac (A16); read signals, or project what"
+        f" you need from observations.payload in computer_history/sources: {reads}"
     )
 
 

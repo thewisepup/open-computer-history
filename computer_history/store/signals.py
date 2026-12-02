@@ -66,9 +66,7 @@ ON CONFLICT (id) DO UPDATE SET version = excluded.version
 
 
 def projection_version(conn: sqlite3.Connection) -> int | None:
-    """The oldest projection version among stored signals, or None when the database held no
-    signals when it began recording versions and none was stamped since.
-    """
+    """The projection version stored signals were made with, or None if none is recorded."""
     row = conn.execute("SELECT version FROM signals_projection WHERE id = 1").fetchone()
     return None if row is None else row[0]
 

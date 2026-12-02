@@ -223,7 +223,7 @@ A project the AI named that the user has not yet confirmed. Proposed projects ar
 _Avoid_: Draft, suggested project
 
 **Merge**:
-Folding one project into another so its name forever resolves to the survivor.
+Folding one project into another, or one work type into another, so its name forever resolves to the survivor and every block moves to it, corrected blocks included.
 _Avoid_: Combine, dedupe
 
 **Work type**:
@@ -231,7 +231,7 @@ The kind of labor being done, from a closed vocabulary only the user owns. The A
 _Avoid_: Category, activity type, task type
 
 **Work-type suggestion**:
-A candidate work type, with a description, that the AI offers from real activity. Nothing is stored until the user adds it.
+A candidate work type, with a description, that the AI offers from real activity, or a proposal to widen an existing type to cover activity none fits. Nothing is stored until the user adds it.
 _Avoid_: Proposed work type (work types have no proposed status), seed list
 
 **Tag**:

@@ -197,6 +197,8 @@ Issues live in GitHub Issues for `thewisepup/open-computer-history` (via the `gh
 ### Pull requests
 
 Every pull request description follows the shape in `docs/agents/pull-requests.md`.
+Which pull requests auto-merge and which wait for Brandon is in
+`docs/agents/merge-risk.md`.
 
 ### Domain docs
 

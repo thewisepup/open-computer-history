@@ -20,8 +20,8 @@ OFF_THE_E2E_PATH = re.compile(
     r"^(computer_history/cli/(agent_guard|backfill|backup|dev|install|logs|update|watchdog)\.py$"
     r"|tests/unit/|tests/data/(?!test_synthetic_spool\.py$)|formal/"
     r"|\.(claude|codex|agents|githooks)/"
-    r"|scripts/(mutate\.sh|mutation/|prune-worktrees|preflight|check-changed$)"
-    r"|\.github/workflows/fix-conflicts\.yml$)"
+    r"|scripts/(mutate\.sh|mutation/|prune-worktrees|preflight|check-changed$|merge-risk$)"
+    r"|docs/agents/merge-risk-paths\.txt$|\.github/workflows/(fix-conflicts|door)\.yml$)"
 )
 AGENT = re.compile(r"^(capture-agent/|fixtures/spool/|\.github/workflows/ci\.yml$|scripts/ci-changes$)")
 

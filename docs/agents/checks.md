@@ -146,6 +146,8 @@ notes in that comment are redacted, cut to 40 lines and put in a code block.
   to this file can only be tested after it merges.
 - `gh workflow run fix-conflicts.yml -f pr=<number>` runs it by hand, label or
   not; on a pull request without conflicts it does nothing.
+- What the fixer gives up on, the hourly conflict routine picks up:
+  `docs/agents/conflict-routine.md`.
 
 ## Choosing a stage
 

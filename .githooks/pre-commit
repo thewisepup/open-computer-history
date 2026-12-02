@@ -1,5 +1,12 @@
 #!/bin/sh
 set -e
+hooks_path="$(git config core.hooksPath || true)"
+case "$hooks_path" in
+  /*)
+    echo "pre-commit: core.hooksPath is absolute ($hooks_path); run: git config core.hooksPath .githooks" >&2
+    exit 1
+    ;;
+esac
 cd "$(git rev-parse --show-toplevel)"
 if ! command -v gitleaks >/dev/null 2>&1; then
   echo "pre-commit: gitleaks not found; install it with 'brew install gitleaks'" >&2
@@ -22,7 +29,7 @@ if ! "$PY" -c 'import xdist' >/dev/null 2>&1; then
   echo "pre-commit: pytest-xdist not found in $PY; run \"$PY\" -m pip install -e '.[test,dev]'" >&2
   exit 1
 fi
-"$PY" -m pytest -q -n 4 tests/unit
+"$PY" -m pytest -q -n auto tests/unit
 if ! "$PY" -m pyright --version >/dev/null 2>&1; then
   echo "pre-commit: pyright not found in $PY; run \"$PY\" -m pip install -e '.[test,dev]'" >&2
   exit 1

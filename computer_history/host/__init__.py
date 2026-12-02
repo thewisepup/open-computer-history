@@ -32,11 +32,12 @@ from computer_history.host.contract import (
     JobBusy,
     JobState,
 )
-from computer_history.host.live import NOTIFY_ENV_VAR, LiveHost
+from computer_history.host.live import GIT_LOCATION_VARS, NOTIFY_ENV_VAR, LiveHost
 
 __all__ = [
     "ALERT_REPEAT",
     "COMMAND_NAME",
+    "GIT_LOCATION_VARS",
     "NOTIFY_ENV_VAR",
     "OPEN_ACTIVITYWATCH",
     "AgentNotUnregistered",

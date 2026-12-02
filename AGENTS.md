@@ -81,7 +81,7 @@ each CI job run, which checks `main` requires, and where a new check belongs.
 
 While working, run `scripts/check-changed` instead of composing pytest lines:
 it runs the unit tests your diff can reach, then ruff and pyright on the
-changed files, through the worktree's venv and `-n 4`. `--dry-run` prints the
+changed files, through the worktree's venv and `-n auto`. `--dry-run` prints the
 plan and why each test runs.
 
 Tests sit in three folders, and the folder decides which stage runs a test
@@ -89,8 +89,8 @@ Tests sit in three folders, and the folder decides which stage runs a test
 
 | Folder | Holds | Run locally |
 |---|---|---|
-| `tests/unit/` | the product on hand-built inputs: temp SQLite, fake ActivityWatch, fake spool, property tests | `pytest -n 4 tests/unit` |
-| `tests/data/` | the `synthetic` package: datasets built through the real ingest and checked against their manifest, its renderers, cache and coverage rules (H8), and the `dev build-db` command | `pytest -n 4 --dist worksteal tests/data` |
+| `tests/unit/` | the product on hand-built inputs: temp SQLite, fake ActivityWatch, fake spool, property tests | `pytest -n auto tests/unit` |
+| `tests/data/` | the `synthetic` package: datasets built through the real ingest and checked against their manifest, its renderers, cache and coverage rules (H8), and the `dev build-db` command | `pytest -n auto --dist worksteal tests/data` |
 | `tests/e2e/` | the real Swift agent through the real CLI; skipped unless `CAPTURE_AGENT_BINARY` is set | `capture-agent/scripts/e2e.sh` |
 
 Bare `pytest` runs every folder; shared fakes and helpers sit in `tests/`.
@@ -103,12 +103,9 @@ checkout. `scripts/prune-worktrees` removes clean worktrees whose work has
 landed on `origin/main` (`--dry-run` to preview); the post-merge hook runs it
 after every pull in the main checkout.
 
-Several agents in several worktrees share one laptop, so local test runs stay
-small: `pytest -n 4`, never `-n auto` (one worker per core in each worktree
-at once freezes the machine), and run `tests/data/` and `scripts/mutate.sh`
-only when the task needs them, leaving the rest to CI.
-Never run TLC (`formal/check.sh`) unless Brandon asks for that run. CI keeps
-`-n auto` on its own runners.
+`-n auto` starts four workers off CI (the cap lives in `tests/conftest.py`);
+run `tests/data/` and `scripts/mutate.sh` only when the task needs them, and
+never run TLC (`formal/check.sh`) unless Brandon asks for that run.
 `setproctitle` stays out of every venv (`tests/unit/test_no_setproctitle.py`
 fails while it is installed): pytest-xdist uses it to rename each worker
 before every test, and on macOS each rename goes through LaunchServices,

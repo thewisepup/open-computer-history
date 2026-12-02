@@ -51,7 +51,7 @@ Review findings ratchet into rules:
 - **S7** A type that summarises other values is named for what it counts
   (`CaptureCounts`), never as the plural of an item type in the same package.
 - **S8** A value that picks behaviour is an Enum member, never a free string
-  compared in branches (`FindingKind`, not `counter == "full scan"`).
+  compared in branches (`FailureKind.SOURCE`, not `kind == "source"`).
 - **S9** Setup and teardown that two modules repeat becomes one context manager
   beside the owner of the resource (`transaction` in `store/db.py`).
 - **S10** A threshold constant is named for what it bounds
@@ -193,7 +193,7 @@ Review findings ratchet into rules:
 - **H12** A change to a domain concept updates its glossary entry in the same
   change.
 - **H13** **[checked]** in `tests/unit/test_standards.py`: `docs/agents/checks.md`
-  names every CI and nightly job.
+  names every CI job.
 - **H14** A narrowing assert repeated on a store read in tests becomes one helper
   beside the test fixtures (`stored_progress` in `tests/db_states.py`).
 - **H15** A constant a lower layer defines is imported, never restated under

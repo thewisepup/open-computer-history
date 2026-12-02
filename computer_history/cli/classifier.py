@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import sys
 from collections.abc import Callable
 
-from computer_history.classify import store_api_key
+from computer_history.classify import ApiKeyNotStored, store_api_key
 
 KEY_PROMPT = "OpenRouter API key (typing is hidden): "
 
@@ -27,6 +28,9 @@ def cmd_set_key(args: argparse.Namespace) -> int:
         key = getpass.getpass(KEY_PROMPT)
     except EOFError:
         key = ""
+    except KeyboardInterrupt:
+        print(file=sys.stderr)
+        raise ApiKeyNotStored("interrupted, nothing stored") from None
     service = store_api_key(args.host, args.profile, key)
     print(f'Stored the OpenRouter API key in the Keychain entry "{service}".')
     return 0

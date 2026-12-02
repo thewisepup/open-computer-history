@@ -944,3 +944,34 @@ def test_a_refused_keychain_write_names_no_secret(monkeypatch: pytest.MonkeyPatc
     assert (
         str(raised.value) == 'could not write the Keychain entry "Svc": bad item [secret] [secret]'
     )
+
+
+def test_a_keychain_entry_is_found_without_reading_its_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran = keychain_answers(monkeypatch, stdout='keychain: "login.keychain-db"\n')
+
+    assert LiveHost().has_keychain_password("Svc", "acct")
+    assert ran == [([live.SECURITY, "find-generic-password", "-s", "Svc", "-a", "acct"], None)]
+
+
+def test_a_missing_keychain_entry_is_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    keychain_answers(monkeypatch, live.KEYCHAIN_ITEM_MISSING)
+
+    assert not LiveHost().has_keychain_password("Svc", "acct")
+
+
+@pytest.mark.parametrize(
+    ("service", "account"),
+    [('Svc" -a evil', "acct"), ("Svc", "ac\\ct"), ("Svc\nadd-generic-password", "acct"), ("", "a")],
+    ids=["quote", "backslash", "newline", "empty"],
+)
+def test_a_keychain_name_that_could_break_the_security_line_is_refused(
+    monkeypatch: pytest.MonkeyPatch, service: str, account: str
+) -> None:
+    ran = keychain_answers(monkeypatch)
+
+    with pytest.raises(HostError, match="quote, backslash or control character"):
+        LiveHost().set_keychain_password(service, account, "sk-or-v1-secret")
+
+    assert ran == []

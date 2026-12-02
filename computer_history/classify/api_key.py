@@ -25,6 +25,12 @@ def read_api_key(host: Host, profile: Profile) -> str | None:
     return host.keychain_password(API_KEY_SERVICES[profile], API_KEY_ACCOUNT) or None
 
 
+def api_key_set(host: Host, profile: Profile) -> bool:
+    """Whether the profile's Keychain entry holds an OpenRouter API key, checked without reading
+    the key."""
+    return host.has_keychain_password(API_KEY_SERVICES[profile], API_KEY_ACCOUNT)
+
+
 def store_api_key(host: Host, profile: Profile, key: str) -> str:
     """Store the key in the profile's Keychain entry, replacing any stored before, and return the
     entry's service name."""

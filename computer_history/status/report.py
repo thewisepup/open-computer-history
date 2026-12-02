@@ -8,7 +8,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, TypeAlias
 
-from computer_history.classify import API_KEY_SERVICES, read_api_key
+from computer_history.classify import API_KEY_SERVICES, api_key_set
 from computer_history.host import Host, HostError
 from computer_history.sources import CaptureHealth, HealthFile, capture_health
 from computer_history.sources.activitywatch import AWApi
@@ -112,12 +112,19 @@ class SavedWatchdog:
     stopped: bool = False
 
 
+class ApiKeyState(Enum):
+    SET = "set"
+    UNSET = "unset"
+    UNREADABLE = "unreadable"
+
+
 @dataclass(frozen=True)
 class ClassificationDetails:
-    """Whether this profile's Keychain entry holds the OpenRouter API key classification needs."""
+    """Whether this profile's Keychain entry holds the OpenRouter API key classification needs,
+    and why it could not be read when it could not."""
 
     keychain_service: str
-    api_key_set: bool | None
+    api_key: ApiKeyState
     api_key_error: str | None = None
 
 
@@ -188,10 +195,10 @@ def status_report(
 def _classification(host: Host, profile: Profile) -> ClassificationDetails:
     service = API_KEY_SERVICES[profile]
     try:
-        key = read_api_key(host, profile)
+        found = api_key_set(host, profile)
     except HostError as exc:
-        return ClassificationDetails(service, None, str(exc))
-    return ClassificationDetails(service, key is not None)
+        return ClassificationDetails(service, ApiKeyState.UNREADABLE, str(exc))
+    return ClassificationDetails(service, ApiKeyState.SET if found else ApiKeyState.UNSET)
 
 
 def _store_details(

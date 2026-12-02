@@ -52,6 +52,7 @@ from computer_history.stable import (
     version_name,
 )
 from computer_history.status import (
+    ApiKeyState,
     CaptureGaps,
     ClassificationDetails,
     InstallDetails,
@@ -176,12 +177,13 @@ def _activitywatch(
 
 def _print_classification(details: ClassificationDetails) -> None:
     print("Classification:")
-    if details.api_key_set is None:
-        print(f"  api key       cannot be read: {details.api_key_error}")
-    elif details.api_key_set:
-        print(f'  api key       set (Keychain entry "{details.keychain_service}")')
-    else:
-        print("  off: no API key, run `classifier set-key`")
+    match details.api_key:
+        case ApiKeyState.UNREADABLE:
+            print(f"  api key       cannot be read: {details.api_key_error}")
+        case ApiKeyState.SET:
+            print(f'  api key       set (Keychain entry "{details.keychain_service}")')
+        case ApiKeyState.UNSET:
+            print("  off: no API key, run `classifier set-key`")
 
 
 def _print_install(install: InstallDetails, profile: Profile, now: datetime) -> None:

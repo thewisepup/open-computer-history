@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import urllib.error
@@ -34,6 +35,7 @@ from computer_history.classify import (
     ModelTimeout,
     OpenRouterClient,
     Role,
+    Usage,
     post_json,
 )
 from computer_history.classify import client as model_client
@@ -91,10 +93,10 @@ def test_every_call_carries_the_routing_strict_schema_timeout_and_output_cap() -
 
     [(url, headers, body, timeout)] = transport.sent
     assert url == OPENROUTER_URL
-    assert timeout == CALL_TIMEOUT_SECONDS == 120
+    assert timeout == CALL_TIMEOUT_SECONDS
     assert headers["Authorization"] == f"Bearer {KEY}"
     assert body == {
-        "model": "openai/gpt-oss-120b",
+        "model": MODEL,
         "messages": [
             {"role": "system", "content": "rules"},
             {"role": "user", "content": "digests"},
@@ -120,7 +122,7 @@ def test_every_call_carries_the_routing_strict_schema_timeout_and_output_cap() -
 def test_a_reply_brings_back_its_text_and_the_reported_tokens_and_cost() -> None:
     found = OpenRouterClient(KEY, transport=answering(200, completion())).complete(REQUEST)
 
-    assert found == ModelReply('{"labels": []}', 20512, 288, 0.00123, cut_off=False)
+    assert found == ModelReply('{"labels": []}', Usage(20512, 288, 0.00123), cut_off=False)
 
 
 def test_a_reply_the_output_cap_ended_is_cut_off_and_still_reports_its_cost() -> None:
@@ -128,7 +130,7 @@ def test_a_reply_the_output_cap_ended_is_cut_off_and_still_reports_its_cost() ->
 
     found = OpenRouterClient(KEY, transport=answering(200, answer)).complete(REQUEST)
 
-    assert found == ModelReply(CUT_OFF_TEXT, 20512, 1800, 0.002, cut_off=True)
+    assert found == ModelReply(CUT_OFF_TEXT, Usage(20512, 1800, 0.002), cut_off=True)
 
 
 def test_a_rate_limited_call_is_its_own_failure() -> None:
@@ -141,7 +143,7 @@ def test_a_rate_limited_call_is_its_own_failure() -> None:
 def test_a_call_with_no_answer_in_time_is_a_timeout() -> None:
     transport = StubTransport(TimeoutError("timed out"))
 
-    with pytest.raises(ModelTimeout, match="within 120s"):
+    with pytest.raises(ModelTimeout, match=f"within {CALL_TIMEOUT_SECONDS}s"):
         OpenRouterClient(KEY, transport=transport).complete(REQUEST)
 
 
@@ -157,7 +159,7 @@ def test_a_call_with_no_answer_in_time_is_a_timeout() -> None:
         (HttpAnswer(502, b"<html>bad gateway</html>"), "OpenRouter answered 502: no error message"),
         (
             HttpAnswer(200, json.dumps({"choices": [], "usage": {}}).encode()),
-            "not a chat completion with its usage and cost",
+            "not a chat completion",
         ),
         (
             HttpAnswer(
@@ -166,12 +168,29 @@ def test_a_call_with_no_answer_in_time_is_a_timeout() -> None:
                     completion() | {"usage": {"prompt_tokens": 1, "completion_tokens": 2}}
                 ).encode(),
             ),
-            "not a chat completion with its usage and cost",
+            "reported no usage and cost",
         ),
-        (HttpAnswer(200, b"not json"), "not a chat completion"),
+        (
+            HttpAnswer(200, json.dumps({"choices": completion()["choices"]}).encode()),
+            "reported no usage and cost",
+        ),
+        (HttpAnswer(200, b"not json"), "not JSON"),
         (ConnectionRefusedError(61, "Connection refused"), "could not reach OpenRouter"),
+        (
+            http.client.IncompleteRead(b'{"cho', 900),
+            "could not read OpenRouter's answer: IncompleteRead",
+        ),
     ],
-    ids=["refused", "not-json-error", "no-choices", "no-cost", "not-json", "unreachable"],
+    ids=[
+        "refused",
+        "not-json-error",
+        "no-choices",
+        "no-cost",
+        "no-usage",
+        "not-json",
+        "unreachable",
+        "cut-short",
+    ],
 )
 def test_an_answer_that_is_no_reply_is_a_failed_call(
     answer: HttpAnswer | Exception, message: str
@@ -180,12 +199,27 @@ def test_an_answer_that_is_no_reply_is_a_failed_call(
         OpenRouterClient(KEY, transport=StubTransport(answer)).complete(REQUEST)
 
 
-def test_a_provider_failure_inside_the_reply_is_a_failed_call() -> None:
-    answer = completion(None, finish="error")
+def test_a_provider_failure_inside_the_reply_still_carries_the_reported_usage() -> None:
+    answer = completion(None, finish="error", completion_tokens=40, cost=0.0007)
     answer["choices"][0]["error"] = {"code": 502, "message": "upstream died"}
 
-    with pytest.raises(ModelCallFailed, match="partway through"):
+    with pytest.raises(ModelCallFailed, match="partway through") as raised:
         OpenRouterClient(KEY, transport=answering(200, answer)).complete(REQUEST)
+
+    assert raised.value.usage == Usage(20512, 40, 0.0007)
+
+
+def test_content_in_parts_is_an_unexpected_shape_with_its_usage() -> None:
+    answer = completion()
+    answer["choices"][0]["message"]["content"] = [{"type": "text", "text": "{}"}]
+
+    with pytest.raises(
+        ModelCallFailed, match="unexpected shape: its content is not text"
+    ) as raised:
+        OpenRouterClient(KEY, transport=answering(200, answer)).complete(REQUEST)
+
+    assert raised.value.usage == Usage(20512, 288, 0.00123)
+    assert "[{" not in str(raised.value)
 
 
 def test_the_key_never_appears_in_a_failure_even_when_openrouter_echoes_it() -> None:
@@ -215,11 +249,12 @@ def test_post_json_returns_an_error_status_and_raises_a_timeout(
 
     monkeypatch.setattr(model_client.urllib.request, "urlopen", urlopen)
 
-    assert post_json(OPENROUTER_URL, {"A": "b"}, b"{}", 120) == HttpAnswer(429, b"slow down")
+    answer = post_json(OPENROUTER_URL, {"A": "b"}, b"{}", CALL_TIMEOUT_SECONDS)
+    assert answer == HttpAnswer(429, b"slow down")
     with pytest.raises(TimeoutError):
-        post_json(OPENROUTER_URL, {"A": "b"}, b"{}", 120)
+        post_json(OPENROUTER_URL, {"A": "b"}, b"{}", CALL_TIMEOUT_SECONDS)
     request, timeout = asked[0]
-    assert (request.get_method(), request.data, timeout) == ("POST", b"{}", 120)
+    assert (request.get_method(), request.data, timeout) == ("POST", b"{}", CALL_TIMEOUT_SECONDS)
 
 
 def test_the_fake_serves_scripted_replies_and_failures_in_order() -> None:
@@ -233,7 +268,7 @@ def test_the_fake_serves_scripted_replies_and_failures_in_order() -> None:
         model.complete(REQUEST)
     with pytest.raises(ModelRateLimited):
         model.complete(REQUEST)
-    assert model.complete(REQUEST).cost == 1.75
+    assert model.complete(REQUEST).usage.cost == 1.75
     with pytest.raises(AssertionError, match="more than scripted"):
         model.complete(REQUEST)
     assert model.requests == [REQUEST] * 6

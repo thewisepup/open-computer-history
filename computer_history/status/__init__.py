@@ -16,6 +16,7 @@ the status command in cli/ prints it
 """
 
 from computer_history.status.report import (
+    ApiKeyState,
     CaptureGaps,
     ClassificationDetails,
     InstallDetails,
@@ -27,6 +28,7 @@ from computer_history.status.report import (
 )
 
 __all__ = [
+    "ApiKeyState",
     "CaptureGaps",
     "ClassificationDetails",
     "InstallDetails",

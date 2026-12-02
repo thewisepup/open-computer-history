@@ -128,4 +128,4 @@ def test_status_asks_launchd_nothing_without_a_live_folder_or_plists(
 
     run(checkout, "status", "--db-path", str(db_path), *UNREACHABLE_AW, host=host)
 
-    assert host.calls == [("keychain_password", API_KEY_SERVICES[Profile.DEV])]
+    assert host.calls == [("has_keychain_password", API_KEY_SERVICES[Profile.DEV])]

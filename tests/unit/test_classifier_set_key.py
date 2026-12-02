@@ -24,13 +24,17 @@ DEV_ENTRY = (API_KEY_SERVICES[Profile.DEV], API_KEY_ACCOUNT)
 NO_KEY_LINE = "  off: no API key, run `classifier set-key`"
 
 
-def typed(monkeypatch: pytest.MonkeyPatch, answer: str | None) -> list[str]:
+def typed(
+    monkeypatch: pytest.MonkeyPatch, answer: str | type[KeyboardInterrupt] | None
+) -> list[str]:
     prompts: list[str] = []
 
     def hidden_prompt(prompt: str = "") -> str:
         prompts.append(prompt)
         if answer is None:
             raise EOFError
+        if not isinstance(answer, str):
+            raise answer
         return answer
 
     monkeypatch.setattr(getpass, "getpass", hidden_prompt)
@@ -60,11 +64,15 @@ def test_set_key_prompts_without_echo_and_stores_the_key_in_the_dev_entry(
         ("   ", "no key given, nothing stored"),
         (None, "no key given, nothing stored"),
         ("sk-or-v1-abc def", "the key holds spaces or unprintable characters"),
+        (KeyboardInterrupt, "interrupted, nothing stored"),
     ],
-    ids=["blank", "ctrl-d", "inner-space"],
+    ids=["blank", "ctrl-d", "inner-space", "ctrl-c"],
 )
 def test_set_key_refuses_a_blank_or_garbled_key_and_stores_nothing(
-    monkeypatch: pytest.MonkeyPatch, run: RunCli, answer: str | None, reason: str
+    monkeypatch: pytest.MonkeyPatch,
+    run: RunCli,
+    answer: str | type[KeyboardInterrupt] | None,
+    reason: str,
 ) -> None:
     typed(monkeypatch, answer)
     host = FakeHost()
@@ -72,9 +80,10 @@ def test_set_key_refuses_a_blank_or_garbled_key_and_stores_nothing(
     code, _, err = run(cli_app.CODE_LOCATION, "classifier", "set-key", host=host)
 
     assert code == 1
-    assert err.startswith(f"classifier set-key failed: {reason}")
+    assert f"classifier set-key failed: {reason}" in err
     assert host.keychain == {}
-    assert answer is None or answer not in err
+    assert not isinstance(answer, str) or answer not in err
+    assert "Traceback" not in err
 
 
 def test_set_key_reports_a_keychain_that_refuses_the_write(
@@ -147,6 +156,6 @@ def test_status_json_says_no_api_key_is_set(run: RunCli, db_path: Path) -> None:
     assert code == 0, err
     assert json.loads("\n".join(out))["classification"] == {
         "keychain_service": DEV_ENTRY[0],
-        "api_key_set": False,
+        "api_key": "unset",
         "api_key_error": None,
     }

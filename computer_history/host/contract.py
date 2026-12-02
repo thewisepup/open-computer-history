@@ -116,6 +116,11 @@ class Host(Protocol):
         None when there is none."""
         ...
 
+    def has_keychain_password(self, service: str, account: str) -> bool:
+        """Whether the login Keychain holds a generic password under this service and account,
+        found without reading the password."""
+        ...
+
     def set_keychain_password(self, service: str, account: str, password: str) -> None:
         """Store a generic password in the login Keychain, replacing any stored before."""
         ...

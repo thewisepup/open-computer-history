@@ -345,6 +345,12 @@ class FakeHost:
             raise HostError(self.keychain_error)
         return self.keychain.get((service, account))
 
+    def has_keychain_password(self, service: str, account: str) -> bool:
+        self.calls.append(("has_keychain_password", service))
+        if self.keychain_error is not None:
+            raise HostError(self.keychain_error)
+        return (service, account) in self.keychain
+
     def set_keychain_password(self, service: str, account: str, password: str) -> None:
         self.calls.append(("set_keychain_password", service))
         if self.keychain_error is not None:

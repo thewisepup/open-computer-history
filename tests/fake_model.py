@@ -4,12 +4,14 @@ request."""
 from __future__ import annotations
 
 from computer_history.classify import (
+    CALL_TIMEOUT_SECONDS,
     ModelCallFailed,
     ModelClient,
     ModelRateLimited,
     ModelReply,
     ModelRequest,
     ModelTimeout,
+    Usage,
 )
 
 DEFAULT_COST = 0.0004
@@ -29,7 +31,7 @@ def reply(
     completion_tokens: int = DEFAULT_COMPLETION_TOKENS,
     cut_off: bool = False,
 ) -> ModelReply:
-    return ModelReply(text, prompt_tokens, completion_tokens, cost, cut_off)
+    return ModelReply(text, Usage(prompt_tokens, completion_tokens, cost), cut_off)
 
 
 def malformed(*, cost: float = DEFAULT_COST) -> ModelReply:
@@ -43,7 +45,7 @@ def cut_off(*, cost: float = DEFAULT_COST) -> ModelReply:
 
 
 def timed_out() -> ModelTimeout:
-    return ModelTimeout("OpenRouter did not answer within 120s")
+    return ModelTimeout(f"OpenRouter did not answer within {CALL_TIMEOUT_SECONDS}s")
 
 
 def rate_limited() -> ModelRateLimited:

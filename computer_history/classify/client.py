@@ -1,18 +1,19 @@
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import Protocol
+from typing import Protocol, cast
 
 from computer_history.host import COMMAND_NAME
 from computer_history.text import clean_text
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-MODEL = "openai/gpt-oss-120b"  # provisional: the model eval in issue 299 picks the final one
+MODEL = "openai/gpt-oss-120b"
 REASONING: Mapping[str, object] = {"effort": "low"}
 PROVIDER_ROUTING: Mapping[str, object] = {
     "zdr": True,
@@ -27,8 +28,22 @@ MAX_ERROR_DETAIL = 200
 CUT_OFF_FINISH = "length"
 
 
+@dataclass(frozen=True)
+class Usage:
+    """The tokens and cost OpenRouter reported for one call."""
+
+    prompt_tokens: int
+    completion_tokens: int
+    cost: float
+
+
 class ModelCallFailed(Exception):
-    """A call to the model that brought back no reply."""
+    """A call to the model that brought back no reply, with the usage OpenRouter reported for it
+    when it reported any."""
+
+    def __init__(self, message: str, usage: Usage | None = None) -> None:
+        super().__init__(message)
+        self.usage = usage
 
 
 class ModelTimeout(ModelCallFailed):
@@ -63,13 +78,11 @@ class ModelRequest:
 
 @dataclass(frozen=True)
 class ModelReply:
-    """The reply's text with the tokens and cost OpenRouter reported for it, and whether the
-    output-token cap cut it off."""
+    """The reply's text with the usage OpenRouter reported for it, and whether the output-token
+    cap cut it off."""
 
     text: str
-    prompt_tokens: int
-    completion_tokens: int
-    cost: float
+    usage: Usage
     cut_off: bool
 
 
@@ -125,6 +138,9 @@ class OpenRouterClient:
         except OSError as exc:
             detail = self._without_key(str(exc))
             raise ModelCallFailed(f"could not reach OpenRouter: {detail}") from None
+        except http.client.HTTPException as exc:
+            detail = self._without_key(f"{type(exc).__name__}: {exc}")
+            raise ModelCallFailed(f"could not read OpenRouter's answer: {detail}") from None
         if answer.status == RATE_LIMITED:
             raise ModelRateLimited(f"OpenRouter is rate-limiting calls: {self._detail(answer)}")
         if answer.status != 200:
@@ -161,22 +177,48 @@ def _body(request: ModelRequest) -> dict[str, object]:
 
 def _reply(body: bytes) -> ModelReply:
     try:
-        found = json.loads(body)
-        choice = found["choices"][0]
-        usage = found["usage"]
-        error = choice.get("error")
-        text = choice["message"]["content"] or ""
-        reply = ModelReply(
-            text=str(text),
-            prompt_tokens=int(usage["prompt_tokens"]),
-            completion_tokens=int(usage["completion_tokens"]),
-            cost=float(usage["cost"]),
-            cut_off=choice.get("finish_reason") == CUT_OFF_FINISH,
-        )
-    except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+        found: object = json.loads(body)
+    except ValueError as exc:
+        raise ModelCallFailed("OpenRouter's answer is not JSON") from exc
+    answer = _object(found)
+    choices = answer.get("choices") if answer is not None else None
+    choice = (
+        _object(cast(list[object], choices)[0]) if isinstance(choices, list) and choices else None
+    )
+    if answer is None or choice is None:
+        raise ModelCallFailed("OpenRouter's answer is not a chat completion")
+    usage = _usage(answer.get("usage"))
+    if choice.get("error"):
+        raise ModelCallFailed("OpenRouter's provider failed partway through the reply", usage)
+    if usage is None:
+        raise ModelCallFailed("OpenRouter reported no usage and cost for the reply")
+    message = _object(choice.get("message"))
+    content = message.get("content", "") if message is not None else None
+    if not isinstance(content, str | None):
         raise ModelCallFailed(
-            "OpenRouter's answer is not a chat completion with its usage and cost"
-        ) from exc
-    if error:
-        raise ModelCallFailed("OpenRouter's provider failed partway through the reply")
-    return reply
+            "OpenRouter's reply has an unexpected shape: its content is not text", usage
+        )
+    if message is None:
+        raise ModelCallFailed(
+            "OpenRouter's reply has an unexpected shape: it has no message", usage
+        )
+    return ModelReply(content or "", usage, cut_off=choice.get("finish_reason") == CUT_OFF_FINISH)
+
+
+def _object(value: object) -> Mapping[str, object] | None:
+    return cast(Mapping[str, object], value) if isinstance(value, dict) else None
+
+
+def _usage(value: object) -> Usage | None:
+    """The reported usage, or None when it is missing or not numbers."""
+    usage = _object(value)
+    if usage is None:
+        return None
+    prompt, completion, cost = (
+        usage.get(name) for name in ("prompt_tokens", "completion_tokens", "cost")
+    )
+    if not (
+        isinstance(prompt, int) and isinstance(completion, int) and isinstance(cost, int | float)
+    ):
+        return None
+    return Usage(prompt, completion, float(cost))

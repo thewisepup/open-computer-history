@@ -466,8 +466,8 @@ Stable watchdog:
 
 Read-only: it never creates, migrates or writes, never changes the spool, and
 never notifies. Everything down to `Backups:` is the given database's own, and
-`Classification:` reads this profile's Keychain entry for the OpenRouter key
-(the key itself is never shown); the
+`Classification:` checks this profile's Keychain entry for the OpenRouter key
+without reading the key; the
 three `Stable` sections describe the stable install whichever profile runs.
 `Watchdog checks` are the watchdog's findings, judged now by its thresholds,
 in the same words as `Stable watchdog`. Gaps are unobserved time, never assumed
@@ -705,8 +705,7 @@ The key goes into the login Keychain, never a file, the database or a log:
 dev's entry is `ComputerHistory-dev OpenRouter API key`, stable's
 `ComputerHistory OpenRouter API key`, so each profile can carry its own key
 and spending limit. Running it again replaces the key. With no key,
-classification is off and `status` says so. The key is handed to the
-Keychain's `security` tool on its input, never on its command line.
+classification is off and `status` says so.
 
 ## logs — what the commands did
 

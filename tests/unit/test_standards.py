@@ -886,6 +886,8 @@ CATCHES_A_LIBRARY_ERROR = {
     " date.fromisoformat's error into the ArgumentTypeError argparse prints",
     "computer_history/cli/classifier.py::cmd_set_key::EOFError": "Ctrl-D at the hidden key prompt"
     " is an empty answer, refused as no key given",
+    "computer_history/cli/classifier.py::cmd_set_key::KeyboardInterrupt": "Ctrl-C at the hidden"
+    " key prompt stores nothing and fails without a traceback",
     "computer_history/cli/ingest.py::cmd_ingest::KeyboardInterrupt": "Ctrl-C is how ingest"
     " --watch stops, and it exits 0",
     "computer_history/cli/logs.py::cmd_logs::BrokenPipeError": "whatever reads stdout (head, a"

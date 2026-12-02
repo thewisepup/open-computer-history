@@ -261,9 +261,16 @@ class LiveHost:
         )
 
     def keychain_password(self, service: str, account: str) -> str | None:
+        found = self._find_keychain_entry(service, account, "-w")
+        return None if found is None else found.removesuffix("\n")
+
+    def has_keychain_password(self, service: str, account: str) -> bool:
+        return self._find_keychain_entry(service, account) is not None
+
+    def _find_keychain_entry(self, service: str, account: str, *flags: str) -> str | None:
         doing = f'read the Keychain entry "{service}"'
         found = _command(
-            [SECURITY, "find-generic-password", "-s", service, "-a", account, "-w"],
+            [SECURITY, "find-generic-password", "-s", service, "-a", account, *flags],
             doing,
             timeout=QUICK_COMMAND_TIMEOUT_SECONDS,
         )
@@ -271,10 +278,16 @@ class LiveHost:
             return None
         if found.returncode != 0:
             raise HostError(_keychain_failure(doing, found))
-        return found.stdout.removesuffix("\n")
+        return found.stdout
 
     def set_keychain_password(self, service: str, account: str, password: str) -> None:
         doing = f'write the Keychain entry "{service}"'
+        for name in (service, account):
+            if not name or any(char in '"\\' or not char.isprintable() for char in name):
+                raise HostError(
+                    f"could not {doing}: {name!r} is empty or holds a quote, backslash or"
+                    " control character"
+                )
         data = password.encode().hex()
         line = f'add-generic-password -U -s "{service}" -a "{account}" -X {data}\n'
         done = _command([SECURITY, "-i"], doing, timeout=KEYCHAIN_WRITE_TIMEOUT_SECONDS, stdin=line)

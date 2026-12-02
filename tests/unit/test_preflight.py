@@ -18,7 +18,7 @@ def load_preflight() -> Any:
     spec = spec_from_loader("preflight", loader)
     assert spec is not None
     module = module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclasses resolve annotations through it
+    sys.modules[spec.name] = module
     loader.exec_module(module)
     return module
 

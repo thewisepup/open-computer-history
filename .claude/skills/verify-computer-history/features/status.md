@@ -15,6 +15,9 @@ database's backups and the stable install's state.
 - `status-screenshots` the screenshots section: last kept, counts by status, disk, the no-permission warning.
 - `status-aw-down` ActivityWatch unreachable opens with a banner and its check reads `unreachable`.
 - `status-stable` the `Backups`, `Stable install`, `Stable install's LaunchAgents` and `Stable watchdog` sections.
+- `status-newer` a database newer than the CLI is reported and refused, never written.
+- `status-outdated` an outdated schema gets a note and is not migrated.
+- `status-not-a-database` a file that is not a database is refused with no traceback.
 
 ## How to get to it (user POV)
 
@@ -80,6 +83,27 @@ Preconditions:
   [backup](./backup.md)), `Stable install:` (`this run      dev`, then the
   stable install's versions), `Stable install's LaunchAgents:` and
   `Stable watchdog:`.
+- **Newer database** (`status-newer`). After the Agent alive steps, set
+  `DB="${TMPDIR%/}/chv/$CHV_RUN/history.db"` and mark it newer than the CLI:
+  `sqlite3 "$DB" "PRAGMA user_version=99"`. `$C cli status` exits `1`; stdout
+  keeps `Database: ... (... KB, schema v99)`, the checks and the stable
+  sections, skipping Sources through Rows; stderr
+  `cannot use <run db>: schema v99 is newer than this CLI understands (v6); upgrade computer-history`
+  (`v6` is this CLI's schema, the newest migration's number).
+  `$C cli status --json` has `"state": "newer"`, `"schema_version": 99` and
+  `"supported_schema_version": 6` under `database`. `$C cli ingest` exits `1`
+  with the same stderr.
+- **Outdated database** (`status-outdated`). `sqlite3 "$DB" "PRAGMA user_version=5"`.
+  `$C cli status` exits `0` with
+  ``note: this CLI uses schema v6; `computer-history ingest` will migrate the database. No store details until then.``
+  after the Ingest line, and `$C cli backfill --dry-run` exits `1` with
+  ``cannot read <run db>: this CLI uses schema v6; `computer-history ingest` will migrate the database``.
+- **Not a database** (`status-not-a-database`). Remove `$DB-wal` and
+  `$DB-shm`, then overwrite `$DB` with a line of plain text. `$C cli status`
+  exits `1` with no `Database:` line and stderr
+  `cannot open <run db>: file is not a database`; `$C cli ingest` and
+  `$C cli rebuild-signals` exit `1` with the same line. Start a fresh run
+  after.
 
 ## Gotchas
 
@@ -106,3 +130,13 @@ Preconditions:
 - `today` counts only stored records; a spooled record is not in it until ingested.
 - Until some ax-text record is stored, the agent section is the one-line form
   even when the spool holds a fresh record.
+- `status --json` is as read-only as the text report: on a fresh run it
+  reads `"state": "missing"`, `"created": false` under `database`, with
+  `rows` and `sources` `null`, and no database file appears. After the
+  fixture ingest its `rows.observations` (37) equals the text `Rows:` block
+  and `$C sql "SELECT COUNT(*) FROM observations"`.
+- The Newer, Outdated and Not a database steps write the run's database with `sqlite3`
+  directly, the one step that does not go through the CLI; aim it only at
+  `${TMPDIR%/}/chv/$CHV_RUN/history.db`. A database busy while another
+  process migrates it (`cannot open ...: database is locked`) is not driven:
+  `tests/unit/test_store_open.py` covers it.

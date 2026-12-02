@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
-from computer_history.logs import SHOWN_FIELD
+from computer_history.logs import Fields, fields
 from computer_history.sources.commit import FailureKind
 from computer_history.sources.ingest_health import FailureStreak
 from computer_history.sources.runner import CycleSummary, IngestOutcome
@@ -34,37 +34,39 @@ class CycleReporter:
 
     def __call__(self, summary: CycleSummary, delay: float | None = None) -> None:
         recovery = None if self._streak is None else self._streak.record(summary)
-        fields: dict[str, object] = {
+        record: Fields = {
             "duration_ms": round(summary.duration_s * 1000),
             "streams": {name: _counts(o) for name, o in summary.outcomes.items()},
         }
         if self._shown:
-            fields[SHOWN_FIELD] = True
+            record["shown"] = True
         if summary.ok:
             self._seen.clear()
-            log.info("cycle ok: %s", self._describe(summary) or "no streams", extra=fields)
+            log.info(
+                "cycle ok: %s", self._describe(summary) or "no streams", extra=fields(**record)
+            )
         else:
-            fields["failures"] = [
+            record["failures"] = [
                 {"stream": f.stream, "kind": f.kind.value, "error": f.error}
                 for f in summary.failures
             ]
             if delay is not None:
-                fields["retry_s"] = round(delay)
+                record["retry_s"] = round(delay)
             if self._streak is not None:
-                fields["streak"] = self._streak.failures
+                record["streak"] = self._streak.failures
             log.error(
                 "cycle failed: %s",
                 self._describe(summary),
-                extra=fields,
+                extra=fields(**record),
                 exc_info=self._new_cause(summary),
             )
         if recovery is not None:
             log.info(
                 "ingest recovered",
-                extra={
-                    "failed_cycles": recovery.failed_cycles,
-                    "failing_since": recovery.failing_since.isoformat(),
-                },
+                extra=fields(
+                    failed_cycles=recovery.failed_cycles,
+                    failing_since=recovery.failing_since.isoformat(),
+                ),
             )
 
     def _new_cause(self, summary: CycleSummary) -> BaseException | None:

@@ -25,10 +25,14 @@ Review findings ratchet into rules:
 
 - **C1** **[checked]** Comments are single plain lines: no multi-line blocks, no
   reasoning clauses (`;`, "because", "so that", "to avoid").
-- **C2** Default is no comment. The exceptions: enumerating values
-  (`source TEXT NOT NULL, -- 'aw-window' | 'aw-afk' | 'aw-web'`) and one
-  plain sentence for something a reader truly cannot see in the code.
-  Rationale belongs in commit messages and tickets.
+- **C2** **[checked]** in part. Default is no comment. The exceptions:
+  enumerating values (`source TEXT NOT NULL, -- 'aw-window' | 'aw-afk' | 'aw-web'`)
+  and one plain sentence for something a reader truly cannot see in the code.
+  Rationale belongs in commit messages and tickets. The test fails on any
+  Python comment that is not a tool pragma, a quoted value enumeration, a
+  shebang or encoding line, or a line in `tests/comment_allowlist.txt`; the
+  reviewer still judges whether each allowlisted comment earns its place,
+  and comments in SQL migrations.
 - **C3** **[checked]** Function and class docstrings are at most two sentences.
 - **C4** **[checked]** Docstrings carry no doc references (DESIGN.md, `§`, ticket
   numbers) and no Sphinx/reST markup (`:func:`, double backticks, `::`).
@@ -128,12 +132,13 @@ Review findings ratchet into rules:
 - **L2** **[checked]** The message is a string literal naming what happened
   (`"backfill started"`), never an f-string or a concatenation; the data goes in
   `extra=` fields.
-- **L3** Field names are the same everywhere and carry their unit:
-  `duration_ms`, `inserted`, `skipped` (already stored), `held_back`,
-  `rejected`, `failed`, `stream`, `bucket`, `event_id`, `file`, `line`, `error`.
-  A name `LogRecord` already uses (`created`, `filename`, `module`, `name`)
-  cannot be a field. `%s` arguments only repeat fields as a human summary (the
-  watch cycle's line).
+- **L3** **[checked]** Field names are the same everywhere and carry their
+  unit: the names, their types and their units are the `Fields` TypedDict in
+  `computer_history/logs/fields.py`, every `extra=` is `fields(...)` (a test),
+  and pyright rejects an unknown key or a wrongly typed value. A name
+  `LogRecord` already uses (`created`, `filename`, `module`, `name`) cannot be
+  a field. `%s` arguments only repeat fields as a human summary (the watch
+  cycle's line).
 - **L4** The run id and the command come from the context `configure` sets on
   every record; never pass them by hand.
 - **L5** The level says who has to act: CRITICAL, the command itself crashed;
@@ -166,9 +171,11 @@ Review findings ratchet into rules:
   per concern (`lifecycle`, `capture`, `spool`, `screenshots`, `ocr`), real
   levels, and captured text only as the `private:` detail, never in the public
   message.
-- **L13** A field whose values are a closed set is an Enum shared by every unit
-  of work that writes it (`Outcome` for `outcome`), never free strings repeated
-  in each module.
+- **L13** **[checked]** in part: a field whose values are a closed set is an
+  Enum shared by every unit of work that writes it (`Outcome` for `outcome`),
+  never free strings repeated in each module. `Fields` types `outcome` as
+  `Outcome`, so a raw string fails pyright; other closed sets are still the
+  reviewer's call.
 
 ## Hygiene
 

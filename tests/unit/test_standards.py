@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.scripts import load_script
+
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "computer_history"
 SOURCES = sorted(PACKAGE.rglob("*.py"))
@@ -333,14 +335,12 @@ TEMPLATE_EVIDENCE = {
 }
 PR_DOC = REPO / "docs" / "agents" / "pull-requests.md"
 PR_TEMPLATE = REPO / ".github" / "pull_request_template.md"
+check_pr_body = load_script("check-pr-body")
 
 
 def test_the_pull_request_template_has_every_section_of_the_shape() -> None:
-    doc = PR_DOC.read_text(encoding="utf-8")
-    shape = re.findall(r"^\d+\. \*\*(.+?)\*\*", doc[doc.index("## The shape") :], re.MULTILINE)
-    template = PR_TEMPLATE.read_text(encoding="utf-8")
-    sections = re.findall(r"^## (.+)$|^<summary>(.+)</summary>$", template, re.MULTILINE)
-    named = [heading or summary for heading, summary in sections]
+    shape = check_pr_body.shape(PR_DOC.read_text(encoding="utf-8"))
+    named = check_pr_body.named(PR_TEMPLATE.read_text(encoding="utf-8"))
 
     assert shape
     assert [s for s in shape if s not in named] == [], "add these sections to the PR template"

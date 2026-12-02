@@ -36,9 +36,9 @@ summaries.
   Swift encoder and the Python spool adapter are both tested against.
 - `formal/` — a TLA+ model of the spool handoff (agent -> spool -> ingest).
   `formal/check.sh` is run by hand only, and agents never run it on their own.
-  When a diff touches the handoff files listed in
-  `.claude/skills/verify-spool-handoff`, say so in the PR as a `[Gap]` call-out
-  and leave the run to Brandon, who runs it by hand or asks for it.
+  A diff touching a file in `formal/handoff-paths.txt` needs a `[Gap]`
+  call-out in its PR (the `pr-body` check holds it to that); leave the run to
+  Brandon, who runs it by hand or asks for it.
 - `scripts/mutate.sh` — mutation testing of `computer_history/` with a kill
   matrix of which tests catch which bugs; `.claude/skills/mutation-audit`
   says when to run it and which tests to keep.

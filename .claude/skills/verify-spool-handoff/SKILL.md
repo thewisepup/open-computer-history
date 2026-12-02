@@ -19,8 +19,10 @@ the bounds in the configs.
 ## Does your change touch it?
 
 The check is manual only: agents never run `formal/check.sh` on their own.
-If the diff touches any of these files, add a PR `[Gap]` call-out naming them
-and saying the model check has not been run, and leave the run to Brandon.
+If the diff touches a file in `formal/handoff-paths.txt`, add a PR `[Gap]`
+call-out naming them and saying the model check has not been run, and leave
+the run to Brandon. The `pr-body` check fails the pull request until it has
+one. The table maps each of those files to the model actions it implements.
 
 | Code | Model action |
 |---|---|
@@ -171,15 +173,10 @@ replay it.
 
 ## Coverage record
 
-Last confirmed that the model describes the code at commit `db73dda`, with every config (`formal/check.sh --all`); `one_ingest` and `two_ingests` were run again at `9743bad`, with the model and these files unchanged. Files:
-`capture-agent/Sources/CaptureAgent/SpoolWriter.swift`,
-`computer_history/sources/capture_spool/adapter.py`,
-`computer_history/sources/capture_spool/spool.py`,
-`computer_history/sources/commit.py`, `computer_history/store/observations.py`,
-`computer_history/sources/runner.py`, `computer_history/cli/ingest.py`.
+Last confirmed that the model describes the code at commit `db73dda`, with every config (`formal/check.sh --all`); `one_ingest` and `two_ingests` were run again at `9743bad`, with the model and the files in `formal/handoff-paths.txt` unchanged.
 
 ```bash
-git diff --stat db73dda -- capture-agent/Sources/CaptureAgent/SpoolWriter.swift computer_history/sources/capture_spool/adapter.py computer_history/sources/capture_spool/spool.py computer_history/sources/commit.py computer_history/store/observations.py computer_history/sources/runner.py computer_history/cli/ingest.py
+git diff --stat db73dda -- $(grep -v '^#' formal/handoff-paths.txt)
 ```
 
 If that shows changes, re-read them against the table above. Move the commit

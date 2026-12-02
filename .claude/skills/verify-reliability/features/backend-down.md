@@ -25,8 +25,8 @@ Preconditions:
 
 - A fresh run (`eval "$($C up)"`), `$C doctor` all `ok`.
 - About 8 minutes: run the steps as one backgrounded script. The outage
-  has to be over 5 minutes, or a missed stretch would still be under
-  `status`'s 5m gap threshold and prove nothing.
+  has to be longer than `status`'s gap threshold (`MIN_GAP_SECONDS`, 5m),
+  or a missed stretch would not show and prove nothing.
 
 - **Backend up.** Run `$R spool-write 'capture@-30m..0s/30s'` (61 captures),
   then `$C watch-start` and `$C watch-stop` (the Watch step in

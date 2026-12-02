@@ -68,8 +68,9 @@ Preconditions:
   explains time aw-afk calls active. On a real Mac, aw-afk's next `not-afk`
   span after `slept` also ends the sleep, so a lost `woke` cannot hide a
   whole day.
-- A warning needs 5m or more of hole after the 1m each record covers on
-  either side; leave holes of at least 7 minutes.
+- A warning needs `MIN_GAP_SECONDS` (5m) of hole after the
+  `CAPTURE_TOLERANCE` (1m) each record covers on either side; leave holes
+  of at least 7 minutes.
 - Times print in local time, offsets in `spool-write` are from now in UTC;
   assert the phrases and durations, not the clock times.
 - The real lid-close is in #110; this proves only what `status` does with

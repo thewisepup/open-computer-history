@@ -1,8 +1,5 @@
 #!/bin/bash
-# rel: reliability scenarios on a chv run (CHV_RUN): spool files timed relative to now, an outage
-# that keeps both sources filling, an ingest --watch to SIGKILL mid-cycle or point at a dead port,
-# and a fake ActivityWatch brought up on that port. Same isolation and evidence folder as chv.
-# env -u lists are split on purpose; sh -c bodies expand in their own shell.
+# rel: break ingest on purpose inside a chv run (CHV_RUN), with chv's isolation and evidence folder.
 # shellcheck disable=SC2016,SC2046
 set -euo pipefail
 
@@ -13,25 +10,26 @@ PY="${CHV_PYTHON:-$REPO/.venv/bin/python}"
 CLI="${CHV_CLI:-$REPO/.venv/bin/computer-history}"
 STATE_ROOT="${CHV_STATE_ROOT:-${TMPDIR:-/tmp}}"; STATE_ROOT="${STATE_ROOT%/}/chv"
 EVIDENCE_ROOT="${CHV_EVIDENCE_ROOT:-$REPO/output/verify}"
-FIXTURE="$REPO/fixtures/spool/records.jsonl"
 COMMANDS="spool-write spool-backlog fill watch-bg watch-sigkill watch-stop wait-log dead-port aw-up aw-down health down help"
 
 die() { echo "rel: $*" >&2; exit 2; }
 
 usage() {
-  sed -n '2,4p' "$0"
+  sed -n '2p' "$0"
   cat <<'EOF'
 
 usage: rel <command> [args]   (needs CHV_RUN from: eval "$(chv up)")
-  spool-write [--name OFFSET] SPEC...  one finished spool file; SPEC is KIND@OFFSET or KIND@FROM..TO/STEP
+  spool-write [--name OFFSET] SPEC...  one finished spool file named for OFFSET (default 0s)
+                     SPEC: KIND@OFFSET or KIND@FROM..TO/STEP, e.g. slept@-25m, capture@-30m..-20m/30s
+                     KIND: capture, slept, woke, paused, resumed; OFFSET from now: -90s, -20m, +1h, 0s
   spool-backlog FILES RECORDS  FILES finished files of RECORDS captures 1s apart, oldest first, ending now
   fill MINUTES       backend down: each minute advance the fake ActivityWatch and spool a minute of captures
   watch-bg [--aw-url URL] [--wait]  ingest --watch in the background (--wait: until its first cycle line)
   watch-sigkill      start ingest --watch and SIGKILL it once it has stored part of the spool backlog
   watch-stop         stop rel's watch with SIGINT
   wait-log REGEX [SECONDS]  wait (default 420s) for a line matching REGEX in rel's watch log
-  dead-port          print an ActivityWatch URL on a free port nothing answers on, and keep the port
-  aw-up              serve the fake ActivityWatch on the dead-port port
+  dead-port          print an ActivityWatch URL on a port free right now, and record the port
+  aw-up              serve the fake ActivityWatch on the recorded port
   aw-down            stop it again
   health             show the run's ingest-health.json (the watch's failure streak)
   down               stop rel's processes, then chv down
@@ -63,7 +61,7 @@ next_evidence() {
   printf '%s/%02d-%s.txt' "$EVIDENCE" "$((n + 1))" "$1"
 }
 
-# chv's transcript format, so rel's and chv's transcripts number and read as one sequence.
+# Must match chv's transcript format and numbering.
 record() {
   local label="$1"; shift
   local out err code file
@@ -94,31 +92,32 @@ cmd_spool_write() {
   local name=0s
   if [ "${1:-}" = --name ]; then [ $# -ge 2 ] || die "--name needs an offset"; name="$2"; shift 2; fi
   [ $# -ge 1 ] || die "usage: rel spool-write [--name OFFSET] KIND@OFFSET|KIND@FROM..TO/STEP ..."
-  record spool-write "$PY" -I "$SCRIPTS/spool_write.py" --spool "$SPOOL" --fixture "$FIXTURE" \
+  record spool-write "$PY" -I "$SCRIPTS/spool_write.py" --spool "$SPOOL" \
     --name "$name" "$@"
 }
 
 cmd_spool_backlog() {
   need_run
   local files="${1:-}" per="${2:-}"
-  case "$files$per" in ''|*[!0-9]*) die "usage: rel spool-backlog FILES RECORDS" ;; esac
-  [ -n "$files" ] && [ -n "$per" ] || die "usage: rel spool-backlog FILES RECORDS"
+  case "$files" in ''|*[!0-9]*|0*) die "usage: rel spool-backlog FILES RECORDS (each 1 or more)" ;; esac
+  case "$per" in ''|*[!0-9]*|0*) die "usage: rel spool-backlog FILES RECORDS (each 1 or more)" ;; esac
   record spool-backlog sh -c '
-    py="$1" script="$2" spool="$3" fixture="$4" files="$5" per="$6"
+    py="$1" script="$2" spool="$3" files="$4" per="$5"
     i=0
-    while [ "$i" -lt "$files" ]; do
+    written="$(while [ "$i" -lt "$files" ]; do
       end=$(( (files - i - 1) * per )); start=$(( end + per - 1 ))
-      "$py" -I "$script" --spool "$spool" --fixture "$fixture" "capture@-${start}s..-${end}s/1s" || exit
+      "$py" -I "$script" --spool "$spool" "capture@-${start}s..-${end}s/1s" || exit
       i=$((i + 1))
-    done | tail -n 3
+    done)" || { printf "%s\n" "$written" | tail -n 3; exit 1; }
+    printf "%s\n" "$written" | tail -n 3
     echo "$(find "$spool" -maxdepth 1 -name "*.jsonl" | wc -l | tr -d " ") finished files in the spool"
-  ' sh "$PY" "$SCRIPTS/spool_write.py" "$SPOOL" "$FIXTURE" "$files" "$per"
+  ' sh "$PY" "$SCRIPTS/spool_write.py" "$SPOOL" "$files" "$per"
 }
 
 cmd_fill() {
   need_run
   local minutes="${1:-}"
-  case "$minutes" in ''|*[!0-9]*) die "usage: rel fill MINUTES" ;; esac
+  case "$minutes" in ''|*[!0-9]*|0*) die "usage: rel fill MINUTES (1 or more)" ;; esac
   local file; file="$(next_evidence fill)"
   {
     echo "run:     $CHV_RUN"
@@ -127,7 +126,7 @@ cmd_fill() {
       sleep 60
       echo "minute $i at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
       echo "  aw-advance: $(curl -sf -X POST "${AW_URL%/api/0}/__chv/advance")"
-      echo "  spool: $("$PY" -I "$SCRIPTS/spool_write.py" --spool "$SPOOL" --fixture "$FIXTURE" 'capture@-59s..0s/30s')"
+      echo "  spool: $("$PY" -I "$SCRIPTS/spool_write.py" --spool "$SPOOL" 'capture@-59s..0s/30s')"
     done
   } >"$file" 2>&1
   cat "$file"
@@ -137,8 +136,12 @@ cmd_fill() {
 start_watch() {
   local url="$1"
   [ ! -f "$STATE/rel-watch.pid" ] || die "a rel watch is already recorded for this run"
+  [ ! -f "$STATE/watch.pid" ] || die "chv's watch is running for this run; run chv watch-stop first"
+  case "$url" in
+    *:5600|*:5600/*) die "refusing $url: port 5600 is the real ActivityWatch" ;;
+  esac
   WATCH_LOG="$(next_evidence watch)"
-  # Not through isolated: a backgrounded function runs in a subshell, and $! would be its pid.
+  # Inline, not isolated(): $! must be the watch's own pid.
   env $(env | awk -F= '/^COMPUTER_HISTORY_/{printf "-u %s ", $1}') "${ISOLATED[@]}" \
     nohup "$CLI" --db-path "$DB" ingest --aw-url "$url" --watch >"$WATCH_LOG" 2>&1 &
   echo $! >"$STATE/rel-watch.pid"
@@ -229,7 +232,8 @@ cmd_dead_port() {
 
 cmd_aw_up() {
   need_run
-  [ -f "$STATE/rel-aw.port" ] || die "no port kept; run rel dead-port first"
+  [ -f "$STATE/rel-aw.port" ] || die "no port recorded; run rel dead-port first"
+  ! ours "$(cat "$STATE/rel-aw.pid" 2>/dev/null || true)" || die "rel's fake ActivityWatch is already up; rel aw-down first"
   local port; port="$(cat "$STATE/rel-aw.port")"
   nohup "$PY" -I "$SCRIPTS/aw_on_port.py" --run-id "$CHV_RUN" --port "$port" \
     --log "$STATE/rel-aw.log" >"$STATE/rel-aw.out" 2>&1 &
@@ -248,6 +252,7 @@ cmd_aw_down() {
   need_run
   local pid; pid="$(cat "$STATE/rel-aw.pid" 2>/dev/null || true)"
   if ours "$pid"; then kill -TERM "$pid"; for _ in $(seq 50); do ours "$pid" || break; sleep 0.1; done; fi
+  ! ours "$pid" || die "fake ActivityWatch pid $pid did not exit; its pid file is kept"
   rm -f "$STATE/rel-aw.pid"
   echo "rel: fake ActivityWatch on port $(cat "$STATE/rel-aw.port" 2>/dev/null) stopped" >&2
 }

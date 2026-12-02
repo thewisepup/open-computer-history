@@ -31,19 +31,16 @@ its transcripts into the same numbered sequence in
 
 ## Commands
 
-| Command | Does |
-|---|---|
-| `$R spool-write [--name OFFSET] SPEC...` | One finished spool file built from the spool fixture's records. `SPEC` is `KIND@OFFSET` or `KIND@FROM..TO/STEP`, offsets from now like `-20m`, `+1h`, `0s`; kinds `capture`, `slept`, `woke`, `paused`, `resumed`. Prints the file name, record count and time range. |
-| `$R spool-backlog FILES RECORDS` | `FILES` finished files of `RECORDS` captures a second apart, oldest first, ending now. |
-| `$R fill MINUTES` | The backend is down: once a minute, `aw-advance` on the run's fake and a spool file of that minute's captures. Waits inside the one command. |
-| `$R watch-bg [--aw-url URL] [--wait]` | `ingest --watch` in the background against any ActivityWatch URL; `--wait` returns after its first cycle line. |
-| `$R watch-sigkill` | Starts `ingest --watch`, sends SIGKILL once the spool holds fewer files than before, and records the counts and the watch log. |
-| `$R wait-log REGEX [SECONDS]` | Waits (default 420s) for a line of `rel`'s watch log to match, and prints it. |
-| `$R watch-stop` | Stops `rel`'s watch. |
-| `$R dead-port` | Prints an ActivityWatch URL on a free port nothing answers on, and keeps the port. |
-| `$R aw-up` / `$R aw-down` | Serves the fake ActivityWatch (verify-computer-history's `fake_aw.py`, seeded the same way) on the kept port / stops it. |
-| `$R health` | Shows the run's `ingest-health.json`: the watch's failure streak and when it alerted. |
-| `$R down` | Stops `rel`'s watch and fake, then runs `$C down`. |
+`$R help` lists them. What it does not say:
+
+- `spool-write` and `spool-backlog` build records from
+  `fixtures/spool/records.jsonl` with fresh ids, so nothing they write is
+  a duplicate of the fixture or of each other.
+- `watch-bg` takes any `--aw-url`, unlike `$C watch-start`; with
+  `dead-port` and `aw-up` it points a watch at a port where ActivityWatch
+  is missing, then appears. `aw-up` serves verify-computer-history's
+  `fake_aw.py`, seeded the same way.
+- `fill`, `wait-log` and `watch-sigkill` wait inside their own command.
 
 ## Scenarios
 

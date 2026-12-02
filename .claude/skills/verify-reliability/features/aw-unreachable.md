@@ -1,7 +1,8 @@
 # ActivityWatch unreachable
 
 While ActivityWatch does not answer, every `ingest --watch` cycle fails
-(the spool streams still run). The fifth failure in a row alerts once,
+(the spool streams still run). The fifth failure in a row
+(`ALERT_AFTER_FAILURES` in `computer_history/sources/ingest_health.py`) alerts once,
 later failures within the hour do not alert again, `status` opens with a
 FAILING banner, and the first cycle that succeeds logs `ingest recovered`,
 sends the cleared alert and resets the streak.
@@ -80,6 +81,10 @@ Preconditions:
   message text is unit-tested in `tests/unit/test_ingest_health.py`.
 - `aw-up`'s fake is seeded at its own start, so the recovering cycle reads
   its seed as `dup` (it overlaps what the first `ingest` stored), not new rows.
+- `dead-port` records a port that is free at that moment; it does not hold
+  it. If another run takes it during the wait, cycles stop failing and
+  `wait-log 'streak=5'` times out, and `aw-up` refuses because `/info`
+  answers for another run. Start again with a new `dead-port`.
 - The repeat alert waits an hour (`ALERT_REPEAT`); a run never reaches it.
 - Failed cycles print `retry_s=60`: with the connection refused at once, the
-  next cycle is a full interval later.
+  next cycle is a full `POLL_INTERVAL_SECONDS` later.

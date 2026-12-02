@@ -10,7 +10,6 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "ci-changes"
-# Names in fake data, never a file of this repo read.
 NOT_REPO_DOCS = {"README.md", "posts/sqlite-wal.md"}
 
 

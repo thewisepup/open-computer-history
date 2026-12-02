@@ -25,10 +25,14 @@ Review findings ratchet into rules:
 
 - **C1** **[checked]** Comments are single plain lines: no multi-line blocks, no
   reasoning clauses (`;`, "because", "so that", "to avoid").
-- **C2** Default is no comment. The exceptions: enumerating values
-  (`source TEXT NOT NULL, -- 'aw-window' | 'aw-afk' | 'aw-web'`) and one
-  plain sentence for something a reader truly cannot see in the code.
-  Rationale belongs in commit messages and tickets.
+- **C2** **[checked]** in part. Default is no comment. The exceptions:
+  enumerating values (`source TEXT NOT NULL, -- 'aw-window' | 'aw-afk' | 'aw-web'`)
+  and one plain sentence for something a reader truly cannot see in the code.
+  Rationale belongs in commit messages and tickets. The test fails on any
+  Python comment that is not a tool pragma, a quoted value enumeration, a
+  shebang or encoding line, or a line in `tests/comment_allowlist.txt`; the
+  reviewer still judges whether each allowlisted comment earns its place,
+  and comments in SQL migrations.
 - **C3** **[checked]** Function and class docstrings are at most two sentences.
 - **C4** **[checked]** Docstrings carry no doc references (DESIGN.md, `§`, ticket
   numbers) and no Sphinx/reST markup (`:func:`, double backticks, `::`).

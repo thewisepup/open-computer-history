@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import ast
+import builtins
 import functools
 import io
 import re
+import sys
 import tokenize
 import unicodedata
 from pathlib import Path
@@ -744,6 +746,110 @@ def test_every_command_has_one_readme_section() -> None:
         if named.count(name) != 1
     ]
     assert not bad, f"H9: give each command one '## <command>' section in {_rel(CLI_README)}: {bad}"
+
+
+CLI_HANDLERS = [path for path in sorted(CLI.glob("*.py")) if path.name != "app.py"]
+CATCHES_A_LIBRARY_ERROR = {
+    "computer_history/cli/backup.py::backup_arg::ValueError": "argparse's type hook: it turns"
+    " date.fromisoformat's error into the ArgumentTypeError argparse prints",
+    "computer_history/cli/ingest.py::cmd_ingest::KeyboardInterrupt": "Ctrl-C is how ingest"
+    " --watch stops, and it exits 0",
+    "computer_history/cli/logs.py::cmd_logs::BrokenPipeError": "whatever reads stdout (head, a"
+    " pager) closed it early, and nothing failed",
+    "computer_history/cli/profile.py::checkout::OSError": "a .git it cannot read shows as not a"
+    " checkout in the profile line",
+    "computer_history/cli/profile.py::checkout::ValueError": "a .git file that points nowhere"
+    " shows as not a checkout in the profile line",
+    "computer_history/cli/update.py::cmd_update::KeyboardInterrupt": "Ctrl-C during update prints"
+    " what update left in place and exits with its own code",
+}
+
+
+def _library_exception(caught: ast.expr, names: dict[str, str]) -> str | None:
+    if isinstance(caught, ast.Name) and caught.id not in names:
+        builtin = getattr(builtins, caught.id, None)
+        is_exception = isinstance(builtin, type) and issubclass(builtin, BaseException)
+        return caught.id if is_exception else None
+    qualified = _qualified(caught, names)
+    if qualified and qualified.partition(".")[0] in sys.stdlib_module_names:
+        return qualified
+    return None
+
+
+def _library_catches(tree: ast.Module) -> list[tuple[str, int, str]]:
+    """Each builtin or standard-library exception type an except clause names, directly or
+    through a module-level tuple, with the top-level def it is in and its line.
+    """
+    names = _imported_names(tree)
+    tuples = {
+        target.id: node.value.elts
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Tuple)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    found = []
+    for statement in tree.body:
+        owner = getattr(statement, "name", "<module>")
+        for handler in ast.walk(statement):
+            if not isinstance(handler, ast.ExceptHandler):
+                continue
+            if handler.type is None:
+                found.append((owner, handler.lineno, "BaseException"))
+                continue
+            pending = [handler.type]
+            while pending:
+                caught = pending.pop()
+                if isinstance(caught, ast.Tuple):
+                    pending += caught.elts
+                elif isinstance(caught, ast.Name) and caught.id in tuples:
+                    pending += tuples[caught.id]
+                elif name := _library_exception(caught, names):
+                    found.append((owner, handler.lineno, name))
+    return sorted(found, key=lambda catch: (catch[1], catch[2]))
+
+
+def test_the_library_catch_check_sees_every_form() -> None:
+    tree = ast.parse(
+        "import sqlite3 as db\nimport json\nfrom urllib.error import URLError\n"
+        "from computer_history.stable import InstallFailed\n"
+        "FAILURES = (OSError, InstallFailed)\n"
+        "def f():\n    try: pass\n    except (ValueError, db.Error): pass\n"
+        "    except json.JSONDecodeError: pass\n    except URLError: pass\n"
+        "    except FAILURES: pass\n    except InstallFailed: pass\n"
+        "    except DomainError: pass\n    except: pass\n"
+    )
+    assert _library_catches(tree) == [
+        ("f", 8, "ValueError"),
+        ("f", 8, "sqlite3.Error"),
+        ("f", 9, "json.JSONDecodeError"),
+        ("f", 10, "urllib.error.URLError"),
+        ("f", 11, "OSError"),
+        ("f", 14, "BaseException"),
+    ]
+
+
+@pytest.mark.parametrize("path", CLI_HANDLERS, ids=_ids(CLI_HANDLERS))
+def test_cli_handlers_catch_only_domain_exceptions(path: Path) -> None:
+    bad = [
+        f"line {line}: {name} in {owner}"
+        for owner, line, name in _library_catches(_tree(path))
+        if f"{_rel(path)}::{owner}::{name}" not in CATCHES_A_LIBRARY_ERROR
+    ]
+    assert not bad, (
+        f"{_rel(path)}: A12: raise a CommandFailed subclass where the error happens and let"
+        f" cli/app.py print it, or add '{_rel(path)}::<def>::<type>' to CATCHES_A_LIBRARY_ERROR"
+        f" with the reason: {bad}"
+    )
+
+
+def test_every_library_catch_exemption_is_still_needed() -> None:
+    used = {
+        f"{_rel(path)}::{owner}::{name}"
+        for path in CLI_HANDLERS
+        for owner, _, name in _library_catches(_tree(path))
+    }
+    assert sorted(set(CATCHES_A_LIBRARY_ERROR) - used) == []
 
 
 PACKAGE_INITS = sorted(PACKAGE.rglob("__init__.py"))

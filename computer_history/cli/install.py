@@ -2,14 +2,12 @@ from __future__ import annotations
 
 import argparse
 import os
-import sys
 
 from computer_history.cli.formatting import release_gate_lines
 from computer_history.host import COMMAND_NAME
 from computer_history.stable import (
     EVERY_MINUTE_SECONDS,
     RESTART_THROTTLE_SECONDS,
-    InstallFailed,
     LaunchAgent,
     Schedule,
     install,
@@ -20,11 +18,7 @@ from computer_history.stable import (
 
 def cmd_install(args: argparse.Namespace) -> int:
     layout = stable_layout()
-    try:
-        report = install(args.host, layout, path=os.environ.get("PATH", ""))
-    except InstallFailed as exc:
-        print(f"install failed: {exc}", file=sys.stderr)
-        return 1
+    report = install(args.host, layout, path=os.environ.get("PATH", ""))
     if report.built is None:
         print(f"Version {report.version} is already installed and current")
     else:
@@ -55,11 +49,7 @@ def _runs(agent: LaunchAgent) -> str:
 
 def cmd_uninstall(args: argparse.Namespace) -> int:
     layout = stable_layout()
-    try:
-        report = uninstall(args.host, layout)
-    except InstallFailed as exc:
-        print(f"uninstall failed: {exc}", file=sys.stderr)
-        return 1
+    report = uninstall(args.host, layout)
     if not report.removed:
         print("Nothing to remove: the stable install is not set up")
     for path in report.removed:

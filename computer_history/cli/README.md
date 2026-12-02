@@ -705,8 +705,10 @@ fields; nested ones (`streams`, `failures`) are in the JSON. Real output:
   | sqlite3.OperationalError: database is locked
 ```
 
-A command that crashes logs `command crashed` as CRITICAL with its traceback
-and exits 1. With no records yet, `logs` says `no log records yet in
+A command that fails for a reason it knows prints `<command> failed:
+<reason>` on stderr, with no traceback, and exits 1 (`update failed: ...`,
+`dev snapshot failed: ...`). A command that crashes logs `command crashed`
+as CRITICAL with its traceback and exits 1. With no records yet, `logs` says `no log records yet in
 <folder>`. Lines that are not a JSON record with a time are skipped, and
 `logs` counts them on stderr (`skipped 3 log lines that are not a JSON
 record with a time`).

@@ -62,6 +62,18 @@ label added or removed. What it holds and why is in
 - A change to `door.yml` or the script takes effect only once it is on
   `main`.
 
+## The auto-merge digest
+
+`.github/workflows/digest.yml` runs one job, `digest`, once a day, with no AI
+and no checkout. Its token writes issues and reads pull requests.
+
+- It finds the issue titled "Auto-merge digest" in any state, reopening or
+  creating it when it posts.
+- It lists every pull request merged since the window the last digest
+  covered, up to 15 minutes ago so search has indexed it, that lacked
+  `one-way-ok` when it merged: `#n title — <Door · Blast line>`.
+- A day with nothing to list posts nothing; the next digest covers it.
+
 ## Merge conflicts
 
 `.github/workflows/fix-conflicts.yml` is not a check and never blocks a
@@ -82,50 +94,34 @@ secret, and only `land` pushes:
   the first attempt's report or failing check as notes.
 - `land` runs no AI and none of the pull request's code. On a fresh runner
   it checks the bundle again: a merge of the branch's current tip and the
-  base, no conflict markers and no secrets. Then it judges the result with
-  the default branch's `scripts/merge-resolution` and `scripts/merge-risk`
-  (the rules come from the base branch), in a step that holds no secret.
-  Either one failing stops it before the push.
-- If the door is one-way, `land` adds `door:one-way` and removes
-  `one-way-ok` before the push, so nothing can merge in the gap and an
-  approval never covers a merge Claude wrote. Labels only go up. It leaves
-  auto-merge as it was and pushes with the Claude GitHub App's token (a plain
-  push, never forced, so CI starts, and the door check runs again).
+  base, with no conflict markers. Then, in a step that holds no secret, it
+  runs the default branch's [`scripts/merge-resolution`](../../scripts/merge-resolution)
+  and `scripts/merge-risk judge` (rules from the base branch) on the merge.
+  Only fixed tokens from them reach the step's outputs, never a path.
+- It stops before the push on a path with a control character, a secret, a
+  file the resolution wrote under `.github/`, `.githooks/` or `.claude/`, or
+  a script that fails.
+- If the door is one-way, it adds `door:one-way` and removes `one-way-ok`
+  before the push, and checks the labels ended up that way. It never removes
+  `door:one-way` and never touches auto-merge. It pushes with the Claude
+  GitHub App's token: a plain push, never forced, so CI and the door check
+  run again.
 
-`scripts/merge-resolution` compares the merge with git's own automatic merge
-of the same two parents, so the files it looks at are only the ones the
-resolution wrote; a file git merged cleanly never counts. The door is one-way
-after the merge when any of these hold:
+`scripts/merge-resolution` holds the rules for when a resolution turns the
+door one-way: anything changed outside the conflicts, a conflict git can't
+show as text, a line in a conflict that neither side wrote there, or a
+conflict side dropped whole. Its tests build each case as a real conflict.
 
-- the pull request already has `door:one-way`;
-- `merge-risk` matches a one-way path on the merged diff, or can't judge it;
-- the resolution invented a line: one that no version of its file on either
-  side has, spaces aside, so reordering lines or keeping both sides of a list
-  doesn't count;
-- the resolution dropped one side of a conflict: it keeps none of the lines
-  only that side wrote, or brings back every line a side only deleted.
-
-The comment says, per file, how it was resolved (kept both sides, took one
-side whole, which lines are new), then the door: two-way, and auto-merge
-carries it on green CI with no review asked; or one-way and why ("became
-one-way during conflict resolution: ..."), that the door check waits for
-`one-way-ok`, and that the description's Risk section should quote the
-comment. A file the resolution wrote under `.github/`, `.githooks/` or
-`.claude/` still stops the fixer. #202 stopped on that check by mistake: it
-used to list every file that differed from both parents, so `ci.yml`, which
-both sides had changed and git merged cleanly, looked like Claude's work.
+The comment gives one line per file on how it was resolved, then the door.
+Two-way: auto-merge carries it on green CI, with no review asked. One-way:
+why ("became one-way during conflict resolution: ..."), that the door check
+waits for `one-way-ok`, and that the description's Risk section should
+quote the comment.
 
 A real disagreement, or any failed check, gets a comment saying why the
 fixer stopped, no push, and the `no-autofix` label. On a pull request based
 on `main`, that label hands it to the hourly conflict routine. Claude's
 notes in that comment are redacted, cut to 40 lines and put in a code block.
-
-`.github/workflows/digest.yml` runs its one job, `digest`, once a day,
-without AI or a checkout. It comments on the open issue titled "Auto-merge
-digest" (creating it when there is none) one line per pull request merged
-since its last comment that never carried `one-way-ok`:
-`#n title — <Door · Blast line from the description>`. A day with none
-posts nothing. Its token writes issues and reads pull requests.
 
 - It runs on Brandon's subscription (the `CLAUDE_CODE_OAUTH_TOKEN` secret)
   through the Claude GitHub App.

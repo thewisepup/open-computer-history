@@ -198,7 +198,7 @@ def risk_problems(body: str) -> list[str]:
 
 
 def notice(door: Door, reasons: list[str], labels: set[str], body: str) -> str | None:
-    """The sticky comment a one-way pull request gets; None for a two-way one."""
+    """The one comment door keeps on a one-way pull request; None for a two-way one."""
     if door is Door.TWO_WAY and ONE_WAY_LABEL not in labels:
         return None
     lines = [

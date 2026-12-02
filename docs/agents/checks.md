@@ -55,11 +55,10 @@ pull request and why is in `docs/agents/merge-risk.md`; this is how it runs:
   pull request's head as data only: no code from the pull request runs.
 - It runs `main`'s `scripts/merge-risk`: `judge` for the log, then `notice`,
   which prints the comment for a one-way pull request and nothing for a
-  two-way one. For a one-way one it adds `door:one-way`, turns auto-merge
-  off (`gh pr merge --disable-auto`) and checks it is off, then posts or
-  updates its comment, all before the job ends. The check fails only when a
-  step does: a diff it can't judge, a label it can't add, auto-merge it
-  can't turn off.
+  two-way one. When it prints one, the next steps label, run
+  `gh pr merge --disable-auto` and check auto-merge is off, then post or
+  edit the comment marked `<!-- door-notice -->`. Any failed step fails the
+  check.
 - Its token writes pull requests (labels, comments) and contents, which
   turning auto-merge off needs; the checkout keeps no credentials.
 - Runs for one pull request queue rather than cancel each other, in two
@@ -123,9 +122,8 @@ secret, and only `land` pushes:
   file the resolution wrote under `.github/`, `.githooks/` or `.claude/`, or
   a script that fails.
 - If the door is one-way, it adds `door:one-way` and turns auto-merge off
-  before the push, and checks both took. It never removes `door:one-way` and
-  never turns auto-merge on. Turning it off is why its token also writes
-  contents. It pushes with the Claude GitHub App's token: a plain push, never
+  before the push, and checks both took; turning it off is why its token
+  also writes contents. It pushes with the Claude GitHub App's token: a plain push, never
   forced, so CI and the door check run again.
 
 `scripts/merge-resolution` holds the rules for when a resolution turns the

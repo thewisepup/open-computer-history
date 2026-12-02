@@ -4,7 +4,6 @@ on:
   pull_request_target:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled, auto_merge_enabled]
 
-# Arming auto-merge gets its own group, so turning it off never waits behind another run.
 concurrency:
   group: >-
     door-${{ github.event.pull_request.number }}-${{
@@ -50,7 +49,6 @@ jobs:
           gh label create door:one-way --repo "$GITHUB_REPOSITORY" --color B60205 --force \
             --description "Hard to reverse: never auto-merged, Brandon merges it" 2>/dev/null || true
           gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/labels" -f 'labels[]=door:one-way' > /dev/null
-      # Before the job succeeds, so auto-merge can't merge on this check going green.
       - name: Turn auto-merge off
         if: steps.judge.outputs.one_way == 'yes'
         run: |

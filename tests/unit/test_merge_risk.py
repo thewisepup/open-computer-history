@@ -444,6 +444,13 @@ def test_door_checks_out_the_base_so_no_pull_request_code_runs_with_its_token() 
     assert "persist-credentials: false" in checkout
 
 
+def test_door_finds_its_own_comment_by_the_marker_the_script_writes() -> None:
+    post = [step for step in steps(DOOR_WORKFLOW) if "issues/comments/" in step]
+
+    assert len(post) == 1
+    assert f'startswith("{merge_risk.NOTICE_MARKER}")' in post[0]
+
+
 @pytest.mark.parametrize("workflow", sorted(p.name for p in WORKFLOWS.glob("*.yml")))
 def test_no_workflow_turns_auto_merge_on_or_removes_the_one_way_label(workflow: str) -> None:
     text = (WORKFLOWS / workflow).read_text(encoding="utf-8")

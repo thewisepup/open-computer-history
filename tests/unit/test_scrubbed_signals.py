@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import random
 import sqlite3
@@ -160,7 +161,38 @@ def test_a_secret_across_the_text_cap_is_scrubbed_before_the_cut(conn: sqlite3.C
     insert_observations(conn, [observation], project=projector_for(KNOWN_SOURCES))
 
     [(text,)] = conn.execute("SELECT text FROM signals")
-    assert text == f"{lead} [secret:github-pat]"[:MAX_SIGNAL_TEXT_LENGTH]
+    assert text == f"{lead} "
+
+
+def private_key(r: random.Random) -> str:
+    body = [base64.b64encode(r.randbytes(48)).decode() for _ in range(25)]
+    return " ".join(["-----BEGIN RSA PRIVATE KEY-----", *body, "-----END RSA PRIVATE KEY-----"])
+
+
+def test_a_secret_past_earlier_redactions_is_scrubbed_whole(conn: sqlite3.Connection) -> None:
+    r = random.Random(281)
+    keys = " ".join(private_key(r) for _ in range(4))
+    token_at = MAX_SIGNAL_TEXT_LENGTH + 4096 - 10
+    filler = ("lorem ipsum " * 2000)[: token_at - len(keys) - 2]
+    capture = json.loads(FIXTURE.read_text(encoding="utf-8").splitlines()[1])
+    capture["text"] = f"{keys} {filler} {github_token()} {'dolor sit ' * 1000}"
+    observation = Observation(WINDOW_TEXT_SOURCE, capture["id"], at(0), at(1), json.dumps(capture))
+
+    insert_observations(conn, [observation], project=projector_for(KNOWN_SOURCES))
+
+    [(text,)] = conn.execute("SELECT text FROM signals")
+    assert "ghp_" not in text
+    assert text.count("[secret:private-key]") == 4 and "[secret:github-pat]" in text
+    assert len(text) == MAX_SIGNAL_TEXT_LENGTH
+
+
+def test_secrets_in_extras_keys_are_scrubbed() -> None:
+    event = {"data": {"url": "https://example.com/", "seen": {f"key {github_token()}": 1}}}
+
+    signal = projector_for(KNOWN_SOURCES)(WEB_SOURCE, json.dumps(event))
+
+    assert signal is not None and signal.extras is not None
+    assert json.loads(signal.extras) == {"seen": {"key [secret:github-pat]": 1}}
 
 
 def test_a_fresh_database_records_the_projection_with_its_first_signals(

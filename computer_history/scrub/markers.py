@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from enum import IntEnum
 from typing import NamedTuple
+
+_MARKER = re.compile(r"\[secret:[a-z0-9-]+\]")
 
 
 class Priority(IntEnum):
@@ -24,6 +27,16 @@ class Span(NamedTuple):
 
 def marker(label: str) -> str:
     return f"[secret:{label}]"
+
+
+def cut_before_marker(text: str, limit: int) -> str:
+    """The first limit characters of the text, cut earlier rather than through a marker."""
+    for found in _MARKER.finditer(text):
+        if found.start() >= limit:
+            break
+        if found.end() > limit:
+            return text[: found.start()]
+    return text[:limit]
 
 
 def replace_spans(text: str, spans: Iterable[Span]) -> str:

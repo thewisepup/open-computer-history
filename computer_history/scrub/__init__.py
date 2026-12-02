@@ -8,9 +8,10 @@ url.py          the two gaps gitleaks leaves: a URL's user-info and
     |           secret-named query parameters
 markers.py      the spans both find, replaced by typed markers
     |
-scrubber.py     scrub_secrets: one text in, the scrubbed text out
+scrubber.py     scrub_secrets: one text in, the scrubbed text out; scrub_capped
+                also cuts it to a cap without leaving part of a secret
 """
 
-from computer_history.scrub.scrubber import scrub_secrets
+from computer_history.scrub.scrubber import scrub_capped, scrub_secrets
 
-__all__ = ["scrub_secrets"]
+__all__ = ["scrub_capped", "scrub_secrets"]

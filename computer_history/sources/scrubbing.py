@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any, cast
 
-from computer_history.scrub import scrub_secrets
+from computer_history.scrub import scrub_capped, scrub_secrets
 from computer_history.store import Signal
 from computer_history.text import (
     MAX_SIGNAL_TEXT_LENGTH,
@@ -11,8 +11,6 @@ from computer_history.text import (
     MAX_URL_LENGTH,
     strip_invisible,
 )
-
-SCRUBBED_PAST_CAP = 4096
 
 
 def scrub_signal(signal: Signal) -> Signal:
@@ -36,10 +34,7 @@ def _capped(value: str | None, limit: int) -> str | None:
 
 
 def _scrubbed(value: str | None, limit: int) -> str | None:
-    """The value scrubbed before it is cut, so a secret across the cap is replaced whole."""
-    if value is None:
-        return None
-    return scrub_secrets(strip_invisible(value)[: limit + SCRUBBED_PAST_CAP])[:limit] or None
+    return None if value is None else scrub_capped(strip_invisible(value), limit) or None
 
 
 def _scrubbed_extras(extras: str) -> str:
@@ -56,7 +51,7 @@ def _scrubbed_values(value: Any) -> Any:
         return scrub_secrets(strip_invisible(value))
     if isinstance(value, dict):
         items = cast(dict[str, Any], value).items()
-        return {key: _scrubbed_values(item) for key, item in items}
+        return {_scrubbed_values(key): _scrubbed_values(item) for key, item in items}
     if isinstance(value, list):
         return [_scrubbed_values(item) for item in cast(list[Any], value)]
     return value

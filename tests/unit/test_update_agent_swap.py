@@ -46,11 +46,14 @@ from computer_history.sources.capture_spool import (
     SPOOL_ENV_VAR,
     default_spool_path,
 )
+from computer_history.sources.capture_spool.spool import OPEN_FILE
 from computer_history.stable import (
     AGENT_ACTIVE_SECONDS,
     AGENT_WAIT_SECONDS,
     BACKEND,
+    InstalledAgent,
     Layout,
+    UnreadableAgentRecord,
     installed_agent,
     record_installed_agent,
     version_name,
@@ -148,12 +151,20 @@ def installs(host: FakeHost) -> list[str]:
     return [label for call, label in host.calls if call == "install_agent"]
 
 
-def test_an_installed_agent_record_nested_past_the_parser_limit_reads_as_unknown(
-    layout: Layout,
+@pytest.mark.parametrize(
+    ("record", "error"),
+    [(b"[" * 100_000, "RecursionError("), (b"\xff\xfe", "UnicodeDecodeError(")],
+    ids=["nested past the parser limit", "not UTF-8"],
+)
+def test_an_installed_agent_record_the_parser_cannot_take_reads_as_corrupt(
+    layout: Layout, record: bytes, error: str
 ) -> None:
-    layout.installed_agent.write_text("[" * 100_000)
+    layout.installed_agent.write_bytes(record)
 
-    assert installed_agent(layout) is None
+    found = installed_agent(layout)
+
+    assert isinstance(found, UnreadableAgentRecord)
+    assert found.error.startswith(f"{layout.installed_agent} is corrupt ({error}")
 
 
 def test_a_record_from_the_new_agent_verifies_it_and_the_update_line_says_so(
@@ -168,7 +179,7 @@ def test_a_record_from_the_new_agent_verifies_it_and_the_update_line_says_so(
     assert agent_line(out) == "  agent         updated and verified: the new capture agent records"
     assert agent_built_from(layout.capture_agent_app) == NEWER
     found = installed_agent(layout)
-    assert found is not None and found.built_from == NEWER
+    assert isinstance(found, InstalledAgent) and found.built_from == NEWER
     assert installs(host) == [str(layout.agent_app(layout.versions / NEW))]
     assert host.notifications == []
     (entry,) = log_lines(layout)
@@ -221,7 +232,7 @@ def test_a_failed_copy_of_the_installed_app_leaves_it_running_and_the_old_copy_a
     (updated,) = log_lines(layout)
     assert (updated["action"], updated["agent"]) == ("updated", "not swapped")
     found = installed_agent(layout)
-    assert found is not None and found.built_from == OLDER
+    assert isinstance(found, InstalledAgent) and found.built_from == OLDER
     assert agent_built_from(layout.agent_app(old_folder)) == OLDEST
     assert not (layout.agent_app(old_folder) / "Contents" / "Resources").exists()
     assert layout.agent_commit(old_folder).read_text() == f"{OLDEST}\n"
@@ -247,7 +258,7 @@ def test_an_installed_agent_that_cannot_be_unregistered_is_left_running_and_not_
     ]
     assert agent_built_from(layout.capture_agent_app) == OLDER
     found = installed_agent(layout)
-    assert found is not None and found.built_from == OLDER
+    assert isinstance(found, InstalledAgent) and found.built_from == OLDER
     assert host.notifications == []
 
 
@@ -335,7 +346,7 @@ def test_a_record_written_while_launchd_is_still_checking_the_agent_verifies_it(
     assert code == 0, err
     assert agent_line(out) == "  agent         updated and verified: the new capture agent records"
     found = installed_agent(layout)
-    assert found is not None and found.installed_at == START
+    assert isinstance(found, InstalledAgent) and found.installed_at == START
 
 
 def test_the_check_reads_the_stable_spool_whatever_the_shell_sets(
@@ -417,6 +428,29 @@ def test_a_silent_agent_after_a_schema_migration_is_not_verified_rather_than_put
     assert host.notifications == []
 
 
+def test_a_silent_agent_with_an_unreadable_spool_is_not_verified_rather_than_put_back(
+    run: RunCli, layout: Layout, clock: Clock, aw: FakeAW
+) -> None:
+    active(aw)
+
+    def breaks_the_spool(_: FakeHost) -> None:
+        (default_spool_path(layout.database) / OPEN_FILE).mkdir(parents=True)
+
+    host = agent_update(layout, breaks_the_spool)
+
+    code, out, err = run(stable_code(layout), "update", host=host)
+
+    assert code == 0, err
+    line = agent_line(out)
+    assert line.startswith(
+        f"  agent         installed, not verified: the new capture agent recorded nothing in"
+        f" {AGENT_ACTIVE_SECONDS:g}s while you were active, but the spool could not be read ("
+    )
+    assert line.endswith("), so only the database was checked")
+    assert agent_built_from(layout.capture_agent_app) == NEWER
+    assert host.notifications == []
+
+
 def test_an_unreachable_activitywatch_ends_the_wait_installed_not_verified(
     run: RunCli, layout: Layout, clock: Clock
 ) -> None:
@@ -473,7 +507,7 @@ def test_a_silent_agent_while_active_falls_back_to_the_old_app_and_keeps_the_new
     assert agent_built_from(layout.agent_app(new_folder)) == OLDER
     assert layout.agent_commit(new_folder).read_text() == f"{OLDER}\n"
     found = installed_agent(layout)
-    assert found is not None and found.built_from == OLDER
+    assert isinstance(found, InstalledAgent) and found.built_from == OLDER
     assert installs(host) == [
         str(layout.agent_app(layout.versions / NEW)),
         str(layout.agent_app(layout.versions / OLD)),

@@ -287,9 +287,7 @@ def test_failed_cycles_are_errors_with_their_retry_delay_and_a_traceback_only_on
     assert [r["streak"] for r in errors] == [1, 2, 3]
     assert [r["retry_s"] for r in errors] == [60, 45, 0]
     assert [r["exc_info"] is not None for r in errors] == [True, False, False]
-    assert errors[0]["failures"] == [
-        {"stream": "aw-afk", "kind": "database busy", "error": NO_TABLE}
-    ]
+    assert errors[0]["failures"] == [{"stream": "aw-afk", "kind": "database", "error": NO_TABLE}]
     [recovered] = logged(caplog, "ingest recovered")
     assert (recovered["failed_cycles"], recovered["failing_since"]) == (3, T0.isoformat())
 
@@ -339,7 +337,7 @@ def test_status_reports_a_failing_ingest_first(
     assert lines[0].endswith(f"(1,071 cycles): aw-afk: {NO_TABLE}")
     ingest = ingest_line(lines)
     assert "FAILING since" in ingest and "last cycle" in ingest
-    assert "ok: running, but its cycles fail" in live_check(lines, Check.BACKEND)
+    assert "FAILING: running, but its cycles fail" in live_check(lines, Check.BACKEND)
     assert any(line.startswith("  last success  ") for line in lines)
 
 

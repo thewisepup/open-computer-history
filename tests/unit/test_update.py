@@ -3,7 +3,9 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import shutil
 import signal
+from collections.abc import Callable
 from pathlib import Path
 from typing import Unpack
 
@@ -18,6 +20,7 @@ from fake_host import (
     completes_a_cycle,
     crashes,
     gate_runs,
+    installed_package,
     stays_silent,
     then,
 )
@@ -45,6 +48,7 @@ from computer_history.stable import (
     Layout,
     version_name,
 )
+from computer_history.stable.layout import VENV_FOLDER_NAME
 from computer_history.stable.updates import preparing, waiting
 from computer_history.store import spool_hold_path
 
@@ -401,6 +405,31 @@ def test_rollback_with_no_record_of_the_agent_says_its_build_is_unknown(
 
     assert code == 0, err
     assert out[3] == "  agent         left as it is (its build unknown)"
+
+
+def test_rollback_and_status_name_a_corrupt_record_of_the_agent(
+    run: RunCli, layout: Layout
+) -> None:
+    assert (
+        run(
+            stable_code(layout), "update", host=updating(layout, completes_a_cycle(health(layout)))
+        )[0]
+        == 0
+    )
+    layout.installed_agent.write_text("[]\n")
+    host = FakeHost(loaded=[BACKEND.label])
+
+    code, out, err = run(stable_code(layout), "rollback", host=host)
+
+    assert code == 0, err
+    assert out[3] == "  agent         left as it is (its build unknown)"
+    assert f"  warning: {layout.installed_agent} is corrupt (TypeError(" in out[-1]
+    assert out[-1].endswith("), so the installed agent's build is unknown")
+    _, out, _ = run(stable_code(layout), *STATUS, host=host)
+    [agent] = [line for line in section(out, INSTALL) if line.startswith("  agent ")]
+    assert agent.startswith(
+        f"  agent         built from unknown ({layout.installed_agent} is corrupt"
+    )
 
 
 def test_status_skips_update_log_lines_whose_action_it_does_not_know(
@@ -811,6 +840,51 @@ def test_rollback_refuses_a_database_the_previous_version_cannot_open(
         f"rollback failed: the database is at schema v{SUPPORTED + 1}, newer than version"
         f" {version_name(OLDER)} can open (v{SUPPORTED}); put its pre-update backup back first"
         f" with `computer-history restore {backup}`, then roll back (nothing was changed)\n"
+    )
+    assert install_state(layout) == before
+    assert changes(host) == []
+
+
+@pytest.mark.parametrize(
+    ("breaks", "why"),
+    [
+        (
+            lambda migrations: shutil.rmtree(migrations.parent.parent),
+            "no computer_history package found in {venv}",
+        ),
+        (
+            lambda migrations: [sql.unlink() for sql in migrations.glob("*.sql")],
+            "it holds no migrations",
+        ),
+        (
+            lambda migrations: (migrations / "bad.sql").write_text(""),
+            "migration file 'bad.sql' is not named NNN_description.sql",
+        ),
+    ],
+    ids=["no package", "no migrations", "unreadable"],
+)
+def test_rollback_refuses_a_previous_version_whose_schema_support_cannot_be_read(
+    run: RunCli, layout: Layout, breaks: Callable[[Path], object], why: str
+) -> None:
+    assert (
+        run(
+            stable_code(layout), "update", host=updating(layout, completes_a_cycle(health(layout)))
+        )[0]
+        == 0
+    )
+    old = version_name(OLDER)
+    venv = layout.versions / old / VENV_FOLDER_NAME
+    breaks(installed_package(venv) / "store" / "migrations")
+    why = why.format(venv=venv)
+    host = FakeHost(loaded=[BACKEND.label])
+    before = install_state(layout)
+
+    code, _, err = run(stable_code(layout), "rollback", host=host)
+
+    assert code == 1
+    assert err == (
+        f"rollback failed: could not tell which schema version {old} opens ({why}), so it might"
+        " not open the database (nothing was changed)\n"
     )
     assert install_state(layout) == before
     assert changes(host) == []

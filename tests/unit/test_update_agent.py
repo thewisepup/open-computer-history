@@ -75,6 +75,22 @@ def test_an_unknown_installed_agent_counts_as_changed_and_is_built_into_the_new_
     assert agent_built_from(layout.capture_agent_app) == NEWER
 
 
+def test_a_corrupt_installed_agent_record_is_named_and_the_agent_built_into_the_new_version(
+    run: RunCli, layout: Layout
+) -> None:
+    agent_installed(layout, OLDEST)
+    layout.installed_agent.write_text("{not json\n")
+    host = updating(layout, completes_a_cycle(health(layout)))
+
+    code, out, err = run(stable_code(layout), "update", host=host)
+
+    assert code == 0, err
+    assert agent_built_from(layout.agent_app(new_version(layout))) == NEWER
+    [warning] = [line for line in out if line.startswith("  warning: ")]
+    assert warning.startswith(f"  warning: {layout.installed_agent} is corrupt (")
+    assert warning.endswith("), so the capture agent's source was taken as changed")
+
+
 @pytest.mark.parametrize("in_old_version", [True, False], ids=["old version", "installed app"])
 def test_an_unchanged_agent_source_copies_the_installed_agents_app_and_leaves_it_alone(
     run: RunCli, layout: Layout, in_old_version: bool

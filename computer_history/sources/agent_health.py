@@ -216,10 +216,10 @@ class NewestRecord:
 
 def newest_record(
     conn: sqlite3.Connection | None, spool_folder: Path, *, now: datetime
-) -> NewestRecord | None:
-    """The agent's newest record up to now, stored or still in the spool; an unreadable spool
-    counts as holding none."""
-    return _stored_or_spooled(conn, spool_folder, to_utc(now))[0]
+) -> tuple[NewestRecord | None, str | None]:
+    """The agent's newest record up to now, stored or still in the spool, and why the spool could
+    not be read, if it could not."""
+    return _stored_or_spooled(conn, spool_folder, to_utc(now))
 
 
 def active_time(

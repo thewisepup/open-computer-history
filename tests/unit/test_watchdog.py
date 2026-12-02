@@ -440,7 +440,7 @@ def test_an_old_or_empty_bucket_beside_a_live_one_is_no_problem(mac: Mac) -> Non
     assert mac.host.notifications == []
 
 
-def test_failing_cycles_are_left_to_ingests_own_alert_and_never_notify_from_the_watchdog(
+def test_failing_cycles_show_the_backend_failing_but_never_notify_from_the_watchdog(
     mac: Mac,
 ) -> None:
     reason = "aw-window: ActivityWatch answered 500"
@@ -449,7 +449,7 @@ def test_failing_cycles_are_left_to_ingests_own_alert_and_never_notify_from_the_
 
     assert mac.notified == []
     assert mac.outputs[-1][4].startswith(
-        "  backend        ok: running, but its cycles fail (ingest alerts on that)"
+        "  backend        FAILING: running, but its cycles fail (ingest alerts on that)"
     )
     assert mac.outputs[-1][4].endswith(f" ({reason})")
 

@@ -16,7 +16,9 @@ SPOOL_VERSION = 1
 
 
 class RecordKind(StrEnum):
-    """The kind a spool record names, in the order --spool-reads lists them."""
+    """What a spool record reports: a capture, an excluded app, a pause or resume, a sleep or wake,
+    or a screenshot.
+    """
 
     CAPTURE = "capture"
     EXCLUDED = "excluded"

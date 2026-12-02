@@ -278,8 +278,8 @@ def test_the_cli_defines_no_constant_a_lower_layer_also_defines() -> None:
 
 
 BRANCH_COMPARES = (ast.Eq, ast.NotEq, ast.In, ast.NotIn)
+STREAM_NAME_SUFFIX = "_SOURCE"
 STRING_CONSTANTS_COMPARED = {
-    "_SOURCE": "a stream name is an open set of database keys each adapter owns, not a choice",
     "KEPT_STATUS": "screenshot statuses are spool values still waiting for their own Enum",
 }
 
@@ -303,7 +303,7 @@ def _is_string(value: ast.expr | None, strings: set[str]) -> bool:
 def _imported_string_constants(trees: dict[str, ast.Module]) -> dict[str, dict[str, str]]:
     """Per module, each local name bound to another module's str constant or tuple of them.
 
-    Names re-exported through a package `__init__` resolve to their definition.
+    A name imported through a package that re-exports it counts too.
     """
     strings: dict[str, set[str]] = {module: set() for module in trees}
     imported: dict[str, dict[str, str]] = {module: {} for module in trees}
@@ -334,40 +334,44 @@ def _imported_string_constants(trees: dict[str, ast.Module]) -> dict[str, dict[s
 
 
 def _string_constant_compares(trees: dict[str, ast.Module]) -> list[tuple[str, int, str]]:
-    """Each ==, !=, in or not in whose right side is an imported str constant or a tuple of them."""
+    """Each ==, !=, in or not in with an imported str constant, or a literal of them, on its right.
+
+    Stream names are skipped: an open set of keys each adapter owns, not a choice between values.
+    """
     found = []
     for module, names in _imported_string_constants(trees).items():
         for node in ast.walk(trees[module]):
             if not isinstance(node, ast.Compare):
                 continue
             for op, right in zip(node.ops, node.comparators, strict=True):
-                operands = right.elts if isinstance(right, ast.Tuple) else [right]
-                for operand in operands:
+                literal = isinstance(right, ast.Tuple | ast.List | ast.Set)
+                for operand in right.elts if literal else [right]:
                     if isinstance(op, BRANCH_COMPARES) and isinstance(operand, ast.Name):
-                        if operand.id in names:
-                            found.append((module, node.lineno, names[operand.id]))
+                        name = names.get(operand.id)
+                        if name is not None and not name.endswith(STREAM_NAME_SUFFIX):
+                            found.append((module, node.lineno, name))
     return sorted(found)
 
 
-def _exemption(name: str) -> str | None:
-    return next((key for key in STRING_CONSTANTS_COMPARED if name.endswith(key)), None)
-
-
-def test_the_string_constant_check_follows_imports_and_tuples() -> None:
+def test_the_string_constant_check_follows_imports_and_literals() -> None:
     trees = {
-        "pkg.kinds": ast.parse('SLEPT = "slept"\nSILENT = (SLEPT, "paused")\nLIMIT = 3\n'),
+        "pkg.kinds": ast.parse(
+            'SLEPT = "slept"\nSILENT = (SLEPT, "paused")\nLIMIT = 3\nWINDOW_SOURCE = "window"\n'
+        ),
         "pkg": ast.parse("from pkg.kinds import SILENT, SLEPT\n"),
         "pkg.use": ast.parse(
-            "from pkg import SLEPT as ASLEEP\nfrom pkg.kinds import LIMIT, SILENT\n"
+            "from pkg import SLEPT as ASLEEP\nfrom pkg.kinds import LIMIT, SILENT, WINDOW_SOURCE\n"
             'MINE = "mine"\ndef f(r):\n    r.kind == ASLEEP\n    r.kind not in SILENT\n'
-            '    r.kind in (ASLEEP, "woke")\n    r.kind is ASLEEP\n    r.n == LIMIT\n'
-            "    r.kind != MINE\n    ASLEEP == r.kind\n"
+            '    r.kind in (ASLEEP, "woke")\n    r.kind in {ASLEEP}\n    r.kind is ASLEEP\n'
+            "    r.n == LIMIT\n    r.kind != MINE\n    ASLEEP == r.kind\n"
+            "    r.stream == WINDOW_SOURCE\n"
         ),
     }
     assert _string_constant_compares(trees) == [
         ("pkg.use", 5, "SLEPT"),
         ("pkg.use", 6, "SILENT"),
         ("pkg.use", 7, "SLEPT"),
+        ("pkg.use", 8, "SLEPT"),
     ]
 
 
@@ -376,7 +380,7 @@ def test_no_branch_compares_an_imported_string_constant() -> None:
     compared = [
         f"{module}:{line}: {name}"
         for module, line, name in _string_constant_compares(trees)
-        if _exemption(name) is None
+        if name not in STRING_CONSTANTS_COMPARED
     ]
     assert not compared, (
         "make the value an Enum member and compare members, parsing wire text where it comes in"
@@ -386,7 +390,7 @@ def test_no_branch_compares_an_imported_string_constant() -> None:
 
 def test_every_string_constant_exemption_is_still_needed() -> None:
     trees = {_module(path): _tree(path) for path in SOURCES}
-    used = {_exemption(name) for _, _, name in _string_constant_compares(trees)}
+    used = {name for _, _, name in _string_constant_compares(trees)}
     assert sorted(set(STRING_CONSTANTS_COMPARED) - used) == []
 
 

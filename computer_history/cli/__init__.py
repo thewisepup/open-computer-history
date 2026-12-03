@@ -30,6 +30,8 @@ app.py         the command table (one Command record per command: help, handler,
   |                echo, stored in the profile's Keychain entry through the host adapter
   +-- classify.py  classify --once: one classification run with the profile's API key
   |                through the OpenRouter client, and its counts, tokens and cost as lines
+  +-- classify_backfill.py  classify-backfill: the plan for a range past the horizon,
+  |                y/N, then one run over it under the run lock; --retry-failed
   +-- timeline.py  a local day's blocks and unlabelled stretches as lines, or with
   |                --json as one object (UTC ISO times, seconds inside the day)
   +-- work_types.py  work-types add (each --type opening a type its --definition,

@@ -7,7 +7,16 @@ from datetime import datetime
 from pathlib import Path
 from socket import gethostname
 
-from computer_history.classify import NO_API_KEY, FrontierState, Unsettled, WorkTypeNudge
+from computer_history.classify import (
+    MONTHS_LOOKED_AT,
+    NO_API_KEY,
+    CapTooLow,
+    FrontierState,
+    NeedsYou,
+    UnlabelledTime,
+    Unsettled,
+    WorkTypeNudge,
+)
 from computer_history.cli import formatting
 from computer_history.cli.db import outdated_note, store_unavailable
 from computer_history.cli.formatting import (
@@ -200,6 +209,8 @@ def _print_classification(details: ClassificationDetails, now: datetime) -> None
     if details.frontier is not None:
         for line in _frontier_lines(details.frontier, now):
             print(f"  {line}")
+    for item in details.needs_you or ():
+        print(f"  Needs you     {_needs_you(item)}")
     if details.streak_error is not None:
         print(f"  failing       cannot read the failure streak: {details.streak_error}")
     elif details.streak is not None and details.streak.consecutive_failures:
@@ -248,6 +259,25 @@ def _frontier_lines(frontier: FrontierState, now: datetime) -> list[str]:
             " `computer-history classify inspect --window <time>`"
         )
     return lines
+
+
+def _needs_you(item: NeedsYou) -> str:
+    match item:
+        case UnlabelledTime():
+            windows = item.windows
+            return (
+                f"{windows:,} {plural('window', windows)}"
+                f" ({duration(windows * CLASSIFICATION_WINDOW.total_seconds())}) before"
+                f" {when(item.end)} are unlabelled, past the horizon; at most"
+                f" ${item.estimate_usd:.2f} to label with `{item.command}`"
+            )
+        case CapTooLow():
+            months = ", ".join(f"{month:%Y-%m}" for month in item.months)
+            return (
+                f"the monthly spend cap was hit in {len(item.months)} of the last"
+                f" {MONTHS_LOOKED_AT} months ({months}); raise classifier.monthly_cap_usd"
+                f" (now ${item.monthly_usd:.2f}) in the config file"
+            )
 
 
 def _classified(frontier: FrontierState) -> str:

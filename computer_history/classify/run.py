@@ -153,13 +153,7 @@ def classify_once(
     """Label the settled windows still to do (capped ones again unless the cap still holds), then
     those late data has reached, and return the run's report, the startup gate while it waits,
     or None when nothing has settled."""
-    projection = projection_state(conn)
-    if not projection.current:
-        raise SignalsOutdated(
-            f"signals were projected with projection v{projection.stored}, before this code's"
-            f" v{projection.code}, and may still hold secrets; run `computer-history"
-            " rebuild-signals` first"
-        )
+    _require_current_projection(conn)
     gate = startup_gate(conn, now, health)
     if gate.waiting:
         log.info(
@@ -170,9 +164,7 @@ def classify_once(
             ),
         )
         return gate
-    capped = current_cap(conn, cap, now)
-    if capped is None:
-        reopen_capped_windows(conn)
+    capped = _reopen_unless_capped(conn, cap, now)
     span = settled_range(conn, now, health, gate.since, horizon)
     if span is None:
         return None
@@ -182,6 +174,93 @@ def classify_once(
     report = RunReport(span, taken_again=frozenset(late), capped=capped)
     if not fresh and not late:
         return report
+    return _run(
+        conn,
+        client,
+        host,
+        report,
+        (fresh, late),
+        now=now,
+        cap=cap,
+        text_budget=text_budget,
+        just_started=gate.just_started(now),
+    )
+
+
+def classify_range(
+    conn: sqlite3.Connection,
+    client: ModelClient,
+    host: Host,
+    *,
+    start: datetime,
+    end: datetime,
+    now: datetime,
+    health: SourceHealth,
+    cap: SpendCap,
+    text_budget: int = DEFAULT_TEXT_BUDGET,
+) -> RunReport | None:
+    """Label the settled windows still to do from the grid start to the grid end, newest day
+    first, under the same spend cap as every run, and return the run's report, or None when
+    nothing in the range has settled.
+
+    Unlike classify_once it takes no late windows and does not wait for the startup gate."""
+    _require_current_projection(conn)
+    capped = _reopen_unless_capped(conn, cap, now)
+    since = startup_gate(conn, now, health).since
+    settled = settled_range(conn, now, health, since, now - start)
+    if settled is None or min(end, settled.end) <= settled.start:
+        return None
+    span = SettledSpan(settled.start, min(end, settled.end), settled.missing_since)
+    fresh = pending_windows(conn, span.start, span.end)
+    report = RunReport(span, capped=capped)
+    if not fresh:
+        return report
+    return _run(
+        conn,
+        client,
+        host,
+        report,
+        (fresh,),
+        now=now,
+        cap=cap,
+        text_budget=text_budget,
+        just_started=False,
+    )
+
+
+def _require_current_projection(conn: sqlite3.Connection) -> None:
+    projection = projection_state(conn)
+    if not projection.current:
+        raise SignalsOutdated(
+            f"signals were projected with projection v{projection.stored}, before this code's"
+            f" v{projection.code}, and may still hold secrets; run `computer-history"
+            " rebuild-signals` first"
+        )
+
+
+def _reopen_unless_capped(conn: sqlite3.Connection, cap: SpendCap, now: datetime) -> Capped | None:
+    """The cap holding now, or None after reopening the capped windows."""
+    capped = current_cap(conn, cap, now)
+    if capped is None:
+        reopen_capped_windows(conn)
+    return capped
+
+
+def _run(
+    conn: sqlite3.Connection,
+    client: ModelClient,
+    host: Host,
+    report: RunReport,
+    work: Sequence[Sequence[datetime]],
+    *,
+    now: datetime,
+    cap: SpendCap,
+    text_budget: int,
+    just_started: bool,
+) -> RunReport:
+    """Record a run deciding each list of windows in turn, newest day first, each day oldest
+    first."""
+    span = report.span
     report.run_id = start_run(
         conn,
         started_at=now,
@@ -195,8 +274,8 @@ def classify_once(
     status, error, notify = RunStatus.FAILED, None, False
     with unit(log, "classification run finished", failed=(ClassifyFailed,)) as summary:
         try:
-            for work in (fresh, late):
-                for day in reversed(list(_local_days(work))):
+            for windows in work:
+                for day in reversed(list(_local_days(windows))):
                     _classify_day(conn, client, report, day, now, cap, text_budget)
             status = RunStatus.COMPLETED
             if report.capped is not None:
@@ -221,9 +300,9 @@ def classify_once(
         if status is RunStatus.FAILED:
             message = (
                 f"a model call failed ({error}); {report.windows.total()} of"
-                f" {len(fresh) + len(late)} windows decided, the rest left for the next run"
+                f" {sum(map(len, work))} windows decided, the rest left for the next run"
             )
-            if gate.just_started(now):
+            if just_started:
                 minutes = STARTUP_GRACE.seconds // 60
                 raise FailedAfterStart(
                     f"{message} (in the first {minutes} minutes after a start or wake)"

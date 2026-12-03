@@ -70,6 +70,7 @@ class Fields(TypedDict, total=False):
     unmet: list[str]
     waits_for_spool: bool
     waits_for_activitywatch: bool
+    needs_you: str
     failures: list[dict[str, object]]
     error: str
     title: str | None

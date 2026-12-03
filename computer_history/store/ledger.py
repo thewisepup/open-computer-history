@@ -193,6 +193,14 @@ def reopen_capped_windows(conn: sqlite3.Connection) -> int:
     ).rowcount
 
 
+def reopen_failed_windows(conn: sqlite3.Connection) -> int:
+    """Delete every failed window's ledger row, attempts left or not, so it is still to do again,
+    and return how many."""
+    return conn.execute(
+        "DELETE FROM classification_windows WHERE outcome = ?", (WindowOutcome.FAILED.value,)
+    ).rowcount
+
+
 def _totals(totals: RunTotals) -> tuple[int | float, ...]:
     counts = (totals.windows.get(outcome, 0) for outcome in _COUNT_COLUMNS)
     return (*counts, totals.input_tokens, totals.output_tokens, totals.cost)
@@ -210,6 +218,24 @@ def decided_window_starts(
         (utc_iso(start), utc_iso(end), WindowOutcome.FAILED.value, MAX_WINDOW_ATTEMPTS),
     )
     return {to_utc(row[0]) for row in rows}
+
+
+def windows_to_do(conn: sqlite3.Connection, start: datetime, end: datetime) -> int:
+    """How many classification windows from the grid start to the grid end a run would take: no
+    ledger row, a capped one, or a failed one with attempts left."""
+    [done] = conn.execute(
+        "SELECT COUNT(*) FROM classification_windows"
+        " WHERE window_start >= ? AND window_start < ? AND outcome != ?"
+        " AND NOT (outcome = ? AND attempts < ?)",
+        (
+            utc_iso(start),
+            utc_iso(end),
+            WindowOutcome.CAPPED.value,
+            WindowOutcome.FAILED.value,
+            MAX_WINDOW_ATTEMPTS,
+        ),
+    ).fetchone()
+    return max(0, (end - start) // CLASSIFICATION_WINDOW - done)
 
 
 def labelled_time_since(conn: sqlite3.Connection, since: datetime) -> timedelta:

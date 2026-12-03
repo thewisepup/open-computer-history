@@ -87,6 +87,17 @@ STORE_FUNCTION_EXEMPTIONS: Mapping[str, tuple[str, str]] = {
         "writes a corrected block, which only corrections (M6) make; checked in"
         " tests/unit/test_corrected_blocks.py",
     ),
+    "windows_to_do": (
+        "classification_windows",
+        "counts the ledger's windows still to do for classify-backfill and the needs-you"
+        " item, empty in every synthetic dataset until #296; checked in"
+        " tests/unit/test_classify_backfill.py",
+    ),
+    "reopen_failed_windows": (
+        "classification_windows",
+        "deletes the ledger's failed windows for classify-backfill --retry-failed, which no"
+        " synthetic dataset has until #296; checked in tests/unit/test_classify_backfill.py",
+    ),
     "run_record": (
         "classification_runs",
         "reads classification runs, empty in every synthetic dataset until #296",

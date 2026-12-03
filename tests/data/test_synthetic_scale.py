@@ -8,7 +8,16 @@ from statistics import mean
 from zoneinfo import ZoneInfo
 
 import pytest
-from store_answers import local_days, stored_days, stored_gaps, stored_totals
+from store_answers import (
+    expected_blocks,
+    expected_outcomes,
+    local_days,
+    stored_blocks,
+    stored_days,
+    stored_gaps,
+    stored_outcomes,
+    stored_totals,
+)
 
 from computer_history.sources.activitywatch import AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE
 from computer_history.sources.capture_spool import SCREENSHOT_SOURCE, WINDOW_TEXT_SOURCE, RecordKind
@@ -205,12 +214,16 @@ def test_the_messy_scenario_builds_for_every_persona_and_matches_its_manifest(
     try:
         days = stored_days(conn, dataset.manifest)
         counts = {row.source: row.observation_count for row in source_summary(conn)}
+        outcomes = stored_outcomes(conn, dataset.manifest)
+        blocks = stored_blocks(conn, dataset.manifest)
     finally:
         conn.close()
     gaps, _, afk = stored_gaps(dataset)
     explained = dataset.manifest.explained
 
     assert days == dataset.manifest.days
+    assert outcomes == expected_outcomes(dataset.manifest)
+    assert blocks == expected_blocks(dataset.manifest)
     assert counts == dataset.manifest.observations
     assert len(dataset.timeline.faults) == len(FaultKind)
     assert gaps == dataset.manifest.unobserved

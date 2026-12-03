@@ -31,6 +31,7 @@ from computer_history.classify import (
     ModelRequest,
     ModelTimeout,
     OpenRouterClient,
+    ReasoningEffort,
     Role,
     Usage,
     post_json,
@@ -120,6 +121,29 @@ def test_a_reply_brings_back_its_text_and_the_reported_tokens_and_cost() -> None
     found = OpenRouterClient(KEY, transport=answering(200, completion())).complete(REQUEST)
 
     assert found == ModelReply('{"labels": []}', Usage(20512, 288, 0.00123), cut_off=False)
+
+
+def test_an_eval_client_sends_its_own_model_and_reasoning_effort() -> None:
+    transport = answering(200, completion())
+
+    OpenRouterClient(
+        KEY,
+        model="anthropic/claude-haiku-5.5",
+        reasoning=ReasoningEffort.MEDIUM,
+        transport=transport,
+    ).complete(REQUEST)
+
+    [(_, _, body, _)] = transport.sent
+    assert body["model"] == "anthropic/claude-haiku-5.5"
+    assert body["reasoning"] == {"effort": "medium"}
+
+
+def test_the_reasoning_tokens_reported_come_back_with_the_usage() -> None:
+    answer = completion(completion_tokens_details={"reasoning_tokens": 120})
+
+    found = OpenRouterClient(KEY, transport=answering(200, answer)).complete(REQUEST)
+
+    assert found.usage == Usage(20512, 288, 0.00123, reasoning_tokens=120)
 
 
 def test_a_reply_the_output_cap_ended_is_cut_off_and_still_reports_its_cost() -> None:

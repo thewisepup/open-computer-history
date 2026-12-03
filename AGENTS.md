@@ -29,6 +29,10 @@ summaries.
   `sql`, `down`; a whole session takes a few seconds. Use it to prove or
   debug a change to `ingest`, `status`, `backfill`, `rebuild-signals`,
   `backup`, `restore` or `logs` end to end; the `verify-computer-history` skill has the commands.
+- `computer_history/model_eval/` — the model eval: labelled-window files,
+  the runner and score table behind `dev eval run`. Real labelled windows
+  live only in dev's `eval/` folder and are never committed (a test checks);
+  the synthetic ones are committed beside the package.
 - `capture-agent/` — the signed Swift capture agent macOS starts at login;
   its README has the build, install, test and log commands, and the spool
   record format.

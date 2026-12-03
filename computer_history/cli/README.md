@@ -716,6 +716,95 @@ refuses while another process has the target open. It copies the database
 only, so screenshot paths in the copy point at files dev doesn't have, and it
 never migrates: `ingest` does.
 
+## dev eval — scoring models on labelled windows
+
+```bash
+computer-history dev eval set-key        # the eval's own OpenRouter key, typing hidden
+computer-history dev eval run --model openai/gpt-oss-120b --model anthropic/claude-haiku-5.5
+computer-history dev eval run --model openai/gpt-oss-120b \
+  --windows ~/Library/Application\ Support/ComputerHistory-dev/eval/real.json --windows synthetic \
+  --text-budget 4000 --reasoning medium
+```
+
+```
+$ computer-history dev eval run --model anthropic/claude-haiku-5.5 --model openai/gpt-oss-120b --model mistralai/mistral-small-3.2 --model typesafe/jev-1.14
+Profile dev (branch 297-eval-harness at 1a2b3c4)
+Eval of 4 models on 100 windows from 1 file (text budget 2000 tokens, reasoning low)
+  anthropic/claude-haiku-5.5: 20 calls, 100 of 100 windows labelled, $0.0800
+  ...
+Ranked on 100 synthetic windows
+model                           project work type none fits calibration flagged valid p90     reasoning cost     $/month  verdict
+anthropic/claude-haiku-5.5      97%     100%      100%      0.022       100%    100%  13.9s   -         $0.0800  $5.18    pass
+openai/gpt-oss-120b             91%     100%      100%      0.034       100%    100%  8.6s    412       $0.0180  $1.17    pass
+typesafe/jev-1.14               90%     100%      100%      0.045       0%      100%  7.2s    -         $0.0040  $0.26    pass
+mistralai/mistral-small-3.2     64%     70%       50%       0.214       0%      96%   17.2s   -         $0.0200  $1.30    fails valid output, domain floor
+Domain floor (synthetic project accuracy, at least 70%):
+  anthropic/claude-haiku-5.5: design 100%  operations 96%  research 96%  sales 96%
+  ...
+Jev (typesafe/jev-1.14) against anthropic/claude-haiku-5.5: drop: project accuracy more than 3% below anthropic/claude-haiku-5.5's; calibration worse than anthropic/claude-haiku-5.5's
+Answers and scores: ~/Library/Application Support/ComputerHistory-dev/eval/runs/20261202T180000Z.json
+```
+
+(illustrative: made with fake models)
+
+`run` sends every labelled window to each `--model` (an OpenRouter id)
+through the classifier's own batches, digest, prompt, client and reply
+validation, one call at a time, with the routing every classifier call
+carries. `--text-budget` (`0` sends titles and URLs only) and `--reasoning`
+are inputs of the run, so the budget comparison is one run per budget on the
+same windows; `--help` shows their defaults. `--windows` takes a
+labelled-window file, or `synthetic` for the committed synthetic windows
+(`computer_history/model_eval/synthetic_windows.json`); repeat it for
+several, default the synthetic ones.
+
+Real windows decide the ranking when any are given; otherwise the synthetic
+ones do. Synthetic windows set the per-domain floor, shown as `not checked`
+when none are given. Models that pass every gate come first. The gates, the
+floor, the ranking order, Jev's keep-or-drop test and the monthly projection
+are in `computer_history/model_eval/scores.py`. The columns:
+
+| Column | Means |
+|---|---|
+| project | the labelled project picked; for a window labelled none, `none`; for a hidden project, `new` or `none`; a window with no valid label counts wrong |
+| work type | the labelled work type, none included |
+| none fits | the share of hidden-project windows answered `new` or `none` |
+| calibration | mean of (confidence - right)², lower is better |
+| flagged | the share of wrong projects given confidence under the classifier's threshold, which it leaves Unassigned |
+| valid | windows with a valid label, out of every window sent |
+| reasoning | reasoning tokens reported per call, `-` when the model reports none |
+| $/month | reported cost per priced window, projected over a month of windows |
+
+Each model's answers (pick, work type, confidence, summary, tags, or why a
+window has none), each call's latency, tokens and cost, and the scores go to a
+new file in `ComputerHistory-dev/eval/runs/`, rewritten after every model, so
+a run stopped with Ctrl-C keeps the models it finished.
+
+A labelled-window file holds sets of windows, each from one kind of work with
+its own projects, hidden projects (left out of every list a model sees) and
+work types. One window, as the digest reads it:
+
+```json
+{"start": "2026-11-20T17:00:00Z", "attended_seconds": 290, "afk_seconds": 0, "unobserved_seconds": 10,
+ "apps": [{"app": "Code", "seconds": 290, "titles": [["thesis.tex", 290]], "urls": []}],
+ "texts": [{"app": "Code", "kind": "window", "text": "Chapter 3"}],
+ "label": {"project": "Thesis", "work_type": "coding"}, "note": "what makes it hard"}
+```
+
+The file opens with `"kind": "labelled-windows", "format": 1` and a `"source"`
+of `real` or `synthetic`. A real one is read only from
+`~/Library/Application Support/ComputerHistory-dev/eval/`, never committed:
+
+```
+$ computer-history dev eval run --model openai/gpt-oss-120b --windows ~/Desktop/real.json
+Profile dev (branch 297-eval-harness at 1a2b3c4)
+dev eval failed: ~/Desktop/real.json holds real labelled windows, which are read only from ~/Library/Application Support/ComputerHistory-dev/eval
+```
+
+Calls are paid from the eval's own key (`ComputerHistory-dev eval OpenRouter
+API key` in the Keychain, set by `set-key`), never the classifier's, and
+outside the classifier's spend cap; give that key its own small limit on
+OpenRouter. Without it, `run` fails before any call, saying `no eval API key`.
+
 ## classifier set-key — the OpenRouter API key
 
 ```bash

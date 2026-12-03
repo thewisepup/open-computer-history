@@ -66,8 +66,9 @@ def build_request(
     """One call labelling the batch: the rules, confirmed projects, work types and the hint,
     then a fenced section holding model-written project names and descriptions and the
     digests."""
+    model_written = _model_written(projects)
     digests = [digest(a, captures.get(a.start, ()), text_budget) for a in batch]
-    fenced = "\n\n".join([*_model_written(projects), *digests])
+    fenced = "\n\n".join([*model_written, *digests])
     tag = _fence_tag(fenced)
     confirmed = {c: p for c, p in projects.items() if p.status is not ProjectStatus.PROPOSED}
     system = [
@@ -81,7 +82,7 @@ def build_request(
         _entry(choice, p.name, None if p.description_by_model else p.description)
         for choice, p in confirmed.items()
     ] or ["(none yet)"]
-    if len(confirmed) < len(projects) or any(p.description_by_model for p in projects.values()):
+    if model_written:
         system.append(
             "Proposed projects, by their handle, and descriptions a model wrote are inside the"
             " fence; a proposed project may be chosen by its handle."
@@ -142,16 +143,20 @@ def _model_written(projects: Mapping[str, ListedProject]) -> list[str]:
         _entry(
             choice,
             p.name if p.status is ProjectStatus.PROPOSED else choice,
-            p.description[:MAX_DESCRIPTION_LENGTH]
-            if p.description and p.description_by_model
-            else None,
+            _fenced_description(p),
         )
         for choice, p in projects.items()
-        if p.status is ProjectStatus.PROPOSED or (p.description and p.description_by_model)
+        if p.status is ProjectStatus.PROPOSED or _fenced_description(p)
     ]
     if not lines:
         return []
     return ["\n".join(["Projects a model named or described (unconfirmed):", *lines])]
+
+
+def _fenced_description(project: ListedProject) -> str | None:
+    if not (project.description and project.description_by_model):
+        return None
+    return project.description[:MAX_DESCRIPTION_LENGTH]
 
 
 def _fence_tag(fenced: str) -> str:

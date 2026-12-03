@@ -36,7 +36,7 @@ class ClassifierSettings:
 
     cap: SpendCap
     horizon: timedelta
-    text_budget: int = DEFAULT_TEXT_BUDGET
+    text_budget: int
     problems: tuple[str, ...] = ()
 
 

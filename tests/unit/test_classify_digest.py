@@ -410,44 +410,37 @@ def test_a_run_records_its_digest_version_and_text_budget(
     assert [tuple(row) for row in rows] == [(DIGEST_VERSION, DEFAULT_TEXT_BUDGET)]
 
 
-@pytest.mark.parametrize(
-    ("configured", "budget", "problems"),
-    [
-        (500, 500, []),
-        (
-            8001,
-            DEFAULT_TEXT_BUDGET,
-            [
-                "  config problem: classifier.text_budget_tokens must be a whole number from 0"
-                f" to 8000, using {DEFAULT_TEXT_BUDGET}"
-            ],
-        ),
-    ],
-    ids=["configured", "out-of-range"],
-)
 def test_the_text_budget_comes_from_the_config_file(
-    classify: Classify,
-    conn: sqlite3.Connection,
-    db_path: Path,
-    morning: History,
-    configured: int,
-    budget: int,
-    problems: list[str],
+    classify: Classify, conn: sqlite3.Connection, db_path: Path, morning: History
 ) -> None:
-    agent_config_path(db_path).write_text(
-        json.dumps({"classifier": {"text_budget_tokens": configured}})
-    )
+    agent_config_path(db_path).write_text(json.dumps({"classifier": {"text_budget_tokens": 500}}))
     morning.active(0, 5)
     morning.window_text(1, words(3000, "c"))
     morning.settle(5)
     model = LabellingModel()
 
-    code, out, err = classify(model)
+    code, _, err = classify(model)
 
     assert code == 0, err
     shown = texts(digests(model.requests[0])[morning.key(0)])["Cursor"]
     assert CUT.search(shown) is not None
-    assert budget - 10 <= tokens(shown) <= budget
-    assert [line for line in out if "config problem" in line] == problems
+    assert 490 <= tokens(shown) <= 500
     rows = conn.execute("SELECT text_budget FROM classification_runs")
-    assert [row[0] for row in rows] == [budget]
+    assert [row[0] for row in rows] == [500]
+
+
+def test_a_text_budget_of_zero_leaves_out_every_text_and_cut_marker(
+    classify: Classify, db_path: Path, morning: History
+) -> None:
+    agent_config_path(db_path).write_text(json.dumps({"classifier": {"text_budget_tokens": 0}}))
+    morning.active(0, 5)
+    morning.window_text(1, words(3000, "c"))
+    morning.settle(5)
+    model = LabellingModel()
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    digest = digests(model.requests[0])[morning.key(0)]
+    assert texts(digest) == {}
+    assert "tokens cut" not in digest

@@ -22,9 +22,11 @@ from computer_history.classify import (
     API_KEY_SERVICES,
     FAILED_RUNS_BEFORE_ALERT,
     RUN_LOCK_NAME,
+    ModelCallFailed,
     ModelClient,
     ModelReply,
     ModelRequest,
+    ModelUnreachable,
     RunBusy,
     SourceHealth,
     classify_counted,
@@ -348,13 +350,32 @@ class AnswersOnceThenTimesOut(ModelClient):
         return self.labelling.complete(request)
 
 
+def unreachable() -> FakeModel:
+    return FakeModel(
+        *[ModelUnreachable("could not reach OpenRouter: no route to host")] * (BATCH_ATTEMPTS + 1)
+    )
+
+
+def unauthorized() -> FakeModel:
+    return FakeModel(ModelCallFailed("OpenRouter answered 401: No auth credentials found"))
+
+
 @pytest.mark.parametrize(
-    ("model", "failures"),
-    [(timing_out, FAILED_RUNS_BEFORE_ALERT - 1), (AnswersOnceThenTimesOut, 0)],
-    ids=["no-call-answered", "a-call-answered"],
+    ("model", "raised", "failures"),
+    [
+        (timing_out, FailedAfterStart, FAILED_RUNS_BEFORE_ALERT - 1),
+        (unreachable, FailedAfterStart, FAILED_RUNS_BEFORE_ALERT - 1),
+        (AnswersOnceThenTimesOut, FailedAfterStart, 0),
+        (unauthorized, ClassifyFailed, FAILED_RUNS_BEFORE_ALERT),
+    ],
+    ids=["timed-out", "unreachable", "a-call-answered", "unauthorized"],
 )
-def test_a_run_failing_in_the_first_minutes_after_a_wake_counts_only_an_answer(
-    conn: sqlite3.Connection, db_path: Path, model: Callable[[], ModelClient], failures: int
+def test_only_a_network_failure_in_the_first_minutes_after_a_wake_is_spared_the_streak(
+    conn: sqlite3.Connection,
+    db_path: Path,
+    model: Callable[[], ModelClient],
+    raised: type[ClassifyFailed],
+    failures: int,
 ) -> None:
     alerts: list[StreakAlert] = []
     streak = classify_streak(db_path, alerts.append)
@@ -367,11 +388,14 @@ def test_a_run_failing_in_the_first_minutes_after_a_wake_counts_only_an_answer(
     woken.ingested = NOW
     woken.settle(55)
 
-    with pytest.raises(FailedAfterStart):
+    with pytest.raises(ClassifyFailed) as failed:
         counted(conn, model(), streak, db_path)
 
+    assert failed.type is raised
     assert streak.failures == failures
-    assert alerts == []
+    assert [alert.message for alert in alerts] == (
+        [FAILING] if failures >= FAILED_RUNS_BEFORE_ALERT else []
+    )
 
 
 @pytest.fixture

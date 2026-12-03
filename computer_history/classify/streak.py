@@ -4,6 +4,7 @@ import logging
 import sqlite3
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 from computer_history.classify.client import ModelClient
@@ -15,7 +16,7 @@ from computer_history.failures import LIBRARY_FAILURES, named
 from computer_history.host import Host
 from computer_history.logs import fields
 from computer_history.sources import FailureStreak, HealthFile, StreakAlert, StreakSubject
-from computer_history.store import recent_runs, run_call_counts
+from computer_history.store import CallCounts, recent_runs, run_call_counts
 
 CLASSIFY_HEALTH_FILE_NAME = "classify-health.json"
 FAILED_RUNS_BEFORE_ALERT = 3
@@ -48,8 +49,9 @@ def classify_counted(
     cap: SpendCap,
     text_budget: int,
 ) -> RunReport | StartupGate | None:
-    """Run classify_once and count it on the failure streak. A run that fails in the first
-    minutes after a start or wake never counts as failed, only as a success if a call answered."""
+    """Run classify_once and count it on the failure streak. A run that times out or can't reach
+    OpenRouter in the first minutes after a start or wake never counts as failed, only as a
+    success if a call answered."""
     newest = recent_runs(conn, 1)
     before = newest[0].id if newest else 0
     try:
@@ -64,28 +66,20 @@ def classify_counted(
             text_budget=text_budget,
         )
     except FailedAfterStart:
-        _count_safely(conn, streak, before, now, None, failures_count=False)
+        _count_safely(partial(_count_answer, conn, streak, before, now))
         raise
     except Exception as exc:
-        _count_safely(conn, streak, before, now, named(exc))
+        _count_safely(partial(_count, conn, streak, before, now, named(exc)))
         raise
-    _count_safely(conn, streak, before, now, None)
+    _count_safely(partial(_count, conn, streak, before, now, None))
     return report
 
 
-def _count_safely(
-    conn: sqlite3.Connection,
-    streak: FailureStreak,
-    before: int,
-    now: datetime,
-    error: str | None,
-    *,
-    failures_count: bool = True,
-) -> None:
+def _count_safely(count: Callable[[], None]) -> None:
     """Count the run, logging a run it could not count rather than raising over the run's own
     outcome."""
     try:
-        _count(conn, streak, before, now, error, failures_count=failures_count)
+        count()
     except LIBRARY_FAILURES as exc:
         log.warning("classification run not counted", extra=fields(error=named(exc)))
 
@@ -96,11 +90,20 @@ def _count(
     before: int,
     now: datetime,
     error: str | None,
-    *,
-    failures_count: bool,
 ) -> None:
-    counts = [c for run_id, c in run_call_counts(conn, now).items() if run_id > before]
+    counts = _new_call_counts(conn, before, now)
     if any(c.answered for c in counts):
         streak.succeeded(now)
-    elif failures_count and (error is not None or counts):
+    elif error is not None or counts:
         streak.failed(now, error or NO_CALL_ANSWERED)
+
+
+def _count_answer(
+    conn: sqlite3.Connection, streak: FailureStreak, before: int, now: datetime
+) -> None:
+    if any(c.answered for c in _new_call_counts(conn, before, now)):
+        streak.succeeded(now)
+
+
+def _new_call_counts(conn: sqlite3.Connection, before: int, now: datetime) -> list[CallCounts]:
+    return [c for run_id, c in run_call_counts(conn, now).items() if run_id > before]

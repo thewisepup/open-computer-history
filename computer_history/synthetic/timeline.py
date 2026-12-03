@@ -9,7 +9,7 @@ from itertools import groupby
 from zoneinfo import ZoneInfo
 
 from computer_history.sources.activitywatch import AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE
-from computer_history.sources.capture_spool import WINDOW_TEXT_SOURCE
+from computer_history.sources.capture_spool import SPOOL_STREAMS, WINDOW_TEXT_SOURCE
 
 PRECISION = timedelta(milliseconds=1)
 
@@ -45,6 +45,8 @@ class FaultKind(Enum):
     PERMISSION_LOST = "accessibility permission lost"
     PAUSED = "capture paused"
     EXCLUDED = "app excluded"
+    SPOOL_UNREAD = "spool not read"
+    SPEND_CAPPED = "spend cap reached"
 
 
 AFFECTED_STREAMS: dict[FaultKind, tuple[str, ...]] = {
@@ -53,6 +55,8 @@ AFFECTED_STREAMS: dict[FaultKind, tuple[str, ...]] = {
     FaultKind.PERMISSION_LOST: (WINDOW_TEXT_SOURCE,),
     FaultKind.PAUSED: (WINDOW_TEXT_SOURCE,),
     FaultKind.EXCLUDED: (WINDOW_TEXT_SOURCE,),
+    FaultKind.SPOOL_UNREAD: SPOOL_STREAMS,
+    FaultKind.SPEND_CAPPED: (),
 }
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections import Counter
 from collections.abc import Iterator, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -20,11 +21,21 @@ from computer_history.sources.capture_spool import (
     capture_coverage,
     stored_records,
 )
-from computer_history.store import Gap, connect, find_gaps, payload_values
+from computer_history.store import (
+    CLASSIFICATION_WINDOW,
+    Gap,
+    WindowOutcome,
+    blocks_between,
+    connect,
+    find_gaps,
+    ledger_rows,
+    payload_values,
+)
 from computer_history.synthetic import DATABASE_NAME, MANIFEST_NAME, Dataset, Manifest, Totals
 from computer_history.synthetic.activitywatch import HOST
+from computer_history.synthetic.expected_classification import ExpectedBlock
 from computer_history.synthetic.spool import RENDERED_SPOOL_FOLDER
-from computer_history.text import extract_domain
+from computer_history.text import extract_domain, match_key
 
 DATASET_FILES = sorted([DATABASE_NAME, MANIFEST_NAME, RENDERED_SPOOL_FOLDER])
 
@@ -102,3 +113,43 @@ def stored_gaps(dataset: Dataset) -> tuple[dict[str, tuple[Gap, ...]], list, lis
         min_gap_seconds=1,
     )
     return {**gaps, WINDOW_TEXT_SOURCE: coverage.unobserved}, records, afk
+
+
+def expected_outcomes(manifest: Manifest) -> dict[datetime, WindowOutcome]:
+    """Each classification window's outcome as the manifest records it."""
+    found: dict[datetime, WindowOutcome] = {}
+    for span in manifest.classification.outcomes:
+        at = span.start
+        while at < span.end:
+            found[at] = span.outcome
+            at += CLASSIFICATION_WINDOW
+    return found
+
+
+def stored_outcomes(conn: sqlite3.Connection, manifest: Manifest) -> dict[datetime, WindowOutcome]:
+    """Each classification window's outcome as the ledger holds it."""
+    rows = ledger_rows(conn, manifest.start - timedelta(days=1), manifest.end + timedelta(days=1))
+    return {row.start: row.outcome for row in rows}
+
+
+def stored_blocks(conn: sqlite3.Connection, manifest: Manifest) -> list[ExpectedBlock]:
+    """The blocks the store holds, in the manifest's terms: projects by match key."""
+    return [
+        ExpectedBlock(
+            block.started_at,
+            block.ended_at,
+            None if block.project is None else match_key(block.project),
+            block.work_type,
+            round(block.confidence or 0.0, 6),
+            block.summary or "",
+            block.tags,
+        )
+        for block in blocks_between(conn, manifest.start, manifest.end + timedelta(days=1))
+    ]
+
+
+def expected_blocks(manifest: Manifest) -> list[ExpectedBlock]:
+    return [
+        replace(block, confidence=round(block.confidence, 6))
+        for block in manifest.classification.blocks
+    ]

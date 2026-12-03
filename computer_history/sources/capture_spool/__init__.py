@@ -68,6 +68,7 @@ from computer_history.sources.capture_spool.screenshots import (
     screenshot_health,
 )
 from computer_history.sources.capture_spool.spool import (
+    OPEN_FILE,
     UNREADABLE_FOLDER,
     SpoolError,
     finished_files,
@@ -88,6 +89,7 @@ __all__ = [
     "HEARTBEAT_SECONDS",
     "KEPT_STATUS",
     "MOMENT_KINDS",
+    "OPEN_FILE",
     "RECORD_KINDS",
     "SCREENSHOT_RECORD_FIELDS",
     "SCREENSHOT_SOURCE",

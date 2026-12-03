@@ -138,9 +138,17 @@ from computer_history.classify.client import (
 )
 from computer_history.classify.digest import window_key
 from computer_history.classify.frontier import FrontierState, Unsettled, frontier_state
+from computer_history.classify.labels import MIN_CONFIDENCE, NEW_PROJECT, NO_PROJECT, NO_WORK_TYPE
+from computer_history.classify.prompt import HANDLE_PREFIX
+from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN
 from computer_history.classify.run import RunReport, classify_once
 from computer_history.classify.run_lock import RUN_LOCK_NAME, RunBusy, holding_run_lock
-from computer_history.classify.settings import ClassifierSettings, read_settings
+from computer_history.classify.settings import (
+    DAILY_CAP,
+    MONTHLY_CAP,
+    ClassifierSettings,
+    read_settings,
+)
 from computer_history.classify.spend import (
     CapLimit,
     Capped,
@@ -163,10 +171,12 @@ from computer_history.classify.suggest import (
     WorkTypeSuggestion,
     suggest_work_types,
 )
+from computer_history.classify.text_budget import CHARS_PER_TOKEN, DEFAULT_TEXT_BUDGET
 from computer_history.classify.timeline import UNASSIGNED, DayTimeline, TimelineEntry, day_timeline
-from computer_history.classify.windows import SourceHealth
+from computer_history.classify.windows import STALLED_AFTER, SourceHealth
 from computer_history.classify.work_types import (
     MAX_PROMPT_LINE_LENGTH,
+    NAME_PUNCTUATION,
     SUGGEST_LOOKBACK,
     UNTYPED_SHARE_FOR_NUDGE,
     WorkTypeNudge,
@@ -179,13 +189,25 @@ __all__ = [
     "API_KEY_SERVICES",
     "CALL_RETENTION",
     "CALL_TIMEOUT_SECONDS",
+    "CHARS_PER_TOKEN",
+    "DAILY_CAP",
+    "DEFAULT_TEXT_BUDGET",
     "FAILED_RUNS_BEFORE_ALERT",
+    "HANDLE_PREFIX",
     "MAX_PROMPT_LINE_LENGTH",
+    "MAX_PROPOSALS_PER_RUN",
+    "MIN_CONFIDENCE",
     "MODEL",
+    "MONTHLY_CAP",
+    "NAME_PUNCTUATION",
+    "NEW_PROJECT",
     "NO_API_KEY",
+    "NO_PROJECT",
+    "NO_WORK_TYPE",
     "OPENROUTER_URL",
     "PROVIDER_ROUTING",
     "RUN_LOCK_NAME",
+    "STALLED_AFTER",
     "SUGGEST_LOOKBACK",
     "UNASSIGNED",
     "UNTYPED_SHARE_FOR_NUDGE",

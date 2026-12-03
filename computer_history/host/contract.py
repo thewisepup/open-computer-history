@@ -62,7 +62,15 @@ class JobState:
     pid: int | None = None
 
 
-class Host(Protocol):
+class Notifier(Protocol):
+    """Posts user notifications, the one part of the host a run that only notifies needs."""
+
+    def notify(self, message: str) -> None:
+        """Post a user notification under the app's one title."""
+        ...
+
+
+class Host(Notifier, Protocol):
     """Everything that touches macOS or the network."""
 
     def main_commits(self, limit: int) -> list[str]:
@@ -116,10 +124,6 @@ class Host(Protocol):
 
     def open_activitywatch(self) -> None:
         """Open the ActivityWatch app in the background."""
-        ...
-
-    def notify(self, message: str) -> None:
-        """Post a user notification under the app's one title."""
         ...
 
     def keychain_password(self, service: str, account: str) -> str | None:

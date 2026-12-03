@@ -13,6 +13,7 @@ nothing new, and `--watch` repeats it every 60 seconds.
 - `ingest-rejected` stores the usable lines of a file with a torn line and moves the file to `unreadable/`.
 - `ingest-unusable` a database newer than the CLI, or not a database, is refused with exit `1` and nothing stored.
 - `ingest-watch` the long-running collector logs one line per cycle.
+- `ingest-aw-down` ActivityWatch unreachable: the spool streams are still stored, the command exits `1`.
 
 ## How to get to it (user POV)
 
@@ -43,6 +44,13 @@ Preconditions:
   `WARNING sources.capture_spool.adapter  spool file set aside  file=... target=.../spool/unreadable/...`
   with `error="it has 1 unusable line(s), 1 of no readable kind (its usable lines are stored)"`.
   Then `$C spool-ls` shows the file under `unreadable/`.
+- **ActivityWatch down.** On a fresh run, `$C spool-seed` then
+  `$C cli ingest --aw-url http://127.0.0.1:9/api/0` (the later flag wins).
+  Exit `1`; stdout lists only `ax-text inserted 9` and `screenshot inserted 5`,
+  stderr has `error: ActivityWatch unreachable at http://127.0.0.1:9/api/0: ...`
+  and `Is ActivityWatch running? Check with \`computer-history status\`.`;
+  `$C sql` shows only ax-text and screenshot rows and the spool is emptied.
+  The log has `ERROR   sources.cycle_report ... cycle failed: ax-text +9 ...; then ingest failed: ActivityWatch unreachable ...`.
 - **Watch.** Run `$C watch-start` (it returns once the first cycle is logged),
   `$C doctor` (the watch pid line is `ok`), `$C cli status` (`Ingest:` reads
   `ok, last cycle ...` and the checks `backend        ok: recording, last seen ...`),

@@ -14,6 +14,7 @@ database's backups and the stable install's state.
 - `status-agent` the capture agent section: last capture, spool, today, paused, app agreement with aw-window.
 - `status-screenshots` the screenshots section: last kept, counts by status, disk, the no-permission warning.
 - `status-aw-down` ActivityWatch unreachable opens with a banner and its check reads `unreachable`.
+- `status-json` `--json` prints the same report as one JSON object.
 - `status-stable` the `Backups`, `Stable install`, `Stable install's LaunchAgents` and `Stable watchdog` sections.
 - `status-newer` a database newer than the CLI is reported and refused, never written.
 - `status-outdated` an outdated schema gets a note and is not migrated.
@@ -23,6 +24,7 @@ database's backups and the stable install's state.
 
 - `computer-history status`
 - `computer-history status --spool-path <folder>` for another spool.
+- `computer-history status --json` for the same report as one JSON object.
 
 ## Driving it with chv
 
@@ -73,6 +75,12 @@ Preconditions:
   reads `screenshot: not checked (coverage is judged from ax-text records)`.
 - **Rows.** The `Rows:` block's `observations` equals
   `$C sql "SELECT COUNT(*) FROM observations"`.
+- **JSON.** Run `$C cli status --json`. Stdout is one object with the keys
+  `generated_at`, `database`, `activitywatch`, `ingest`, `watchdog_checks`,
+  `sources`, `coverage_gaps`, `capture_agent`, `screenshots`, `rows`,
+  `signals_projection`, `classification`, `backups`, `stable_install`,
+  `launch_agents`, `stable_watchdog`; the
+  `Profile` line goes to stderr, so stdout parses as JSON.
 - **ActivityWatch down.** Run `$C cli status --aw-url http://127.0.0.1:9/api/0`
   (the later flag wins). After the `Profile` line, stdout has `!! ActivityWatch
   is UNREACHABLE at http://127.0.0.1:9/api/0: nothing new can be ingested.`, the

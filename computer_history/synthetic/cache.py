@@ -92,7 +92,7 @@ def cached_dataset(
 
 
 def _place(staging: Path, entry: Path) -> bool:
-    with _locked(entry.parent):
+    with locked(entry.parent):
         if _complete(entry):
             return False
         swap_directory(staging, entry)
@@ -100,8 +100,8 @@ def _place(staging: Path, entry: Path) -> bool:
 
 
 @contextmanager
-def _locked(folder: Path) -> Generator[None, None, None]:
-    descriptor = os.open(folder, os.O_RDONLY)
+def locked(path: Path) -> Generator[None, None, None]:
+    descriptor = os.open(path, os.O_RDONLY)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX)
         yield

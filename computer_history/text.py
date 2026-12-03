@@ -32,6 +32,21 @@ def strip_invisible(value: str) -> str:
     return _INVISIBLE.sub("", value)
 
 
+def duration(seconds: float) -> str:
+    """The span in its two largest units, such as 1h 5m."""
+    total = max(0, round(seconds))
+    if total < 60:
+        return f"{total}s"
+    parts: list[str] = []
+    for suffix, size in (("d", 86400), ("h", 3600), ("m", 60), ("s", 1)):
+        value, total = divmod(total, size)
+        if value:
+            parts.append(f"{value}{suffix}")
+            if len(parts) == 2:
+                break
+    return " ".join(parts)
+
+
 def match_key(name: str) -> str:
     """The name lowercased and trimmed, with runs of spaces, - and _ collapsed to one space."""
     return _MATCH_KEY_SEPARATORS.sub(" ", name.lower()).strip()

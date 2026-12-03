@@ -2,18 +2,29 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import cast
 
-from computer_history.classify.client import Message, ModelRequest, Role, wire_messages
+from computer_history.classify.client import (
+    MODEL,
+    Message,
+    ModelRequest,
+    Role,
+    Usage,
+    wire_messages,
+)
+from computer_history.classify.digest import DIGEST_VERSION
 from computer_history.store import (
     CallCounts,
+    ClassificationCall,
     RunRecord,
     StoredCall,
     WindowOutcome,
     WindowRecord,
     grid_floor,
+    insert_call,
     prune_calls,
     recent_runs,
     run_call_counts,
@@ -33,6 +44,37 @@ def prune_expired_calls(conn: sqlite3.Connection, now: datetime) -> int:
 def stored_prompt(request: ModelRequest) -> str:
     """The request's messages as its call row keeps them: JSON, exactly as they were sent."""
     return json.dumps(wire_messages(request.messages))
+
+
+def record_call(
+    conn: sqlite3.Connection,
+    run_id: int,
+    window_starts: Sequence[datetime],
+    prompt: str,
+    reply: str | None,
+    usage: Usage | None,
+    errors: Sequence[str],
+    latency_ms: int,
+    now: datetime,
+) -> int:
+    """Write one model call's row in the call audit and return its id."""
+    return insert_call(
+        conn,
+        ClassificationCall(
+            run_id,
+            tuple(window_starts),
+            prompt,
+            reply,
+            tuple(errors),
+            None if usage is None else usage.prompt_tokens,
+            None if usage is None else usage.completion_tokens,
+            None if usage is None else usage.cost,
+            latency_ms,
+            MODEL,
+            DIGEST_VERSION,
+            now,
+        ),
+    )
 
 
 def prompt_messages(prompt: str) -> list[Message]:

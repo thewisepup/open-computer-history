@@ -412,7 +412,8 @@ COMMANDS: dict[str, Command] = {
         ),
         Command(
             "work-types",
-            "The work types the classifier chooses from: add adds one or several, list shows them.",
+            "The work types the classifier chooses from: add adds one or several, list shows them,"
+            " suggest offers candidates from recent activity.",
             cmd_work_types,
             add_work_types_commands,
             needs_db=True,

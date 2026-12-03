@@ -14,6 +14,8 @@ from computer_history.store import (
     ledger_rows,
 )
 
+UNASSIGNED = "Unassigned"
+
 
 @dataclass(frozen=True)
 class TimelineEntry:

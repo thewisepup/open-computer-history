@@ -123,15 +123,21 @@ secret, and only `land` pushes:
 - `sonnet` has Claude Code resolve the conflicts at medium effort. Claude
   gets Read, Edit, Write, Glob and Grep and no shell, so nothing it writes
   runs there. Both sides of each conflict and their history are laid out as
-  files for it. Its job token is read-only. The job uploads the files Claude
-  changed.
-- `check-sonnet` holds no secret. It applies those files to the merge, runs
-  ruff and `tests/unit`, commits the merge and bundles it.
+  files for it. Its job token is read-only. The job uploads only the files
+  the repository already tracks that Claude changed, plus its report, and
+  flags any file Claude created.
+- `check-sonnet` holds no secret. It applies those files to the merge, stages
+  them with `git add -u`, runs ruff and `tests/unit`, commits the merge and
+  bundles it. It stops with `extra` when Claude created a file, the upload
+  holds an untracked file, or the merge adds a path neither branch has (git
+  placing a new file in a folder the base branch renamed).
 - If that fails, `opus` and `check-opus` do the same at high effort, with
-  the first attempt's report or failing check as notes.
+  the first attempt's report or failing check as notes. An `extra` stop
+  skips them, since a second attempt would hit it again.
 - `land` runs no AI and none of the pull request's code. On a fresh runner
   it checks the bundle again: a merge of the branch's current tip and the
-  base, with no conflict markers. Then, in a step that holds no secret, it
+  base, with no conflict markers and no path neither branch has (`extra`,
+  since the tests ran the branch's code after the first check). Then, in a step that holds no secret, it
   runs the default branch's [`scripts/merge-resolution`](../../scripts/merge-resolution)
   and `scripts/merge-risk judge` (rules from the base branch) on the merge.
   Only fixed tokens from them reach the step's outputs, never a path.

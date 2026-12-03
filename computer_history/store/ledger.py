@@ -251,6 +251,21 @@ def reopen_capped_windows(conn: sqlite3.Connection) -> int:
     ).rowcount
 
 
+def failed_window_count(conn: sqlite3.Connection) -> int:
+    return conn.execute(
+        "SELECT COUNT(*) FROM classification_windows WHERE outcome = ?",
+        (WindowOutcome.FAILED.value,),
+    ).fetchone()[0]
+
+
+def reopen_failed_windows(conn: sqlite3.Connection) -> int:
+    """Delete every failed window's ledger row, attempts left or not, so it is still to do again,
+    and return how many."""
+    return conn.execute(
+        "DELETE FROM classification_windows WHERE outcome = ?", (WindowOutcome.FAILED.value,)
+    ).rowcount
+
+
 def _totals(totals: RunTotals) -> tuple[int | float, ...]:
     counts = (totals.windows.get(outcome, 0) for outcome in _COUNT_COLUMNS)
     return (*counts, totals.input_tokens, totals.output_tokens, totals.cost)
@@ -268,6 +283,32 @@ def decided_window_starts(
         (utc_iso(start), utc_iso(end), WindowOutcome.FAILED.value, MAX_WINDOW_ATTEMPTS),
     )
     return {to_utc(row[0]) for row in rows}
+
+
+def windows_to_do(conn: sqlite3.Connection, start: datetime, end: datetime) -> int:
+    """How many windows in the span have no ledger row, a capped one or a retryable failed one."""
+    [done] = conn.execute(
+        "SELECT COUNT(*) FROM classification_windows"
+        " WHERE window_start >= ? AND window_start < ? AND outcome != ?"
+        " AND NOT (outcome = ? AND attempts < ?)",
+        (
+            utc_iso(start),
+            utc_iso(end),
+            WindowOutcome.CAPPED.value,
+            WindowOutcome.FAILED.value,
+            MAX_WINDOW_ATTEMPTS,
+        ),
+    ).fetchone()
+    return max(0, (end - start) // CLASSIFICATION_WINDOW - done)
+
+
+def labelled_time_since(conn: sqlite3.Connection, since: datetime) -> timedelta:
+    """How much time the labelled classification windows starting at or after since cover."""
+    [count] = conn.execute(
+        "SELECT COUNT(*) FROM classification_windows WHERE outcome = ? AND window_start >= ?",
+        (WindowOutcome.LABELLED.value, utc_iso(since)),
+    ).fetchone()
+    return CLASSIFICATION_WINDOW * count
 
 
 def insert_windows(

@@ -88,7 +88,11 @@ def bootstrap_line(run: RunCli, db_path: Path, at_now: PinNow) -> Callable[[], l
             cli_app.CODE_LOCATION, *STATUS, "--db-path", str(db_path), host=FakeHost()
         )
         assert code == 0, err
-        return [line for line in section(out, "Classification:") if "bootstrap" in line]
+        return [
+            line
+            for line in section(out, "Classification:")
+            if line.lstrip().startswith("bootstrap ")
+        ]
 
     return go
 

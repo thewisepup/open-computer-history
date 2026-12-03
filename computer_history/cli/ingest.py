@@ -9,7 +9,6 @@ from pathlib import Path
 from computer_history.cli import formatting
 from computer_history.cli.db import db_busy_hint, store_unavailable
 from computer_history.cli.sources import source_failed, unavailable_on
-from computer_history.host import Host, HostError
 from computer_history.logs import fields
 from computer_history.sources import (
     POLL_INTERVAL_SECONDS,
@@ -22,8 +21,8 @@ from computer_history.sources import (
     FailureStreak,
     HealthFile,
     IngestOutcome,
-    StreakAlert,
     StreamFailure,
+    notify_streak,
     poll,
     resolve_spool_path,
     watch,
@@ -46,7 +45,9 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         return store_unavailable(store)
     with store:
         if args.watch:
-            streak = FailureStreak(HealthFile.beside(db_path), notify=partial(_notify, args.host))
+            streak = FailureStreak(
+                HealthFile.beside(db_path), notify=partial(notify_streak, args.host)
+            )
             log.info(
                 "watching (Ctrl-C to stop)",
                 extra=fields(
@@ -75,13 +76,6 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     if hold.active:
         print(f"  spool files kept: {hold.path} holds their deletion while an update runs")
     return code
-
-
-def _notify(host: Host, alert: StreakAlert) -> None:
-    try:
-        host.notify(alert.message)
-    except HostError as exc:
-        log.warning("notification not shown", extra=fields(error=str(exc)))
 
 
 def cycle_line(summary: CycleSummary) -> str:

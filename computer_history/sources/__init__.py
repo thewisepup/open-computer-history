@@ -14,7 +14,8 @@ capture_spool/   the same for the capture spool's ax-text and screenshot streams
   ingest_health.py  the health file beside the database (the watch loop's last
       |          cycle and failure streak), read with one error when unreadable;
       |          the streak carries on from it, rewrites it after every cycle and
-      |          alerts through the host adapter when it lasts and when it ends
+      |          alerts through the host adapter when it lasts and when it ends;
+      |          classification counts its runs on a streak of its own the same way
   cycle_report.py   each cycle's one log record, counted toward that streak
       |
   backfill.py    plan a stream's history in chunks, then ingest them oldest first
@@ -74,6 +75,8 @@ from computer_history.sources.ingest_health import (
     IngestHealth,
     Recovery,
     StreakAlert,
+    StreakSubject,
+    notify_streak,
 )
 from computer_history.sources.projection import (
     KNOWN_SOURCES,
@@ -122,6 +125,7 @@ __all__ = [
     "Source",
     "SourceUnavailable",
     "StreakAlert",
+    "StreakSubject",
     "StreamFailure",
     "StreamProjector",
     "active_spans",
@@ -131,6 +135,7 @@ __all__ = [
     "commit_pull",
     "failure_of",
     "newest_record",
+    "notify_streak",
     "plan_all_backfills",
     "plan_backfill",
     "poll",

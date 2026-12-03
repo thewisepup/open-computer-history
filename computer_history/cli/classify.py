@@ -3,13 +3,16 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Mapping
 from datetime import datetime
+from functools import partial
 
 from computer_history.classify import (
     OpenRouterClient,
     RunAudit,
     RunReport,
     WindowAudit,
-    classify_once,
+    classify_counted,
+    classify_streak,
+    holding_run_lock,
     inspect_window,
     prompt_messages,
     prune_expired_calls,
@@ -19,6 +22,7 @@ from computer_history.classify import (
 )
 from computer_history.cli import formatting
 from computer_history.cli.db import db_path_after_command, opened_store
+from computer_history.sources import notify_streak
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
     Purpose,
@@ -91,11 +95,15 @@ def cmd_classify(args: argparse.Namespace) -> int:
 
 
 def cmd_classify_once(args: argparse.Namespace) -> int:
-    now = formatting.utc_now()
-    with opened_store(args.database, Purpose.WRITE_EXISTING) as conn:
+    with (
+        opened_store(args.database, Purpose.WRITE_EXISTING) as conn,
+        holding_run_lock(args.database),
+    ):
+        now = formatting.utc_now()
         prune_expired_calls(conn, now)
         client = OpenRouterClient(require_api_key(args.host, args.profile))
-        report = classify_once(conn, client, now=now)
+        streak = classify_streak(args.database, partial(notify_streak, args.host))
+        report = classify_counted(conn, client, streak, now=now)
     for line in report_lines(report):
         print(line)
     return 0

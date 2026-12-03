@@ -80,7 +80,7 @@ def recent_run_audits(conn: sqlite3.Connection, limit: int, *, now: datetime) ->
             run,
             counts.get(
                 run.id,
-                None if run.started_at < kept_since and _made_calls(run) else CallCounts(0, 0),
+                None if run.started_at < kept_since and _made_calls(run) else CallCounts(0, 0, 0),
             ),
         )
         for run in runs

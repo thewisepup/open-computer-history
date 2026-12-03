@@ -32,6 +32,14 @@ the day's blocks read back.
                       reading it) through the host adapter; with no key,
                       classification is off
 
+run_lock.py  one run at a time: a lock file beside the database, which a second run waits
+             up to a minute for and then gives up, and which the OS lets go when a run dies
+streak.py    each run counted on its own failure streak (a file beside the database):
+             failed when no model call brought back a reply, ok once one did, neither
+             when it made no call; the streak notifies after 3 failed runs in a row
+frontier.py  for status: the last run, where settled time stops being classified, the
+             windows still to do, and the failed windows no run tries again
+
 timeline.py  one local day's blocks and its unlabelled stretches from the ledger, each
              counted only for its part inside the day
 audit.py     the call audit: calls past retention pruned (by the command, before it needs
@@ -85,7 +93,15 @@ from computer_history.classify.client import (
     post_json,
 )
 from computer_history.classify.digest import window_key
+from computer_history.classify.frontier import FrontierState, frontier_state
 from computer_history.classify.run import RunReport, classify_once
+from computer_history.classify.run_lock import RUN_LOCK_NAME, RunBusy, holding_run_lock
+from computer_history.classify.streak import (
+    FAILED_RUNS_BEFORE_ALERT,
+    classify_counted,
+    classify_health_file,
+    classify_streak,
+)
 from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_timeline
 from computer_history.classify.work_types import (
     MAX_PROMPT_LINE_LENGTH,
@@ -99,13 +115,16 @@ __all__ = [
     "API_KEY_SERVICES",
     "CALL_RETENTION",
     "CALL_TIMEOUT_SECONDS",
+    "FAILED_RUNS_BEFORE_ALERT",
     "MAX_PROMPT_LINE_LENGTH",
     "MODEL",
     "NO_API_KEY",
     "OPENROUTER_URL",
     "PROVIDER_ROUTING",
+    "RUN_LOCK_NAME",
     "ApiKeyNotStored",
     "DayTimeline",
+    "FrontierState",
     "HttpAnswer",
     "Message",
     "ModelCallFailed",
@@ -117,6 +136,7 @@ __all__ = [
     "OpenRouterClient",
     "Role",
     "RunAudit",
+    "RunBusy",
     "RunReport",
     "TimelineEntry",
     "Usage",
@@ -124,8 +144,13 @@ __all__ = [
     "WorkTypeNudge",
     "add_new_work_types",
     "api_key_set",
+    "classify_counted",
+    "classify_health_file",
     "classify_once",
+    "classify_streak",
     "day_timeline",
+    "frontier_state",
+    "holding_run_lock",
     "inspect_window",
     "post_json",
     "prompt_messages",

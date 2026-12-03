@@ -1,4 +1,5 @@
-"""How the watch loop's cycles went, kept in one file beside the database, and its streak alerts."""
+"""How the watch loop's cycles went, kept in one file beside the database, and its streak alerts;
+classification runs keep their own streak the same way."""
 
 from __future__ import annotations
 
@@ -6,10 +7,10 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from computer_history.host import ALERT_REPEAT
+from computer_history.host import ALERT_REPEAT, Host, HostError
 from computer_history.logs import fields
 from computer_history.sources.commit import FailureKind
 from computer_history.sources.runner import CycleSummary
@@ -17,12 +18,15 @@ from computer_history.store import replace_atomically, to_utc
 
 __all__ = [
     "ALERT_AFTER_FAILURES",
+    "INGEST_STREAK",
     "FailureStreak",
     "HealthFile",
     "HealthUnreadable",
     "IngestHealth",
     "Recovery",
     "StreakAlert",
+    "StreakSubject",
+    "notify_streak",
 ]
 
 HEALTH_FILE_NAME = "ingest-health.json"
@@ -111,27 +115,60 @@ class Recovery:
 
 
 @dataclass(frozen=True)
+class StreakSubject:
+    """What a failure streak counts: its name and unit in notifications, how many failures in a
+    row it alerts at, and how long before it alerts again while they last."""
+
+    name: str
+    unit: str
+    alert_after: int
+    repeat: timedelta
+
+
+INGEST_STREAK = StreakSubject("ingest", "cycles", ALERT_AFTER_FAILURES, ALERT_REPEAT)
+
+
+@dataclass(frozen=True)
 class StreakAlert:
     failures: int
     ended: bool = False
+    subject: StreakSubject = INGEST_STREAK
 
     @property
     def message(self) -> str:
         """The notification text, which names the streak and never its error."""
         if self.ended:
-            return "ingest recovered."
-        return f"ingest failing for {self.failures:,} cycles. Run `computer-history status`."
+            return f"{self.subject.name} recovered."
+        return (
+            f"{self.subject.name} failing for {self.failures:,} {self.subject.unit}."
+            " Run `computer-history status`."
+        )
+
+
+def notify_streak(host: Host, alert: StreakAlert) -> None:
+    """Show the alert through the host adapter, logging a notification it could not show."""
+    try:
+        host.notify(alert.message)
+    except HostError as exc:
+        log.warning("notification not shown", extra=fields(error=str(exc)))
 
 
 class FailureStreak:
-    """Counts failed cycles in a row, carrying on from the health file and saving it after each.
+    """Counts failures in a row, carrying on from the health file and saving it after each.
 
     It alerts at the threshold, at most once per repeat while failures last, and when they end.
     """
 
-    def __init__(self, file: HealthFile, *, notify: Callable[[StreakAlert], None] | None) -> None:
+    def __init__(
+        self,
+        file: HealthFile,
+        *,
+        notify: Callable[[StreakAlert], None] | None,
+        subject: StreakSubject = INGEST_STREAK,
+    ) -> None:
         self._file = file
         self._notify = notify
+        self._subject = subject
         try:
             self.health = file.read()
         except HealthUnreadable as exc:
@@ -143,38 +180,55 @@ class FailureStreak:
         return 0 if self.health is None else self.health.consecutive_failures
 
     def record(self, summary: CycleSummary) -> Recovery | None:
+        if summary.ok:
+            return self.succeeded(summary.at)
+        self.failed(
+            summary.at,
+            "; ".join(f"{f.stream}: {f.error}" if f.stream else f.error for f in summary.failures),
+            sources_unavailable=all(f.kind is FailureKind.SOURCE for f in summary.failures),
+        )
+        return None
+
+    def succeeded(self, at: datetime) -> Recovery | None:
+        """End any streak, saying how long it lasted."""
+        before, failures = self.health, self.failures
+        recovery = None
+        if before is not None and before.failing_since is not None and failures:
+            recovery = Recovery(failures, before.failing_since)
+        self.health = IngestHealth(at, last_success_at=at)
+        if before is not None and before.alerted_at is not None:
+            self._send(StreakAlert(failures, ended=True, subject=self._subject))
+        self._save(self.health)
+        return recovery
+
+    def failed(self, at: datetime, error: str, *, sources_unavailable: bool = False) -> None:
+        """Count one more failure, alerting when the streak reaches the threshold or lasts."""
         before, failures = self.health, self.failures
         alerted = None if before is None else before.alerted_at
-        recovery = None
-        if summary.ok:
-            if before is not None and before.failing_since is not None and failures:
-                recovery = Recovery(failures, before.failing_since)
-            self.health = IngestHealth(summary.at, last_success_at=summary.at)
-            if alerted is not None:
-                self._send(StreakAlert(failures, ended=True))
-        else:
-            since = before.failing_since if before is not None and failures else None
-            due = failures + 1 >= ALERT_AFTER_FAILURES and (
-                alerted is None or summary.at - alerted >= ALERT_REPEAT
-            )
-            self.health = IngestHealth(
-                summary.at,
-                failures + 1,
-                since or summary.at,
-                None if before is None else before.last_success_at,
-                "; ".join(
-                    f"{f.stream}: {f.error}" if f.stream else f.error for f in summary.failures
-                ),
-                summary.at if due else alerted,
-                all(f.kind is FailureKind.SOURCE for f in summary.failures),
-            )
-            if due:
-                self._send(StreakAlert(failures + 1))
+        since = before.failing_since if before is not None and failures else None
+        due = failures + 1 >= self._subject.alert_after and (
+            alerted is None or at - alerted >= self._subject.repeat
+        )
+        self.health = IngestHealth(
+            at,
+            failures + 1,
+            since or at,
+            None if before is None else before.last_success_at,
+            error,
+            at if due else alerted,
+            sources_unavailable,
+        )
+        if due:
+            self._send(StreakAlert(failures + 1, subject=self._subject))
+        self._save(self.health)
+
+    def _save(self, health: IngestHealth) -> None:
         try:
-            self._file.write(self.health)
+            self._file.write(health)
         except OSError as exc:
-            log.warning("ingest health not saved", extra=fields(error=str(exc)))
-        return recovery
+            log.warning(
+                "ingest health not saved", extra=fields(error=str(exc), path=str(self._file.path))
+            )
 
     def _send(self, alert: StreakAlert) -> None:
         if self._notify is not None:

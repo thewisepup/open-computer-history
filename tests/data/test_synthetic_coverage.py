@@ -69,6 +69,12 @@ STORE_FUNCTION_EXEMPTIONS: Mapping[str, tuple[str, str]] = {
         "classification_windows",
         "reads the classification ledger, empty in every synthetic dataset until #296",
     ),
+    "failed_windows": (
+        "classification_windows",
+        "counts the ledger's failed windows with no attempts left, empty in every synthetic"
+        " dataset until #296; status's line for them is checked in"
+        " tests/unit/test_classify_unattended.py",
+    ),
     "run_record": (
         "classification_runs",
         "reads classification runs, empty in every synthetic dataset until #296",

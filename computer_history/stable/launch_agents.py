@@ -14,6 +14,7 @@ from computer_history.stable.layout import CAPTURE_AGENT_LABEL, LABEL_PREFIX, La
 RESTART_THROTTLE_SECONDS = 30
 DAILY_BACKUP_HOUR = 3
 EVERY_MINUTE_SECONDS = 60
+EVERY_HOUR_SECONDS = 3600
 DISCARDED = "/dev/null"
 UNLOAD_POLL_SECONDS = 0.1
 UNLOAD_WAIT_SECONDS = 5.0
@@ -24,6 +25,7 @@ LOAD_RETRY_SECONDS = 0.5
 class Schedule(Enum):
     KEEP_ALIVE = "keep alive"  # run at load, restarted by launchd when it exits
     EVERY_MINUTE = "every minute"  # run at load, then once a minute
+    HOURLY = "hourly"  # run at load, then once an hour, and on wake after a missed hour
     DAILY = "daily"  # run at load, then at its daily time
     AT_LOAD = "at load"  # run once at load
 
@@ -58,6 +60,8 @@ class LaunchAgent:
                 plist |= {"KeepAlive": True, "ThrottleInterval": RESTART_THROTTLE_SECONDS}
             case Schedule.EVERY_MINUTE:
                 plist["StartInterval"] = EVERY_MINUTE_SECONDS
+            case Schedule.HOURLY:
+                plist["StartInterval"] = EVERY_HOUR_SECONDS
             case Schedule.DAILY:
                 at = self.daily_at or clock_time()
                 plist["StartCalendarInterval"] = {"Hour": at.hour, "Minute": at.minute}
@@ -77,6 +81,9 @@ DAILY_BACKUP = LaunchAgent(
 WATCHDOG = LaunchAgent(
     "watchdog", f"{LABEL_PREFIX}.watchdog", ("watchdog",), Schedule.EVERY_MINUTE, quiet=True
 )
+HOURLY_CLASSIFY = LaunchAgent(
+    "classify", f"{LABEL_PREFIX}.classify", ("classify", "--once"), Schedule.HOURLY
+)
 ACTIVITYWATCH_AT_LOGIN = LaunchAgent(
     "activitywatch",
     f"{LABEL_PREFIX}.activitywatch",
@@ -84,7 +91,7 @@ ACTIVITYWATCH_AT_LOGIN = LaunchAgent(
     Schedule.AT_LOAD,
     program=OPEN_ACTIVITYWATCH,
 )
-STABLE_AGENTS = (BACKEND, DAILY_BACKUP, WATCHDOG, ACTIVITYWATCH_AT_LOGIN)
+STABLE_AGENTS = (BACKEND, DAILY_BACKUP, WATCHDOG, HOURLY_CLASSIFY, ACTIVITYWATCH_AT_LOGIN)
 
 
 @dataclass(frozen=True)

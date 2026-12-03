@@ -8,11 +8,21 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, TypeAlias
 
-from computer_history.classify import API_KEY_SERVICES, WorkTypeNudge, api_key_set, work_type_nudge
+from computer_history.classify import (
+    API_KEY_SERVICES,
+    FrontierState,
+    WorkTypeNudge,
+    api_key_set,
+    classify_health_file,
+    frontier_state,
+    work_type_nudge,
+)
 from computer_history.host import Host, HostError
 from computer_history.sources import (
     CaptureHealth,
     HealthFile,
+    HealthUnreadable,
+    IngestHealth,
     ProjectionState,
     capture_health,
     projection_state,
@@ -129,13 +139,17 @@ class ApiKeyState(Enum):
 @dataclass(frozen=True)
 class ClassificationDetails:
     """Whether this profile's Keychain entry holds the OpenRouter API key classification needs,
-    and how many work types are active (None when the store can't be read), with the nudge."""
+    the runs' failure streak, and from the store where classification stands and how many work
+    types are active, with the nudge (None when the store can't be read)."""
 
     keychain_service: str
     api_key: ApiKeyState
     api_key_error: str | None = None
     work_types: int | None = None
     nudge: WorkTypeNudge | None = None
+    frontier: FrontierState | None = None
+    streak: IngestHealth | None = None
+    streak_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -192,7 +206,7 @@ def status_report(
     return StatusReport(
         assessment=assessment,
         store=details,
-        classification=_classification(host, profile, conn, now),
+        classification=_classification(host, profile, db_path, conn, now),
         backups=backups,
         backups_overdue=backups.overdue(now),
         install=_install(layout),
@@ -203,7 +217,11 @@ def status_report(
 
 
 def _classification(
-    host: Host, profile: Profile, conn: sqlite3.Connection | None, now: datetime
+    host: Host,
+    profile: Profile,
+    db_path: Path,
+    conn: sqlite3.Connection | None,
+    now: datetime,
 ) -> ClassificationDetails:
     service = API_KEY_SERVICES[profile]
     try:
@@ -211,11 +229,22 @@ def _classification(
         error = None
     except HostError as exc:
         key, error = ApiKeyState.UNREADABLE, str(exc)
+    try:
+        streak, streak_error = classify_health_file(db_path).read(), None
+    except HealthUnreadable as exc:
+        streak, streak_error = None, str(exc)
     if conn is None:
-        return ClassificationDetails(service, key, error)
+        return ClassificationDetails(service, key, error, streak=streak, streak_error=streak_error)
     active = len(active_work_types(conn))
     return ClassificationDetails(
-        service, key, error, active, work_type_nudge(conn, active, now=now)
+        service,
+        key,
+        error,
+        active,
+        work_type_nudge(conn, active, now=now),
+        frontier_state(conn, now),
+        streak,
+        streak_error,
     )
 
 

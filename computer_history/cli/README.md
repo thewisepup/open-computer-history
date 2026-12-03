@@ -69,7 +69,8 @@ computer-history uninstall           # LaunchAgents, versions and the link; neve
 (`RELEASE_GATE` in `computer_history/stable/gate.py`) into
 `versions/<short commit>/`, points `current` at it, links
 `~/.local/bin/computer-history` and
-loads the backend, daily backup, watchdog and ActivityWatch LaunchAgents. Run
+loads the backend, daily backup, watchdog, hourly classification and ActivityWatch
+LaunchAgents. Run
 again with a current version, it skips GitHub and `uv` and only repairs the
 link and the plists. Real output through the CLI with the test
 suite's fake host adapter, in a temporary home (live folder shortened to
@@ -86,6 +87,7 @@ Installed version 572c48b (commit 572c48b111111111111111111111111111111111)
   LaunchAgent   io.github.thewisepup.computer-history.ingest loaded: computer-history ingest --watch, restarted by launchd at most every 30s
   LaunchAgent   io.github.thewisepup.computer-history.backup loaded: computer-history backup, daily at 03:00 and at login
   LaunchAgent   io.github.thewisepup.computer-history.watchdog loaded: computer-history watchdog, every 60s
+  LaunchAgent   io.github.thewisepup.computer-history.classify loaded: computer-history classify --once, hourly and at login, a run missed asleep on wake
   LaunchAgent   io.github.thewisepup.computer-history.activitywatch loaded: /usr/bin/open -g -b net.activitywatch.ActivityWatch, once at login
 ```
 
@@ -290,6 +292,7 @@ Restored the daily backup of 2026-11-19 into .../ComputerHistory/history.db
   from          .../ComputerHistory/backups/daily/history-2026-11-19.db
   set aside     .../ComputerHistory/backups/set-aside/history-2026-11-20T183735.db (never deleted)
   backend       io.github.thewisepup.computer-history.ingest stopped, then started again
+  classify      io.github.thewisepup.computer-history.classify stopped, then started again
   watchdog      io.github.thewisepup.computer-history.watchdog stopped, then started again
   backup        io.github.thewisepup.computer-history.backup stopped, then started again
 $ computer-history restore 2026-01-02
@@ -455,6 +458,7 @@ Stable install's LaunchAgents:
   backend        loaded, running (pid 4242)  io.github.thewisepup.computer-history.ingest
   backup         loaded, not running  io.github.thewisepup.computer-history.backup
   watchdog       loaded, not running  io.github.thewisepup.computer-history.watchdog
+  classify       loaded, not running  io.github.thewisepup.computer-history.classify
   activitywatch  loaded, not running  io.github.thewisepup.computer-history.activitywatch
   capture agent  loaded, running (pid 812)  io.github.thewisepup.computer-history.agent
 
@@ -468,8 +472,9 @@ Stable watchdog:
 Read-only: it never creates, migrates or writes, never changes the spool, and
 never notifies. Everything down to `Backups:` is the given database's own, and
 `Classification:` checks this profile's Keychain entry for the OpenRouter key
-without reading the key, and counts the active work types, or nudges toward
-adding some while there are none. The
+without reading the key, shows where classification stands (see `classify`
+below), and counts the active work types, or nudges toward adding some while
+there are none. The
 three `Stable` sections describe the stable install whichever profile runs.
 `Watchdog checks` are the watchdog's findings, judged now by its thresholds,
 in the same words as `Stable watchdog`. Gaps are unobserved time, never assumed
@@ -771,6 +776,43 @@ $ computer-history classify --once
 Profile dev (branch 282-classify-tracer at 1a2b3c4)
 classify failed: no API key, run `classifier set-key`
 ```
+
+The stable install runs `classify --once` from its own LaunchAgent every hour
+and at login; launchd fires an hour missed asleep on wake, and a crash or hang
+in it never stops ingest. One run at a time: a run holds a lock file
+(`.classify.lock`) beside the database, a second one waits up to a minute for
+it and then gives up, and the OS lets the lock go when a run dies. Real output
+(fake host adapter):
+
+```
+$ computer-history classify --once
+Profile dev (branch 291-classify-launch-agent at 08f69e7), database .../history.db
+classify failed: a classification run is already going
+```
+
+Runs keep their own failure streak in `classify-health.json` beside the
+database, the way ingest's cycles do. A run fails when no model call brought
+back a reply (timeouts, a bad key, an outage) or when it crashed; one answered
+call makes it ok, even if its reply was rejected, and a run that made no call
+(nothing settled, everything decided) leaves the streak as it was. A run with
+no API key or turned away by the lock is not counted. The third failed run in
+a row notifies once ("classification failing for 3 runs. Run
+`computer-history status`."), again at most once a day while it lasts, and
+says "classification recovered." after the next ok run. `status` then shows (real
+output, fake model timing out, two windows already failed for good):
+
+```
+Classification:
+  api key       set (Keychain entry "ComputerHistory-dev OpenRouter API key")
+  last run      2026-11-18 06:00 (0s ago): failed (ModelTimeout), 0 windows, $0.0000
+  classified    up to 2026-11-17 10:10, 6 windows (30m) still to do
+  failed        2 windows failed after 3 attempts (oldest 2026-11-16 10:35), see `computer-history classify inspect --window <time>`
+  FAILING       3 runs in a row since 2026-11-18 04:00: ClassifyFailed: a model call failed (ModelTimeout); 0 of 6 windows decided, the rest left for the next run
+  work types    none yet, suggestions after a few hours of activity
+```
+
+`classified` is where settled time stops being decided: every window before
+it has a ledger row, and the backlog counts the settled windows still to do.
 
 Each model call keeps a row in the [call audit](../../GLOSSARY.md), and
 `classify --once` prunes expired rows first, even when it then has nothing to

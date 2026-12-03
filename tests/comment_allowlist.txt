@@ -11,6 +11,7 @@ computer_history/sources/capture_spool/record.py: the Mac's own moments: no app 
 computer_history/stable/launch_agents.py: run at load, restarted by launchd when it exits
 computer_history/stable/launch_agents.py: run at load, then at its daily time
 computer_history/stable/launch_agents.py: run at load, then once a minute
+computer_history/stable/launch_agents.py: run at load, then once an hour, and on wake after a missed hour
 computer_history/stable/launch_agents.py: run once at load
 computer_history/stable/update_log.py: only read: older versions wrote it
 computer_history/store/screenshots.py: These expressions match the screenshot status index's columns exactly.

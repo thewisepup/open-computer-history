@@ -229,7 +229,7 @@ def test_status_nudges_toward_work_types_while_none_exist(
     pin_now(NOW)
     label_windows(conn, windows, end=end)
 
-    assert classification_section(run, db_path)[1:] == [line]
+    assert classification_section(run, db_path)[-1:] == [line]
 
 
 def test_status_counts_the_work_types_once_some_exist(
@@ -238,6 +238,6 @@ def test_status_counts_the_work_types_once_some_exist(
     pin_now(NOW)
     assert work_types("add", "--type", "coding", "--definition", "writing code")[0] == 0
 
-    assert classification_section(run, db_path)[1:] == [
+    assert classification_section(run, db_path)[-1:] == [
         "  work types    1 active (`computer-history work-types list`)"
     ]

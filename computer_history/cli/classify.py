@@ -1,28 +1,96 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable, Mapping
+from datetime import datetime
 
 from computer_history.classify import (
     OpenRouterClient,
+    RunAudit,
     RunReport,
+    WindowAudit,
     classify_once,
+    inspect_window,
+    prompt_messages,
+    recent_run_audits,
     require_api_key,
+    window_key,
 )
 from computer_history.cli import formatting
-from computer_history.cli.db import store_unavailable
-from computer_history.store import Purpose, WindowOutcome, open_store
+from computer_history.cli.db import db_path_after_command, store_unavailable
+from computer_history.store import (
+    CLASSIFICATION_WINDOW,
+    Purpose,
+    RunRecord,
+    StoredCall,
+    WindowOutcome,
+    WindowRecord,
+    open_store,
+)
+
+DEFAULT_RUNS_SHOWN = 20
 
 
 def classify_arguments(sub: argparse.ArgumentParser) -> None:
     sub.add_argument(
         "--once",
         action="store_true",
-        required=True,
         help="one run over every settled classification window not yet decided",
+    )
+    sub.set_defaults(classify_parser=sub)
+    commands = sub.add_subparsers(dest="classify_command", metavar="{inspect,runs}")
+    inspect_help = (
+        "Show why a classification window has its outcome: its ledger row, the run that decided"
+        " it, and each kept model call that asked about it, with its reply and errors."
+    )
+    inspect = commands.add_parser(
+        "inspect",
+        help=inspect_help,
+        description=inspect_help,
+        parents=[db_path_after_command()],
+    )
+    inspect.add_argument(
+        "--window",
+        type=window_arg,
+        required=True,
+        help="a time inside the window, as an ISO date and time (local unless it carries an"
+        " offset or Z)",
+    )
+    inspect.add_argument("--show-prompt", action="store_true", help="print each call's full prompt")
+    runs_help = "List recent classification runs with their outcome, windows, calls and cost."
+    runs = commands.add_parser(
+        "runs", help=runs_help, description=runs_help, parents=[db_path_after_command()]
+    )
+    runs.add_argument(
+        "--limit",
+        type=positive_int,
+        default=DEFAULT_RUNS_SHOWN,
+        help=f"how many runs to list (default: {DEFAULT_RUNS_SHOWN})",
     )
 
 
+def window_arg(value: str) -> datetime:
+    try:
+        return datetime.fromisoformat(value).astimezone()
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not an ISO date and time: {value!r}") from exc
+
+
+def positive_int(value: str) -> int:
+    if not value.isdigit() or int(value) == 0:
+        raise argparse.ArgumentTypeError(f"not a positive whole number: {value!r}")
+    return int(value)
+
+
 def cmd_classify(args: argparse.Namespace) -> int:
+    command: str | None = args.classify_command
+    if (command is None) == (not args.once):
+        parser: argparse.ArgumentParser = args.classify_parser
+        parser.error("give either --once or one of inspect and runs")
+    return CLASSIFY_HANDLERS[command or "--once"](args)
+
+
+def cmd_classify_once(args: argparse.Namespace) -> int:
     store = open_store(args.database, Purpose.WRITE_EXISTING)
     conn = store.conn
     if conn is None:
@@ -35,23 +103,173 @@ def cmd_classify(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_inspect(args: argparse.Namespace) -> int:
+    store = open_store(args.database, Purpose.READ)
+    conn = store.conn
+    if conn is None:
+        return store_unavailable(store)
+    with store:
+        audit = inspect_window(conn, args.window)
+    for line in inspect_lines(audit, show_prompt=args.show_prompt):
+        print(line)
+    return 0
+
+
+def cmd_runs(args: argparse.Namespace) -> int:
+    store = open_store(args.database, Purpose.READ)
+    conn = store.conn
+    if conn is None:
+        return store_unavailable(store)
+    with store:
+        audits = recent_run_audits(conn, args.limit, now=formatting.utc_now())
+    for line in runs_lines(audits):
+        print(line)
+    return 0
+
+
+CLASSIFY_HANDLERS: Mapping[str, Callable[[argparse.Namespace], int]] = {
+    "--once": cmd_classify_once,
+    "inspect": cmd_inspect,
+    "runs": cmd_runs,
+}
+
+
 def report_lines(report: RunReport | None) -> list[str]:
     if report is None:
         return ["Nothing to classify: ActivityWatch has settled no time yet."]
     span = f"{formatting.when(report.start)} to {formatting.when(report.end)}"
     if report.run_id is None:
         return [f"Nothing to classify: every settled window from {span} is decided."]
-    counts = ", ".join(
-        f"{report.windows[outcome]} {outcome.value}"
-        for outcome in WindowOutcome
-        if report.windows[outcome]
-    )
     windows = report.windows.total()
     return [
         f"Classified {windows} {formatting.plural('window', windows)} from {span}"
-        f" (run {report.run_id}): {counts}",
+        f" (run {report.run_id}): {_counts(report.windows)}",
         f"  {report.calls} model {formatting.plural('call', report.calls)},"
         f" {report.input_tokens} input and {report.output_tokens} output tokens,"
         f" ${report.cost:.4f}",
         f"  {report.blocks} {formatting.plural('block', report.blocks)} rebuilt",
     ]
+
+
+def inspect_lines(audit: WindowAudit, *, show_prompt: bool) -> list[str]:
+    start, end = audit.start.astimezone(), (audit.start + CLASSIFICATION_WINDOW).astimezone()
+    lines = [
+        f"Window {start:%Y-%m-%d %H:%M}-{end:%H:%M} (local time), {window_key(audit.start)}",
+        *_ledger_lines(audit.record),
+    ]
+    if audit.run is not None:
+        lines += _run_lines(audit.run)
+    if not audit.calls:
+        lines.append("Calls: none kept for this window")
+    for stored in audit.calls:
+        lines += _call_lines(stored, show_prompt=show_prompt)
+    return lines
+
+
+def runs_lines(audits: list[RunAudit]) -> list[str]:
+    if not audits:
+        return ["No classification runs yet."]
+    return ["Recent classification runs, newest first:", *(_run_line(a) for a in audits)]
+
+
+def _ledger_lines(record: WindowRecord | None) -> list[str]:
+    if record is None:
+        return ["Ledger: no row, so the window is still to do"]
+    lines = [f"Ledger: {record.outcome.value} by run {record.run_id}, attempt {record.attempts}"]
+    if record.missing_sources:
+        lines.append(f"  missing sources: {formatting.printable(record.missing_sources)}")
+    label = record.label
+    if label is None:
+        return lines
+    named = formatting.printable(record.project or "Unassigned")
+    if record.work_type:
+        named += f" · {formatting.printable(record.work_type)}"
+    lines += [
+        f"  {named}, confidence {label.confidence:.2f}",
+        f"  summary: {formatting.printable(label.summary)}",
+    ]
+    if label.tags:
+        lines.append(f"  tags: {', '.join(formatting.printable(tag) for tag in label.tags)}")
+    return lines
+
+
+def _run_lines(run: RunRecord) -> list[str]:
+    windows = run.totals.windows
+    total = sum(windows.values())
+    return [
+        f"Run {run.id}: {_status(run)}, started {formatting.when(run.started_at)},"
+        f" {run.model}, digest v{run.digest_version or '-'}",
+        f"  {total} {formatting.plural('window', total)} from"
+        f" {formatting.when(run.range_start)} to {formatting.when(run.range_end)}"
+        + (f": {_counts(windows)}" if total else ""),
+        f"  {run.totals.input_tokens} input and {run.totals.output_tokens} output tokens,"
+        f" ${run.totals.cost:.4f}",
+    ]
+
+
+def _call_lines(stored: StoredCall, *, show_prompt: bool) -> list[str]:
+    call = stored.call
+    windows = len(call.window_starts)
+    usage = (
+        "no usage reported"
+        if call.input_tokens is None
+        else f"{call.input_tokens} input and {call.output_tokens} output tokens,"
+        f" ${call.cost or 0:.4f}"
+    )
+    lines = [
+        f"Call {stored.id} (run {call.run_id}) at {formatting.when(call.created_at)}:"
+        f" {windows} {formatting.plural('window', windows)},"
+        f" {call.latency_ms / 1000:.1f}s, {usage}"
+    ]
+    messages = prompt_messages(call.prompt)
+    if show_prompt:
+        lines.append("  prompt:")
+        for message in messages:
+            lines.append(f"    [{message.role.value}]")
+            lines += _indented(message.content, "    ")
+    else:
+        size = sum(len(message.content) for message in messages)
+        lines.append(
+            f"  prompt: {len(messages)} {formatting.plural('message', len(messages))},"
+            f" {size} characters (--show-prompt prints it)"
+        )
+    if call.reply is None:
+        lines.append("  reply: none, the call brought nothing back")
+    else:
+        lines += ["  reply:", *_indented(call.reply, "    ")]
+    errors = "; ".join(formatting.printable(error) for error in call.errors) or "none"
+    return [*lines, f"  errors: {errors}"]
+
+
+def _run_line(audit: RunAudit) -> str:
+    run = audit.run
+    windows = run.totals.windows
+    total = sum(windows.values())
+    shown = f"{total} {formatting.plural('window', total)}"
+    if total:
+        shown += f" ({_counts(windows)})"
+    if audit.calls is None:
+        calls = "calls pruned"
+    else:
+        calls = (
+            f"{audit.calls.calls} {formatting.plural('call', audit.calls.calls)},"
+            f" {audit.calls.failed} failed"
+        )
+    return (
+        f"  run {run.id}  {formatting.when(run.started_at)}  {_status(run)}  {shown}  {calls}"
+        f"  ${run.totals.cost:.4f}"
+    )
+
+
+def _status(run: RunRecord) -> str:
+    return f"{run.status.value} ({run.error})" if run.error else run.status.value
+
+
+def _counts(windows: Mapping[WindowOutcome, int]) -> str:
+    return ", ".join(
+        f"{windows[outcome]} {outcome.value}" for outcome in WindowOutcome if windows.get(outcome)
+    )
+
+
+def _indented(text: str, indent: str) -> list[str]:
+    return [f"{indent}{formatting.printable(line)}" for line in text.splitlines() or [""]]

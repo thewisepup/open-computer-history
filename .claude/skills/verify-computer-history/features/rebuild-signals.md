@@ -2,7 +2,8 @@
 
 `rebuild-signals` wipes the derived `signals` table and re-projects every
 stored observation through its source's projector, aborting and rolling back
-when the result would shrink suspiciously or more than half the payloads are
+when the result would shrink suspiciously or more than half the observations
+that should project (not AFK, excluded, paused or resumed records) are
 malformed.
 
 ## Sub-features

@@ -438,6 +438,123 @@ def test_the_cli_defines_no_constant_a_lower_layer_also_defines() -> None:
     assert not copies, f"import these from the lower layer instead of copying them: {copies}"
 
 
+BRANCH_COMPARES = (ast.Eq, ast.NotEq, ast.In, ast.NotIn)
+STREAM_NAME_SUFFIX = "_SOURCE"
+STRING_CONSTANTS_COMPARED = {
+    "KEPT_STATUS": "screenshot statuses are spool values still waiting for their own Enum",
+}
+
+
+def _module(path: Path) -> str:
+    return ".".join(path.relative_to(REPO).with_suffix("").parts).removesuffix(".__init__")
+
+
+def _is_string(value: ast.expr | None, strings: set[str]) -> bool:
+    if isinstance(value, ast.Constant):
+        return isinstance(value.value, str)
+    if isinstance(value, ast.Name):
+        return value.id in strings
+    if isinstance(value, ast.Starred):
+        return _is_string(value.value, strings)
+    if isinstance(value, ast.Tuple):
+        return bool(value.elts) and all(_is_string(e, strings) for e in value.elts)
+    return False
+
+
+def _imported_string_constants(trees: dict[str, ast.Module]) -> dict[str, dict[str, str]]:
+    """Per module, each local name bound to another module's str constant or tuple of them.
+
+    A name imported through a package that re-exports it counts too.
+    """
+    strings: dict[str, set[str]] = {module: set() for module in trees}
+    imported: dict[str, dict[str, str]] = {module: {} for module in trees}
+    changed = True
+    while changed:
+        changed = False
+        for module, tree in trees.items():
+            for node in tree.body:
+                bound: list[tuple[str, str | None]] = []
+                if isinstance(node, ast.Assign | ast.AnnAssign):
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    if len(targets) == 1 and isinstance(targets[0], ast.Name):
+                        if _is_string(node.value, strings[module]):
+                            bound.append((targets[0].id, None))
+                elif isinstance(node, ast.ImportFrom) and node.module in strings:
+                    bound += [
+                        (alias.asname or alias.name, alias.name)
+                        for alias in node.names
+                        if alias.name in strings[node.module]
+                    ]
+                for name, source in bound:
+                    if name not in strings[module]:
+                        strings[module].add(name)
+                        changed = True
+                    if source is not None:
+                        imported[module][name] = source
+    return imported
+
+
+def _string_constant_compares(trees: dict[str, ast.Module]) -> list[tuple[str, int, str]]:
+    """Each ==, !=, in or not in with an imported str constant, or a literal of them, on its right.
+
+    Stream names are skipped: an open set of keys each adapter owns, not a choice between values.
+    """
+    found = []
+    for module, names in _imported_string_constants(trees).items():
+        for node in ast.walk(trees[module]):
+            if not isinstance(node, ast.Compare):
+                continue
+            for op, right in zip(node.ops, node.comparators, strict=True):
+                literal = isinstance(right, ast.Tuple | ast.List | ast.Set)
+                for operand in right.elts if literal else [right]:
+                    if isinstance(op, BRANCH_COMPARES) and isinstance(operand, ast.Name):
+                        name = names.get(operand.id)
+                        if name is not None and not name.endswith(STREAM_NAME_SUFFIX):
+                            found.append((module, node.lineno, name))
+    return sorted(found)
+
+
+def test_the_string_constant_check_follows_imports_and_literals() -> None:
+    trees = {
+        "pkg.kinds": ast.parse(
+            'SLEPT = "slept"\nSILENT = (SLEPT, "paused")\nLIMIT = 3\nWINDOW_SOURCE = "window"\n'
+        ),
+        "pkg": ast.parse("from pkg.kinds import SILENT, SLEPT\n"),
+        "pkg.use": ast.parse(
+            "from pkg import SLEPT as ASLEEP\nfrom pkg.kinds import LIMIT, SILENT, WINDOW_SOURCE\n"
+            'MINE = "mine"\ndef f(r):\n    r.kind == ASLEEP\n    r.kind not in SILENT\n'
+            '    r.kind in (ASLEEP, "woke")\n    r.kind in {ASLEEP}\n    r.kind is ASLEEP\n'
+            "    r.n == LIMIT\n    r.kind != MINE\n    ASLEEP == r.kind\n"
+            "    r.stream == WINDOW_SOURCE\n"
+        ),
+    }
+    assert _string_constant_compares(trees) == [
+        ("pkg.use", 5, "SLEPT"),
+        ("pkg.use", 6, "SILENT"),
+        ("pkg.use", 7, "SLEPT"),
+        ("pkg.use", 8, "SLEPT"),
+    ]
+
+
+def test_no_branch_compares_an_imported_string_constant() -> None:
+    trees = {_module(path): _tree(path) for path in SOURCES}
+    compared = [
+        f"{module}:{line}: {name}"
+        for module, line, name in _string_constant_compares(trees)
+        if name not in STRING_CONSTANTS_COMPARED
+    ]
+    assert not compared, (
+        "make the value an Enum member and compare members, parsing wire text where it comes in"
+        f" (S8, A9), or add the constant to STRING_CONSTANTS_COMPARED with the reason: {compared}"
+    )
+
+
+def test_every_string_constant_exemption_is_still_needed() -> None:
+    trees = {_module(path): _tree(path) for path in SOURCES}
+    used = {name for _, _, name in _string_constant_compares(trees)}
+    assert sorted(set(STRING_CONSTANTS_COMPARED) - used) == []
+
+
 DIAGRAMMED_PACKAGES = [
     init.parent
     for init in sorted(PACKAGE.rglob("__init__.py"))

@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from computer_history.sources.capture_spool.record import CAPTURE_KIND
+from computer_history.sources.capture_spool.record import RecordKind
 from computer_history.sources.capture_spool.window_text import StoredRecord
 
 APP_TOLERANCE = timedelta(seconds=2)
@@ -38,7 +38,7 @@ def app_agreement(
     Any span with the same app, ignoring case, is a match; otherwise the nearest span's app differs.
     """
     captures = sorted(
-        (r for r in records if r.kind == CAPTURE_KIND and start <= r.at <= end),
+        (r for r in records if r.kind is RecordKind.CAPTURE and start <= r.at <= end),
         key=lambda r: r.at,
     )
     pending = deque(

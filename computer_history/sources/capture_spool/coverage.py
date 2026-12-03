@@ -6,14 +6,14 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 
-from computer_history.sources.capture_spool.record import PAUSED_KIND, SLEPT_KIND
+from computer_history.sources.capture_spool.record import RecordKind
 from computer_history.sources.capture_spool.window_text import StoredRecord
 from computer_history.store import Gap
 
 HEARTBEAT_SECONDS = 30
 CAPTURE_TOLERANCE = timedelta(seconds=2 * HEARTBEAT_SECONDS)
 AGENT_ALIVE_WITHIN = timedelta(minutes=5)
-SILENT_KINDS = (PAUSED_KIND, SLEPT_KIND)
+SILENT_KINDS = (RecordKind.PAUSED, RecordKind.SLEPT)
 
 Span = tuple[datetime, datetime]
 
@@ -93,7 +93,7 @@ def _silent_spans(
             continue
         later = bisect_right(times, record.at)
         until = times[later] if later < len(times) else end
-        if record.kind == SLEPT_KIND:
+        if record.kind is RecordKind.SLEPT:
             awake = bisect_right(starts, record.at)
             until = min(until, starts[awake]) if awake < len(starts) else until
         spans.append((record.at, until))

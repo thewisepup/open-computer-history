@@ -19,14 +19,11 @@ import pytest
 from store_answers import DATASET_FILES
 
 from computer_history.sources.capture_spool import (
-    CAPTURE_KIND,
-    EXCLUDED_KIND,
     MOMENT_KINDS,
-    SCREENSHOT_KIND,
     SCREENSHOT_RECORD_FIELDS,
     WINDOW_TEXT_RECORD_FIELDS,
     WINDOW_TEXT_SOURCE,
-    WOKE_KIND,
+    RecordKind,
     day_counts,
     parse_record,
     screenshot_health,
@@ -194,7 +191,7 @@ def _shape(fields: Mapping[str, Any]) -> tuple[str, str | None]:
 
 
 def _fields(kind: str) -> tuple[str, ...]:
-    return SCREENSHOT_RECORD_FIELDS if kind == SCREENSHOT_KIND else WINDOW_TEXT_RECORD_FIELDS
+    return SCREENSHOT_RECORD_FIELDS if kind == RecordKind.SCREENSHOT else WINDOW_TEXT_RECORD_FIELDS
 
 
 def _encoded_like_the_agent(line: str) -> str:
@@ -225,7 +222,7 @@ def test_every_rendered_line_parses_and_matches_the_fixture_format(
         assert nulls - {"bundle_id"} == {k for k, v in like.items() if v is None} - {"bundle_id"}
         assert _encoded_like_the_agent(line) == line, line[:200]
         assert record.captured_at < finished, (path.name, line[:200])
-        if record.kind == SCREENSHOT_KIND:
+        if record.kind == RecordKind.SCREENSHOT:
             assert record.captured_at == previous, line[:200]
             statuses[record.fields["status"]] += 1
             continue
@@ -262,7 +259,7 @@ def test_stored_captures_equal_the_manifest_and_fall_in_their_apps_stretches(
     kinds = [r.kind for r in records if r.kind is not None]
     apps = [r.app for r in records if r.app is not None]
     assert len(kinds) == len(records)
-    assert len(apps) == sum(kind in (CAPTURE_KIND, EXCLUDED_KIND) for kind in kinds)
+    assert len(apps) == sum(kind in (RecordKind.CAPTURE, RecordKind.EXCLUDED) for kind in kinds)
     triggers = Counter(row.values[0] for row in values if row.values[0] is not None)
     stored = CaptureCounts(
         kinds=dict(sorted(Counter(kinds).items())),
@@ -276,7 +273,7 @@ def test_stored_captures_equal_the_manifest_and_fall_in_their_apps_stretches(
     for record, row in zip(records, values, strict=True):
         stretch = _stretch_at(dataset.timeline, record.at)
         if record.kind in MOMENT_KINDS:
-            assert stretch.active == (record.kind == WOKE_KIND) and record.app is None
+            assert stretch.active == (record.kind == RecordKind.WOKE) and record.app is None
             continue
         assert stretch.active and (record.app, row.values[1]) == (stretch.app, stretch.title)
 
@@ -321,7 +318,7 @@ def _render(*stretches: Stretch) -> list[tuple[datetime, str, str, str]]:
         )
         for file in rendered.files
         for record in map(parse_record, file.lines)
-        if record.kind != SCREENSHOT_KIND
+        if record.kind != RecordKind.SCREENSHOT
     ]
 
 
@@ -395,7 +392,7 @@ def test_sleep_and_wake_are_recorded_with_nothing_captured_between() -> None:
         (t(7, 31), "heartbeat", "Notion", "plan"),
     ]
     kinds = [c.kind for c in agent_captures(Timeline(t(0), t(7, 40), "UTC", SLEEPY))]
-    assert [k for k in kinds if k != CAPTURE_KIND] == ["slept", "woke", "slept", "woke"]
+    assert [k for k in kinds if k != RecordKind.CAPTURE] == ["slept", "woke", "slept", "woke"]
 
 
 def test_a_minute_that_ends_asleep_is_finished_on_waking() -> None:
@@ -426,7 +423,7 @@ def test_no_sleep_is_recorded_while_paused_and_no_wake_while_the_agent_is_down()
         ),
     )
     records = agent_captures(timeline)
-    assert [(c.at, c.kind) for c in records if c.kind != CAPTURE_KIND] == [
+    assert [(c.at, c.kind) for c in records if c.kind != RecordKind.CAPTURE] == [
         (at(9, 5), "paused"),
         (at(9, 25), "resumed"),
         (at(9, 30), "slept"),
@@ -622,7 +619,7 @@ def _records(lines: Iterable[str]) -> list[tuple]:
             *(r.fields[k] for k in ("trigger", "app_name", "bundle_id", "window_title")),
         )
         for r in map(parse_record, lines)
-        if r.kind != SCREENSHOT_KIND
+        if r.kind != RecordKind.SCREENSHOT
     ]
 
 

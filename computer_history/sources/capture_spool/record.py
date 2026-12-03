@@ -5,6 +5,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from types import MappingProxyType
 from typing import Any
 
@@ -12,20 +13,40 @@ from computer_history.sources.contract import JsonValue
 from computer_history.store import to_utc
 
 SPOOL_VERSION = 1
-CAPTURE_KIND = "capture"
-EXCLUDED_KIND = "excluded"
-PAUSED_KIND = "paused"
-RESUMED_KIND = "resumed"
-SLEPT_KIND = "slept"
-WOKE_KIND = "woke"
-MOMENT_KINDS = (SLEPT_KIND, WOKE_KIND)  # the Mac's own moments: no app or text, yet a signal
-SCREENSHOT_KIND = "screenshot"
-WINDOW_TEXT_KINDS = (CAPTURE_KIND, EXCLUDED_KIND, PAUSED_KIND, RESUMED_KIND, SLEPT_KIND, WOKE_KIND)
-RECORD_KINDS = (*WINDOW_TEXT_KINDS, SCREENSHOT_KIND)
+
+
+class RecordKind(StrEnum):
+    """What a spool record reports: a capture, an excluded app, a pause or resume, a sleep or wake,
+    or a screenshot.
+    """
+
+    CAPTURE = "capture"
+    EXCLUDED = "excluded"
+    PAUSED = "paused"
+    RESUMED = "resumed"
+    SLEPT = "slept"
+    WOKE = "woke"
+    SCREENSHOT = "screenshot"
+
+    @classmethod
+    def parse(cls, value: object) -> RecordKind | None:
+        """The kind a spool or stored value names, or None for anything else."""
+        if not isinstance(value, str):
+            return None
+        try:
+            return cls(value)
+        except ValueError:
+            return None
+
+
+RECORD_KINDS = tuple(RecordKind)
+# the Mac's own moments: no app or text, yet a signal
+MOMENT_KINDS = (RecordKind.SLEPT, RecordKind.WOKE)
+WINDOW_TEXT_KINDS = tuple(kind for kind in RecordKind if kind is not RecordKind.SCREENSHOT)
 WINDOW_TEXT_SOURCE = "ax-text"
 SCREENSHOT_SOURCE = "screenshot"
-STREAM_KINDS: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {WINDOW_TEXT_SOURCE: WINDOW_TEXT_KINDS, SCREENSHOT_SOURCE: (SCREENSHOT_KIND,)}
+STREAM_KINDS: Mapping[str, tuple[RecordKind, ...]] = MappingProxyType(
+    {WINDOW_TEXT_SOURCE: WINDOW_TEXT_KINDS, SCREENSHOT_SOURCE: (RecordKind.SCREENSHOT,)}
 )
 SPOOL_STREAMS = tuple(STREAM_KINDS)
 KEPT_STATUS = "kept"
@@ -111,7 +132,7 @@ class InvalidRecord(ValueError):
     """
 
     def __init__(
-        self, message: str, kind: str | None = None, *, problem: str | None = None
+        self, message: str, kind: RecordKind | None = None, *, problem: str | None = None
     ) -> None:
         super().__init__(message)
         self.kind = kind
@@ -122,7 +143,7 @@ class InvalidRecord(ValueError):
 class ParsedRecord:
     id: str
     captured_at: datetime
-    kind: str
+    kind: RecordKind
     fields: Mapping[str, Any]
 
 
@@ -134,23 +155,23 @@ def parse_record(line: str) -> ParsedRecord:
         raise InvalidRecord(f"not JSON: {exc}", problem="not JSON") from exc
     if not isinstance(data, dict):
         raise InvalidRecord("not a JSON object")
-    kind = data.get("kind")
+    kind = RecordKind.parse(data.get("kind"))
     try:
         return _checked(data, kind)
     except InvalidRecord as exc:
-        exc.kind = kind if kind in RECORD_KINDS else None
+        exc.kind = kind
         raise
 
 
-def _checked(data: dict[str, Any], kind: Any) -> ParsedRecord:
+def _checked(data: dict[str, Any], kind: RecordKind | None) -> ParsedRecord:
     version = data.get("version")
     if type(version) is not int or version != SPOOL_VERSION:
         raise InvalidRecord(f"unknown version {version!r}", problem="unknown version")
     record_id = data.get("id")
     if not isinstance(record_id, str) or not _ID.fullmatch(record_id):
         raise InvalidRecord(f"bad id {record_id!r}", problem="bad id")
-    if kind not in RECORD_KINDS:
-        raise InvalidRecord(f"unknown kind {kind!r}", problem="unknown kind")
+    if kind is None:
+        raise InvalidRecord(f"unknown kind {data.get('kind')!r}", problem="unknown kind")
     for key, expected in _TYPED_FIELDS.items():
         value = data.get(key)
         if value is not None and type(value) is not expected:
@@ -158,7 +179,7 @@ def _checked(data: dict[str, Any], kind: Any) -> ParsedRecord:
                 f"{key} is not a {expected.__name__}: {value!r}",
                 problem=f"{key} is not a {expected.__name__}",
             )
-    if kind == SCREENSHOT_KIND:
+    if kind is RecordKind.SCREENSHOT:
         _check_screenshot(data)
     return ParsedRecord(record_id, _captured_at(data.get("captured_at")), kind, data)
 

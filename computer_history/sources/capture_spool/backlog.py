@@ -8,6 +8,7 @@ from pathlib import Path
 from computer_history.sources.capture_spool.record import (
     WINDOW_TEXT_KINDS,
     InvalidRecord,
+    RecordKind,
     parse_record,
 )
 from computer_history.sources.capture_spool.spool import (
@@ -30,7 +31,7 @@ class SpoolBacklog:
     oldest_finished_at: datetime | None
     unreadable: int
     unstored: bool
-    newest: tuple[datetime, str] | None
+    newest: tuple[datetime, RecordKind] | None
 
 
 def spool_backlog(folder: Path) -> SpoolBacklog:
@@ -59,7 +60,7 @@ def spool_backlog(folder: Path) -> SpoolBacklog:
     )
 
 
-def _newest_record(path: Path) -> tuple[datetime, str] | None:
+def _newest_record(path: Path) -> tuple[datetime, RecordKind] | None:
     try:
         lines = read_lines(path)
     except FileNotFoundError:

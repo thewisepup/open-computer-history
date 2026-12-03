@@ -56,6 +56,10 @@ Review findings ratchet into rules:
   (`CaptureCounts`), never as the plural of an item type in the same package.
 - **S8** A value that picks behaviour is an Enum member, never a free string
   compared in branches (`FailureKind.SOURCE`, not `kind == "source"`).
+  **[checked]** in part: no `==`, `!=`, `in` or `not in` has another module's
+  str constant, or a literal of them, on its right side. Stream names
+  (`*_SOURCE`) are skipped, and the exemptions in `STRING_CONSTANTS_COMPARED`
+  give their reasons.
 - **S9** Setup and teardown that two modules repeat becomes one context manager
   beside the owner of the resource (`transaction` in `store/db.py`).
 - **S10** A threshold constant is named for what it bounds

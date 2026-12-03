@@ -21,18 +21,13 @@ from computer_history.sources.activitywatch import AFK_SOURCE, WINDOW_SOURCE
 from computer_history.sources.capture_spool import (
     AGENT_ALIVE_WITHIN,
     APP_TOLERANCE,
-    CAPTURE_KIND,
     CAPTURE_TOLERANCE,
-    EXCLUDED_KIND,
     HEARTBEAT_SECONDS,
-    PAUSED_KIND,
-    RESUMED_KIND,
-    SLEPT_KIND,
     SPOOL_ENV_VAR,
     UNREADABLE_FOLDER,
     WINDOW_TEXT_SOURCE,
-    WOKE_KIND,
     Liveness,
+    RecordKind,
     StoredRecord,
     app_agreement,
     capture_coverage,
@@ -63,7 +58,9 @@ def at(minutes: float, base: datetime = NOW) -> datetime:
     return base + timedelta(minutes=minutes)
 
 
-def heartbeats(start: float, end: float, kind: str = CAPTURE_KIND) -> list[StoredRecord]:
+def heartbeats(
+    start: float, end: float, kind: RecordKind = RecordKind.CAPTURE
+) -> list[StoredRecord]:
     step = HEARTBEAT_SECONDS / 60
     return [StoredRecord(at(start + i * step), kind) for i in range(int((end - start) / step) + 1)]
 
@@ -121,21 +118,21 @@ def test_silence_while_afk_is_not_a_gap() -> None:
 def test_a_paused_span_explains_active_time_until_the_resume() -> None:
     records = [
         *heartbeats(-60, -40),
-        StoredRecord(at(-40), PAUSED_KIND),
-        StoredRecord(at(-20), RESUMED_KIND),
+        StoredRecord(at(-40), RecordKind.PAUSED),
+        StoredRecord(at(-20), RecordKind.RESUMED),
         *heartbeats(-20, 0),
     ]
     assert coverage(records, active=[(-60, 0)]).unobserved == ()
 
 
 def test_a_pause_with_no_resume_explains_the_rest_of_the_range() -> None:
-    records = [*heartbeats(-60, -40), StoredRecord(at(-40), PAUSED_KIND)]
+    records = [*heartbeats(-60, -40), StoredRecord(at(-40), RecordKind.PAUSED)]
     assert coverage(records, active=[(-60, 0)]).unobserved == ()
 
 
 def test_a_pause_from_before_the_range_explains_its_start() -> None:
-    records = [StoredRecord(at(-30), RESUMED_KIND), *heartbeats(-30, 0)]
-    paused = StoredRecord(at(-90), PAUSED_KIND)
+    records = [StoredRecord(at(-30), RecordKind.RESUMED), *heartbeats(-30, 0)]
+    paused = StoredRecord(at(-90), RecordKind.PAUSED)
     assert coverage(records, active=[(-60, 0)], before=paused).unobserved == ()
     unpaused = coverage(records, active=[(-60, 0)]).unobserved
     assert unpaused == gaps((-60, -30 - CAPTURE_TOLERANCE.total_seconds() / 60))
@@ -144,8 +141,8 @@ def test_a_pause_from_before_the_range_explains_its_start() -> None:
 def test_a_sleep_explains_the_stretch_until_the_wake() -> None:
     records = [
         *heartbeats(-60, -40),
-        StoredRecord(at(-40), SLEPT_KIND),
-        StoredRecord(at(-20), WOKE_KIND),
+        StoredRecord(at(-40), RecordKind.SLEPT),
+        StoredRecord(at(-20), RecordKind.WOKE),
         *heartbeats(-20, 0),
     ]
     result = coverage(records, active=[(-60, -40), (-20, 0)])
@@ -153,13 +150,17 @@ def test_a_sleep_explains_the_stretch_until_the_wake() -> None:
 
 
 def test_a_sleep_explains_active_time_aw_afk_reports_inside_it() -> None:
-    records = [*heartbeats(-60, -40), StoredRecord(at(-40), SLEPT_KIND)]
-    records += [StoredRecord(at(-20), WOKE_KIND), *heartbeats(-20, 0)]
+    records = [*heartbeats(-60, -40), StoredRecord(at(-40), RecordKind.SLEPT)]
+    records += [StoredRecord(at(-20), RecordKind.WOKE), *heartbeats(-20, 0)]
     assert coverage(records, active=[(-60, 0)]).unobserved == ()
 
 
 def test_a_sleep_whose_woke_was_lost_ends_at_the_next_record() -> None:
-    records = [*heartbeats(-60, -50), StoredRecord(at(-50), SLEPT_KIND), *heartbeats(-30, -25)]
+    records = [
+        *heartbeats(-60, -50),
+        StoredRecord(at(-50), RecordKind.SLEPT),
+        *heartbeats(-30, -25),
+    ]
     result = coverage(records, active=[(-60, -50), (-30, 0)])
     tolerance = CAPTURE_TOLERANCE.total_seconds() / 60
     assert result.unjudged == ()
@@ -167,8 +168,8 @@ def test_a_sleep_whose_woke_was_lost_ends_at_the_next_record() -> None:
 
 
 def test_a_sleep_from_before_the_range_explains_its_start() -> None:
-    records = [StoredRecord(at(-30), WOKE_KIND), *heartbeats(-30, 0)]
-    asleep = StoredRecord(at(-90), SLEPT_KIND)
+    records = [StoredRecord(at(-30), RecordKind.WOKE), *heartbeats(-30, 0)]
+    asleep = StoredRecord(at(-90), RecordKind.SLEPT)
     assert coverage(records, active=[(-30, 0)], before=asleep).unjudged == ()
     awake = coverage(records, active=[(-30, 0)]).unjudged
     assert awake == gaps((-60, -30 - CAPTURE_TOLERANCE.total_seconds() / 60))
@@ -177,7 +178,7 @@ def test_a_sleep_from_before_the_range_explains_its_start() -> None:
 def test_a_sleep_whose_woke_was_lost_ends_where_aw_afk_shows_you_active() -> None:
     slept, morning = datetime(2026, 11, 17, 18, 0, tzinfo=UTC), DAY_START
     result = capture_coverage(
-        [StoredRecord(slept, SLEPT_KIND)],
+        [StoredRecord(slept, RecordKind.SLEPT)],
         active=[(morning, morning + timedelta(hours=3))],
         known=[(morning, morning + timedelta(hours=3))],
         start=slept - timedelta(hours=1),
@@ -189,24 +190,24 @@ def test_a_sleep_whose_woke_was_lost_ends_where_aw_afk_shows_you_active() -> Non
 
 
 def test_a_sleep_from_before_the_range_ends_where_aw_afk_shows_you_active() -> None:
-    before = StoredRecord(at(-120), SLEPT_KIND)
+    before = StoredRecord(at(-120), RecordKind.SLEPT)
     result = coverage([], active=[(-40, -20)], before=before)
     assert result.unobserved == gaps((-40, -20))
     assert result.unjudged == gaps((-20, 0))
 
 
 def test_a_pause_from_before_the_range_explains_active_time() -> None:
-    before = StoredRecord(at(-120), PAUSED_KIND)
+    before = StoredRecord(at(-120), RecordKind.PAUSED)
     assert coverage([], active=[(-40, -20)], before=before).unobserved == ()
 
 
 def test_excluded_records_explain_time_like_captures() -> None:
-    records = heartbeats(-60, -30) + heartbeats(-30, 0, kind=EXCLUDED_KIND)
+    records = heartbeats(-60, -30) + heartbeats(-30, 0, kind=RecordKind.EXCLUDED)
     assert coverage(records, active=[(-60, 0)]).unobserved == ()
 
 
 def test_records_sharing_a_time_with_an_unknown_kind_do_not_break_the_rule() -> None:
-    unknown, paused = StoredRecord(at(-30), None), StoredRecord(at(-30), PAUSED_KIND)
+    unknown, paused = StoredRecord(at(-30), None), StoredRecord(at(-30), RecordKind.PAUSED)
     records = [*heartbeats(-60, -31), unknown, paused]
     assert coverage(records, active=[(-60, 0)]).unobserved == ()
 
@@ -226,7 +227,7 @@ def test_no_afk_data_at_all_leaves_the_silent_stretches_unjudged() -> None:
     assert result.unjudged == gaps((-50 + CAPTURE_TOLERANCE.total_seconds() / 60, 0))
 
 
-def capture(minutes: float, app: str | None, kind: str = "capture") -> StoredRecord:
+def capture(minutes: float, app: str | None, kind: RecordKind = RecordKind.CAPTURE) -> StoredRecord:
     return StoredRecord(at(minutes), kind, app=app)
 
 
@@ -284,9 +285,9 @@ def test_a_gap_between_spans_within_the_tolerance_is_judged_by_the_nearest() -> 
 def test_only_captures_in_the_range_count() -> None:
     records = [
         capture(-61, "Cursor"),
-        capture(-30, "Cursor", kind=EXCLUDED_KIND),
-        StoredRecord(at(-29), PAUSED_KIND),
-        StoredRecord(at(-28), RESUMED_KIND),
+        capture(-30, "Cursor", kind=RecordKind.EXCLUDED),
+        StoredRecord(at(-29), RecordKind.PAUSED),
+        StoredRecord(at(-28), RecordKind.RESUMED),
         capture(1, "Cursor"),
     ]
     result = agreement(records, [(-90, 10, "Notes")])
@@ -363,7 +364,7 @@ def test_the_backlog_counts_finished_files_and_ignores_open_part_and_agent_lock(
 
 def test_the_newest_record_is_the_last_usable_line_of_the_newest_file(tmp_path: Path) -> None:
     touch(tmp_path / finished_name(at(-3)), at(-3), spool_line(1, at(-4)) + "\n")
-    lines = [spool_line(2, at(-2)), spool_line(3, at(-1), kind=PAUSED_KIND), '{"torn']
+    lines = [spool_line(2, at(-2)), spool_line(3, at(-1), kind=RecordKind.PAUSED), '{"torn']
     touch(tmp_path / finished_name(at(-1)), at(-1), "\n".join(lines))
     assert spool_backlog(tmp_path).newest == (at(-1), "paused")
     touch(tmp_path / "open.part", at(0), spool_line(4, at(-0.5)) + "\n")
@@ -371,7 +372,11 @@ def test_the_newest_record_is_the_last_usable_line_of_the_newest_file(tmp_path: 
 
 
 def test_a_garbled_open_part_falls_back_to_the_newest_finished_file(tmp_path: Path) -> None:
-    touch(tmp_path / finished_name(at(-2)), at(-2), spool_line(1, at(-3), kind=PAUSED_KIND) + "\n")
+    touch(
+        tmp_path / finished_name(at(-2)),
+        at(-2),
+        spool_line(1, at(-3), kind=RecordKind.PAUSED) + "\n",
+    )
     touch(tmp_path / "open.part", at(-1), '{"torn')
     backlog = spool_backlog(tmp_path)
     assert backlog.newest == (at(-3), "paused")
@@ -483,12 +488,12 @@ def test_counts_today_by_kind_and_flag(conn, tmp_path: Path) -> None:
             spool_line(3, at(-9), text_cut_off=True),
             spool_line(4, at(-8), timed_out=True),
             spool_line(5, at(-7), text_cut_off=True, timed_out=True),
-            spool_line(6, at(-6), kind=EXCLUDED_KIND),
-            spool_line(7, at(-5), kind=PAUSED_KIND),
-            spool_line(8, at(-4), kind=RESUMED_KIND),
-            spool_line(9, at(-3), kind=SLEPT_KIND),
-            spool_line(10, at(-2), kind=WOKE_KIND),
-            spool_line(11, yesterday, kind=SLEPT_KIND),
+            spool_line(6, at(-6), kind=RecordKind.EXCLUDED),
+            spool_line(7, at(-5), kind=RecordKind.PAUSED),
+            spool_line(8, at(-4), kind=RecordKind.RESUMED),
+            spool_line(9, at(-3), kind=RecordKind.SLEPT),
+            spool_line(10, at(-2), kind=RecordKind.WOKE),
+            spool_line(11, yesterday, kind=RecordKind.SLEPT),
         ],
     )
     today = health(conn, tmp_path).today
@@ -497,14 +502,14 @@ def test_counts_today_by_kind_and_flag(conn, tmp_path: Path) -> None:
 
 
 def test_last_capture_ignores_later_records_of_other_kinds(conn, tmp_path: Path) -> None:
-    store_records(conn, [spool_line(1, at(-10)), spool_line(2, at(-3), kind=EXCLUDED_KIND)])
+    store_records(conn, [spool_line(1, at(-10)), spool_line(2, at(-3), kind=RecordKind.EXCLUDED)])
     result = health(conn, tmp_path)
     assert result.last_capture == at(-10)
     assert result.last_record == at(-3)
 
 
 def test_last_capture_does_not_depend_on_signals(conn, tmp_path: Path) -> None:
-    store_records(conn, [spool_line(1, at(-10)), spool_line(2, at(-3), kind=EXCLUDED_KIND)])
+    store_records(conn, [spool_line(1, at(-10)), spool_line(2, at(-3), kind=RecordKind.EXCLUDED)])
     conn.execute("DELETE FROM signals")
     conn.commit()
     assert health(conn, tmp_path).last_capture == at(-10)
@@ -517,15 +522,15 @@ def test_a_capture_still_in_the_spool_is_the_last_capture(conn, tmp_path: Path) 
 
 
 def test_paused_until_a_later_record(conn, tmp_path: Path) -> None:
-    store_records(conn, [spool_line(1, at(-20)), spool_line(2, at(-15), kind=PAUSED_KIND)])
+    store_records(conn, [spool_line(1, at(-20)), spool_line(2, at(-15), kind=RecordKind.PAUSED)])
     paused = health(conn, tmp_path)
     assert paused.paused_since == at(-15)
-    store_records(conn, [spool_line(3, at(-1), kind=RESUMED_KIND)])
+    store_records(conn, [spool_line(3, at(-1), kind=RecordKind.RESUMED)])
     assert health(conn, tmp_path).paused_since is None
 
 
 def test_a_capture_after_a_pause_without_a_resume_ends_the_pause(conn, tmp_path: Path) -> None:
-    store_records(conn, [spool_line(1, at(-200), kind=PAUSED_KIND), spool_line(2, at(-100))])
+    store_records(conn, [spool_line(1, at(-200), kind=RecordKind.PAUSED), spool_line(2, at(-100))])
     store_afk(conn, [(at(-200), NOW, "not-afk")])
     result = health(conn, tmp_path)
     assert result.paused_since is None
@@ -535,8 +540,10 @@ def test_a_capture_after_a_pause_without_a_resume_ends_the_pause(conn, tmp_path:
 
 
 def test_a_sleep_before_the_window_explains_the_window_start(conn, tmp_path: Path) -> None:
-    store_records(conn, [spool_line(1, at(-30 * 60)), spool_line(2, at(-25 * 60), kind=SLEPT_KIND)])
-    store_records(conn, [spool_line(3, at(-10), kind=WOKE_KIND), spool_line(4, at(-9))])
+    store_records(
+        conn, [spool_line(1, at(-30 * 60)), spool_line(2, at(-25 * 60), kind=RecordKind.SLEPT)]
+    )
+    store_records(conn, [spool_line(3, at(-10), kind=RecordKind.WOKE), spool_line(4, at(-9))])
     store_afk(conn, [(at(-10), NOW, "not-afk")])
     result = health(conn, tmp_path)
     assert result.coverage is not None and result.coverage.start == at(-24 * 60)
@@ -547,7 +554,7 @@ def test_a_sleep_before_the_window_explains_the_window_start(conn, tmp_path: Pat
 def test_a_sleep_long_before_the_window_ends_where_aw_afk_shows_you_active(
     conn, tmp_path: Path
 ) -> None:
-    store_records(conn, [spool_line(1, at(-30 * 60), kind=SLEPT_KIND), spool_line(2, at(-1))])
+    store_records(conn, [spool_line(1, at(-30 * 60), kind=RecordKind.SLEPT), spool_line(2, at(-1))])
     store_afk(conn, [(at(-27 * 60), at(-26 * 60), "not-afk")])
     result = health(conn, tmp_path)
     assert result.coverage is not None and result.coverage.start == at(-24 * 60)
@@ -558,7 +565,7 @@ def test_a_sleep_long_before_the_window_ends_where_aw_afk_shows_you_active(
 def test_a_pause_still_in_the_spool_counts(conn, tmp_path: Path) -> None:
     store_records(conn, [spool_line(1, at(-30))])
     store_afk(conn, [(at(-30), NOW, "not-afk")])
-    touch(tmp_path / "open.part", at(-20), spool_line(2, at(-20), kind=PAUSED_KIND) + "\n")
+    touch(tmp_path / "open.part", at(-20), spool_line(2, at(-20), kind=RecordKind.PAUSED) + "\n")
     result = health(conn, tmp_path)
     assert result.paused_since == at(-20)
 
@@ -599,7 +606,7 @@ def test_app_agreement_reads_stored_and_newest_window_spans(conn, tmp_path: Path
         [
             spool_line(1, at(-50), app_name="  Cursor "),
             spool_line(2, at(-40), app_name="Notes"),
-            spool_line(3, at(-30), kind=EXCLUDED_KIND, app_name="1Password"),
+            spool_line(3, at(-30), kind=RecordKind.EXCLUDED, app_name="1Password"),
             spool_line(4, at(-20), app_name="Mail"),
             spool_line(5, at(-5), app_name="Mail"),
         ],
@@ -691,7 +698,7 @@ def test_status_reports_every_capture_agent_line(run: RunCli, status_aw, db_path
             spool_line(1, times[0]),
             spool_line(2, times[1], text_cut_off=True),
             spool_line(3, times[2], timed_out=True),
-            spool_line(4, times[3], kind=EXCLUDED_KIND),
+            spool_line(4, times[3], kind=RecordKind.EXCLUDED),
         ],
     )
     conn.close()
@@ -699,7 +706,7 @@ def test_status_reports_every_capture_agent_line(run: RunCli, status_aw, db_path
     (spool / UNREADABLE_FOLDER).mkdir(parents=True)
     touch(spool / finished_name(NOW - timedelta(minutes=3)), NOW - timedelta(minutes=3))
     touch(spool / finished_name(NOW - timedelta(minutes=2)), NOW - timedelta(minutes=2))
-    touch(spool / "open.part", NOW, spool_line(9, NOW, kind=EXCLUDED_KIND) + "\n")
+    touch(spool / "open.part", NOW, spool_line(9, NOW, kind=RecordKind.EXCLUDED) + "\n")
     touch(spool / UNREADABLE_FOLDER / "bad.jsonl", NOW)
     status_aw(FakeAW({}))
 
@@ -751,7 +758,7 @@ def test_status_reports_paused_and_unobserved_capture_gaps(
     conn = connect(db_path)
     store_records(conn, [spool_line(i, NOW - timedelta(minutes=90 - i / 2)) for i in range(20)])
     store_afk(conn, [(NOW - timedelta(minutes=90), NOW - timedelta(minutes=30), "not-afk")])
-    store_records(conn, [spool_line(99, NOW - timedelta(minutes=20), kind=PAUSED_KIND)])
+    store_records(conn, [spool_line(99, NOW - timedelta(minutes=20), kind=RecordKind.PAUSED)])
     conn.close()
     status_aw(FakeAW({}))
 
@@ -777,8 +784,8 @@ def test_status_counts_a_sleep_and_reports_no_gap_for_it(
     awake = [ago(60 - i / 2) for i in range(20)] + [ago(20 - i / 2) for i in range(39)]
     conn = connect(db_path)
     store_records(conn, [spool_line(i, when) for i, when in enumerate(awake)])
-    store_records(conn, [spool_line(98, ago(50), kind=SLEPT_KIND)])
-    store_records(conn, [spool_line(99, ago(20), kind=WOKE_KIND)])
+    store_records(conn, [spool_line(98, ago(50), kind=RecordKind.SLEPT)])
+    store_records(conn, [spool_line(99, ago(20), kind=RecordKind.WOKE)])
     store_afk(conn, [(ago(60), ago(50), "not-afk"), (ago(20), NOW, "not-afk")])
     conn.close()
     status_aw(FakeAW({}))

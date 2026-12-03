@@ -5,10 +5,10 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 from computer_history.sources.capture_spool.record import (
-    CAPTURE_KIND,
     MOMENT_KINDS,
     SCREENSHOT_SOURCE,
     WINDOW_TEXT_SOURCE,
+    RecordKind,
     parse_record,
 )
 from computer_history.sources.contract import StreamProjector
@@ -30,8 +30,8 @@ def project_capture(payload: str) -> Signal | None:
     """The signal for a capture, slept or woke record, or None for excluded, paused and resumed."""
     record = parse_record(payload)
     if record.kind in MOMENT_KINDS:
-        return Signal(extras=json.dumps({"kind": record.kind}))
-    if record.kind != CAPTURE_KIND:
+        return Signal(extras=json.dumps({"kind": record.kind.value}))
+    if record.kind is not RecordKind.CAPTURE:
         return None
     data = record.fields
     extras = {key: data[key] for key in CAPTURE_EXTRA_KEYS if data.get(key) is not None}

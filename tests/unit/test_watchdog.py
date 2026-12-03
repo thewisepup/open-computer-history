@@ -19,7 +19,7 @@ from computer_history.cli import watchdog as cli_watchdog
 from computer_history.host import OPEN_ACTIVITYWATCH
 from computer_history.sources import HealthFile, IngestHealth, agent_health
 from computer_history.sources.activitywatch import WINDOW_SOURCE, AWError
-from computer_history.sources.capture_spool import CAPTURE_KIND, PAUSED_KIND, agent_config_path
+from computer_history.sources.capture_spool import RecordKind, agent_config_path
 from computer_history.stable import ACTIVITYWATCH_AT_LOGIN, WATCHDOG, stable_layout
 from computer_history.store import DATABASE_NAME
 from computer_history.watchdog import (
@@ -94,7 +94,7 @@ class Mac:
         minutes: Iterable[float],
         *,
         active: bool = True,
-        record: str | None = CAPTURE_KIND,
+        record: RecordKind | None = RecordKind.CAPTURE,
         cycle: bool = True,
         failing: str | None = None,
         afk_watcher: bool = True,
@@ -130,7 +130,7 @@ class Mac:
                 return
         self.aw.add(bucket, start, seconds, data)
 
-    def record(self, kind: str) -> None:
+    def record(self, kind: RecordKind) -> None:
         self.records += 1
         with (self.spool / "open.part").open("a", encoding="utf-8") as spool:
             spool.write(spool_line(self.records, self.now, kind) + "\n")
@@ -235,7 +235,7 @@ def test_a_silent_capture_agent_while_active_notifies_once_an_hour_then_once_whe
 def test_silence_while_idle_or_paused_never_notifies(mac: Mac, quiet: str) -> None:
     mac.run(minutes(0, 2))
     if quiet == "paused":
-        mac.run([3], record=PAUSED_KIND)
+        mac.run([3], record=RecordKind.PAUSED)
     mac.run(minutes(4, 40), record=None, active=quiet == "paused", cycle=quiet == "paused")
 
     assert mac.host.notifications == []

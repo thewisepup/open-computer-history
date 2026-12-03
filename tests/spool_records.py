@@ -5,21 +5,16 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from computer_history.sources.capture_spool import (
-    CAPTURE_KIND,
-    PAUSED_KIND,
-    RESUMED_KIND,
-    SLEPT_KIND,
-    SPOOL_VERSION,
-    WOKE_KIND,
-)
+from computer_history.sources.capture_spool import SPOOL_VERSION, RecordKind
 
-SILENT_EDGES = (PAUSED_KIND, RESUMED_KIND, SLEPT_KIND, WOKE_KIND)
+SILENT_EDGES = (RecordKind.PAUSED, RecordKind.RESUMED, RecordKind.SLEPT, RecordKind.WOKE)
 
 
-def spool_line(n: int | None, when: datetime, kind: str = CAPTURE_KIND, **fields: Any) -> str:
+def spool_line(
+    n: int | None, when: datetime, kind: RecordKind = RecordKind.CAPTURE, **fields: Any
+) -> str:
     """One record of the kind as a spool line, with id n (or a random id) and fields overridden."""
-    content = kind == CAPTURE_KIND
+    content = kind == RecordKind.CAPTURE
     record = {
         "version": SPOOL_VERSION,
         "id": str(uuid.uuid4()) if n is None else f"00000000-0000-4000-8000-{n:012x}",

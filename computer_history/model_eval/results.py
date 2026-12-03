@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from computer_history.classify import ReasoningEffort, window_key
+from computer_history.failures import CommandFailed
 from computer_history.model_eval.runner import ModelRun, WindowAnswer
 from computer_history.model_eval.scores import ModelScore, ScoreTable
 from computer_history.model_eval.window_files import WindowFile, eval_folder
@@ -13,6 +16,93 @@ from computer_history.store import replace_atomically
 
 RUNS_FOLDER_NAME = "runs"
 RUN_FILE_FORMAT = "%Y%m%dT%H%M%SZ"
+FINALISTS = 3
+
+
+class ResultsUnreadable(CommandFailed):
+    """A results file that can't be read back."""
+
+
+@dataclass(frozen=True)
+class SavedAnswer:
+    """One model's answer for one window, as a results file keeps it."""
+
+    domain: str
+    window: str
+    project: str | None
+    new_project: str | None
+    work_type: str | None
+    confidence: float | None
+    summary: str | None
+    problem: str | None
+
+
+@dataclass(frozen=True)
+class SavedModel:
+    model: str
+    passed: bool
+    project_accuracy: float | None
+    work_type_accuracy: float | None
+    cost_usd: float
+    answers: tuple[SavedAnswer, ...]
+
+
+@dataclass(frozen=True)
+class SavedResults:
+    path: Path
+    files: tuple[Path, ...]
+    models: tuple[SavedModel, ...]
+
+    def finalists(self) -> list[str]:
+        """The models that cleared every gate, best project then work-type accuracy first and
+        cheapest breaking ties, at most three."""
+        passed = [m for m in self.models if m.passed]
+        passed.sort(
+            key=lambda m: (-(m.project_accuracy or 0), -(m.work_type_accuracy or 0), m.cost_usd)
+        )
+        return [m.model for m in passed[:FINALISTS]]
+
+
+def newest_results() -> Path | None:
+    """The results file in dev's eval folder written last, if any."""
+    found = list((eval_folder() / RUNS_FOLDER_NAME).glob("*.json"))
+    return max(found, key=lambda path: path.stat().st_mtime_ns) if found else None
+
+
+def read_results(path: Path) -> SavedResults:
+    """The window files, models and answers a results file holds."""
+    try:
+        document: Any = json.loads(path.read_text(encoding="utf-8"))
+        return SavedResults(
+            path,
+            tuple(Path(file) for file in document["files"]),
+            tuple(_saved_model(model) for model in document["models"]),
+        )
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ResultsUnreadable(f"could not read the results file {path}: {exc}") from None
+
+
+def _saved_model(model: Any) -> SavedModel:
+    return SavedModel(
+        model=str(model["model"]),
+        passed=not model["failed"],
+        project_accuracy=model["project_accuracy"],
+        work_type_accuracy=model["work_type_accuracy"],
+        cost_usd=float(model["cost_usd"]),
+        answers=tuple(
+            SavedAnswer(
+                domain=str(answer["domain"]),
+                window=str(answer["window"]),
+                project=answer["project"],
+                new_project=answer["new_project"],
+                work_type=answer["work_type"],
+                confidence=answer["confidence"],
+                summary=answer["summary"],
+                problem=answer["problem"],
+            )
+            for answer in model["answers"]
+        ),
+    )
 
 
 def new_results_file(at: datetime) -> Path:

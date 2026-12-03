@@ -11,7 +11,7 @@ dependencies = []
 
 [project.optional-dependencies]
 test = []
-dev = ["pytest>=8,<10", "pytest-xdist>=3.6,<4", "ruff==0.17.6", "hypothesis>=6.100,<7", "pyright==1.1.414"]
+dev = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "httpx>=0.27,<1", "pytest>=8,<10", "pytest-xdist>=3.6,<4", "ruff==0.17.6", "hypothesis>=6.100,<7", "pyright==1.1.414"]
 # Installed by scripts/mutate.sh, never with dev: mutmut pulls in setproctitle,
 # which pytest-xdist then uses to rename every worker before every test, and on
 # macOS each rename goes through LaunchServices and stalls every open app.
@@ -27,6 +27,7 @@ include = ["computer_history*"]
 "computer_history.store" = ["migrations/*.sql"]
 "computer_history.scrub" = ["gitleaks.toml", "gitleaks-LICENSE.txt"]
 "computer_history.model_eval" = ["synthetic_windows.json"]
+"computer_history.review_page" = ["review.js"]
 "computer_history.synthetic" = ["recordings/*.json"]
 
 [tool.pytest.ini_options]

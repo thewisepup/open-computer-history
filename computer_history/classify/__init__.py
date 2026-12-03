@@ -247,6 +247,8 @@ from computer_history.classify.windows import (
     SourceHealth,
     TextKind,
     WindowActivity,
+    captured_text,
+    observe_windows,
 )
 from computer_history.classify.work_types import (
     MAX_PROMPT_LINE_LENGTH,
@@ -341,6 +343,7 @@ __all__ = [
     "add_new_work_types",
     "api_key_set",
     "build_request",
+    "captured_text",
     "classification_batches",
     "classify_counted",
     "classify_health_file",
@@ -356,6 +359,7 @@ __all__ = [
     "needs_you",
     "needs_you_text",
     "notify_needs_you",
+    "observe_windows",
     "offer_bootstrap",
     "parse_labels",
     "plan_past_horizon",

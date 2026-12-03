@@ -20,6 +20,11 @@ evaluation.py  run_eval: each model once over the files, the results file rewrit
   |                that only picks from lists, considered for picking projects beside an LLM)
   +-- results.py   every model's answers and score, in a new file in dev's eval folder
 
+drawing.py   draw_label_queue: real windows drawn at random from the dev database's local days
+             (those needing a model call), with its projects and work types, pre-labelled
+             through the runner by Opus 5.5 and saved as the review's label queue
+review/      the queues behind the labelling page: label, audit and compare, saved every key
+
 api_key.py   the eval's own OpenRouter API key in the Keychain, apart from the classifier's
 
 The command builds one OpenRouterClient per model from the eval's key; tests pass fake model

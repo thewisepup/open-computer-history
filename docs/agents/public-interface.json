@@ -1,4 +1,9 @@
 {
   "mcp_tools": [],
-  "rest_routes": []
+  "rest_routes": [
+    {"method": "GET", "path": "/"},
+    {"method": "GET", "path": "/review.js"},
+    {"method": "GET", "path": "/{name}"},
+    {"method": "POST", "path": "/{name}/key"}
+  ]
 }

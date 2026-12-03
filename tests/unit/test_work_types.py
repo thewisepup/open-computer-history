@@ -227,11 +227,13 @@ def test_status_nudges_toward_work_types_while_none_exist(
     db_path: Path,
     conn: sqlite3.Connection,
     pin_now: PinNow,
+    local_zone: Callable[[str], None],
     windows: int,
     end: datetime,
     ran: str,
     line: str,
 ) -> None:
+    local_zone("America/Los_Angeles")
     pin_now(NOW)
     label_windows(conn, windows, end=end)
 

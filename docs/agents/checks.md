@@ -53,11 +53,10 @@ pull request and why is in `docs/agents/merge-risk.md`; this is how it runs:
 - It triggers on `pull_request_target`, so GitHub runs `main`'s copy of the
   workflow, never the pull request's. It checks out `main` and fetches the
   pull request's head as data only: no code from the pull request runs.
-- It runs `main`'s `scripts/merge-risk`: `judge` for the log (the path
-  rules, then the migration, dependency, strictness and deleted-test checks
-  on the diff), then `notice`, which prints the comment for a one-way pull
-  request, listing what its decision box is missing, and nothing for a
-  two-way one. When it prints one, the next steps label, run
+- It runs `main`'s `scripts/merge-risk`: `judge` for the log (the floor,
+  `docs/agents/merge-risk.md`), then `notice`, which prints the comment
+  for a one-way pull request, listing what its decision box is missing,
+  and nothing for a two-way one. When it prints one, the next steps label, run
   `gh pr merge --disable-auto` and check auto-merge is off, then post or
   edit the comment marked `<!-- door-notice -->`. Any failed step fails the
   check.

@@ -31,7 +31,9 @@ def load_script() -> ModuleType:
 
 merge_risk = load_script()
 Door = merge_risk.Door
-RULES = merge_risk.parse_rules((REPO / merge_risk.RULES).read_text(encoding="utf-8"))
+Trigger = merge_risk.Trigger
+RULES_TEXT = (REPO / merge_risk.RULES).read_text(encoding="utf-8")
+RULES = merge_risk.parse_rules(RULES_TEXT)
 
 
 @pytest.mark.parametrize(
@@ -62,19 +64,36 @@ def test_a_deleted_rule_matches_only_a_file_the_pull_request_deletes() -> None:
     deleted = [merge_risk.Change("tests/unit/test_x.py", True)]
 
     assert merge_risk.one_way_matches(edited, rules) == []
-    assert [rule.trigger for _, rule in merge_risk.one_way_matches(deleted, rules)] == [5]
+    assert [rule.trigger for _, rule in merge_risk.one_way_matches(deleted, rules)] == [
+        Trigger.GUARDRAIL
+    ]
 
 
-def test_every_rule_is_tagged_with_its_trigger_number_and_name() -> None:
-    assert {(rule.trigger, rule.name) for rule in RULES} >= {(5, "guardrail")}
-    with pytest.raises(ValueError, match="line 2"):
-        merge_risk.parse_rules("# a comment\ncomputer_history/x.py\n")
+def test_every_rule_names_a_trigger_the_script_defines() -> None:
+    tags = re.findall(r"#\s*([1-7] \S.*?)\s*$", RULES_TEXT, re.MULTILINE)
+
+    assert tags
+    assert set(tags) <= {str(trigger) for trigger in Trigger}
+    assert {rule.trigger for rule in RULES} >= {Trigger.GUARDRAIL, Trigger.OUTSIDE_CALLERS}
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ("# a comment\ncomputer_history/x.py\n", "line 2: end the rule"),
+        ("computer_history/x.py  # 5 nonsense\n", "line 1: '5 nonsense' is not a trigger"),
+        ("computer_history/x.py  # 4 guardrail\n", "line 1: '4 guardrail' is not a trigger"),
+    ],
+)
+def test_a_rule_without_a_known_trigger_is_refused(text: str, problem: str) -> None:
+    with pytest.raises(ValueError, match=problem):
+        merge_risk.parse_rules(text)
 
 
 def test_a_rename_counts_its_old_path_as_deleted() -> None:
     output = "R090\0computer_history/stable/gate.py\0computer_history/gate.py\0D\0tests/x.py\0"
     assert merge_risk.parse_name_status(output) == [
-        merge_risk.Change("computer_history/stable/gate.py", True),
+        merge_risk.Change("computer_history/stable/gate.py", True, "computer_history/gate.py"),
         merge_risk.Change("computer_history/gate.py", False),
         merge_risk.Change("tests/x.py", True),
     ]
@@ -178,13 +197,38 @@ ROLLBACK_TEST = (
     "from computer_history.stable import (\n    capture_agent,\n    layout,\n)\n\n\n"
     "def test_it():\n    pass\n"
 )
+RULE_TEST = "from computer_history.scrub.old_rule import x\n\n\ndef test_it():\n    pass\n"
+SKIPPED = "@pytest.mark." + "skip"
+PYTEST = "pytest" + "."
+TEST = "def test_it():\n    pass\n"
+CI = "jobs:\n  unit:\n    steps:\n      - run: pytest tests/unit\n      - run: pyright\n"
+HOOK = "#!/bin/sh\nruff check\npytest tests/unit\n"
+INSERT = 'INSERT = "INSERT INTO observations (source, payload) VALUES (?, ?)"\n'
+INTERFACE = '{"mcp_tools": [], "rest_routes": []}\n'
+SPACED_WORKFLOW = ".github/workflows/my ci.yml"
+ACCENTED_WORKFLOW = ".github/workflows/vérifier.yml"
+QUOTED_WORKFLOW = '.github/workflows/a"b.yml'
+
+
+def doc(name: str) -> str:
+    """A Markdown file in the temp repo, named so test_ci_changes doesn't take it for a read."""
+    return f"{name}.md"
+
+
 BASE_FILES = {
     "computer_history/sources/capture_spool/spool.py": CODE,
     "computer_history/sources/capture_spool/normalize.py": CODE,
+    "computer_history/sources/commit.py": CODE,
+    "computer_history/sources/backfill.py": CODE,
+    "computer_history/sources/projection.py": CODE,
+    "computer_history/logs/__init__.py": CODE,
+    "computer_history/logs/fields.py": CODE,
+    "computer_history/scrub/old_rule.py": CODE,
     "capture-agent/Sources/CaptureAgent/SpoolWriter.swift": CODE,
     "capture-agent/Sources/CaptureAgent/AgentLifecycle.swift": CODE,
+    "capture-agent/Sources/CaptureAgent/Denylist.swift": CODE,
     "capture-agent/Tests/CaptureAgentTests/SpoolWriterTests.swift": CODE,
-    "capture-agent/Tests/CaptureAgentTests/AgentLifecycleTests.swift": CODE,
+    "capture-agent/Tests/CaptureAgentTests/DenylistTests.swift": CODE,
     "capture-agent/scripts/install.sh": CODE,
     "capture-agent/scripts/build.sh": CODE,
     "computer_history/sources/activitywatch/__init__.py": CODE,
@@ -203,31 +247,53 @@ BASE_FILES = {
     "computer_history/stable/launch_agents.py": CODE,
     "computer_history/stable/capture_agent.py": CODE,
     "computer_history/stable/updates/rolling_back.py": CODE,
+    "computer_history/stable/updates/swapping.py": CODE,
     "computer_history/sources/ingest_health.py": CODE,
     "computer_history/status/report.py": CODE,
     "computer_history/watchdog/checks.py": CODE,
-    "computer_history/store/observations.py": CODE,
+    "computer_history/store/observations.py": INSERT,
     "computer_history/store/signals.py": CODE,
     "computer_history/stable/backups.py": CODE,
+    "tests/conftest.py": CODE,
+    "tests/live_data_guard.py": CODE,
     "tests/unit/conftest.py": CODE,
     ".claude/hooks/guard-live-data.py": CODE,
     ".claude/hooks/shell_commands.py": CODE,
-    ".github/workflows/ci.yml": CODE,
+    ".githooks/pre-commit": HOOK,
+    ".github/workflows/ci.yml": CI,
+    ".github/workflows/door.yml": CODE,
     ".github/workflows/fix-conflicts.yml": CODE,
     "docs/agents/checks.md": CODE,
+    "docs/agents/public-interface.json": INTERFACE,
     "docs/DESIGN.md": CODE,
+    doc("docs/PRD"): CODE,
+    doc("docs/milestones"): CODE,
+    doc("GLOSSARY"): CODE,
+    doc("CODING_STANDARDS"): CODE,
     "history_mcp.py": CODE,
     "tests/aw_watchers.py": CODE,
     "tests/unit/test_aw_adapter.py": CODE,
     "tests/unit/test_ax_text.py": CODE,
+    "tests/unit/test_backfill.py": CODE,
+    "tests/unit/test_rebuild.py": CODE,
+    "tests/unit/test_standards.py": CODE,
     "tests/unit/test_guard_live_data.py": CODE,
     "tests/unit/test_agent_install_guard.py": CODE,
     "tests/unit/test_ingest_health.py": CODE,
     "tests/unit/test_install.py": INSTALL_TEST,
+    "tests/unit/test_old_rule.py": RULE_TEST,
     "tests/unit/test_rollback_agent.py": ROLLBACK_TEST,
+    "tests/unit/test_update.py": CODE,
+    "computer_history/stable/gate.py": CODE,
+    "scripts/ci-changes": CODE,
+    "scripts/pr-files": CODE,
+    SPACED_WORKFLOW: CI,
+    ACCENTED_WORKFLOW: CI,
+    QUOTED_WORKFLOW: CI,
     "pyproject.toml": PYPROJECT,
 }
 MOVE = "moved to "
+CHMOD = "mode "
 
 Edits = Mapping[str, str | None]
 
@@ -236,9 +302,17 @@ def edits(*paths: str, deleted: tuple[str, ...] = (), **moved: str) -> Edits:
     return {**dict.fromkeys(paths, CHANGED), **dict.fromkeys(deleted), **moved}
 
 
+def replaced(path: str, text: str, old: str, new: str) -> Edits:
+    assert old in text
+    return {path: text.replace(old, new)}
+
+
 def pyproject(old: str, new: str) -> Edits:
-    assert old in PYPROJECT
-    return {"pyproject.toml": PYPROJECT.replace(old, new)}
+    return replaced("pyproject.toml", PYPROJECT, old, new)
+
+
+def ci(old: str, new: str) -> Edits:
+    return replaced(".github/workflows/ci.yml", CI, old, new)
 
 
 REGRESSIONS: list[tuple[str, Edits, set[int]]] = [
@@ -253,7 +327,7 @@ REGRESSIONS: list[tuple[str, Edits, set[int]]] = [
         {2},
     ),
     (
-        "199-rollback",
+        "199-rollback-and-a-test-deleted-alone",
         edits(
             "computer_history/stable/updates/rolling_back.py",
             "computer_history/cli/update.py",
@@ -261,7 +335,7 @@ REGRESSIONS: list[tuple[str, Edits, set[int]]] = [
             "computer_history/host/live.py",
             deleted=("tests/unit/test_rollback_agent.py",),
         ),
-        {4, 5},
+        {5},
     ),
     (
         "226-hook-loosened",
@@ -296,51 +370,8 @@ REGRESSIONS: list[tuple[str, Edits, set[int]]] = [
         edits("computer_history/store/migrations/006_observation_lengths.sql"),
         {1},
     ),
-    ("watchdog", edits("computer_history/watchdog/checks.py"), {3}),
-    ("rollback-restore", edits("computer_history/stable/backups.py"), {4}),
-    ("unit-conftest", edits("tests/unit/conftest.py"), {5}),
-    ("pyright-config-file", {"pyrightconfig.json": '{"typeCheckingMode": "off"}\n'}, {5}),
     (
-        "observations-rewritten-in-code",
-        {
-            "computer_history/store/observations.py": (
-                'conn.execute("""\n    DELETE FROM\n        observations WHERE id = ?\n""")\n'
-            )
-        },
-        {1},
-    ),
-    ("signing", edits("capture-agent/scripts/build.sh"), {3}),
-    ("dependency-added", pyproject("dependencies = []", 'dependencies = ["requests>=2"]'), {6}),
-    ("dependency-version", pyproject('"ruff==0.17.6"', '"ruff==0.18.0"'), {6}),
-    ("ruff-rule-dropped", pyproject('"B", "RUF022"', '"RUF022"'), {5}),
-    (
-        "ruff-ignore-added",
-        pyproject("[tool.ruff.lint]\n", '[tool.ruff.lint]\nignore = ["E501"]\n'),
-        {5},
-    ),
-    (
-        "pyright-relaxed",
-        pyproject('typeCheckingMode = "standard"', 'typeCheckingMode = "basic"'),
-        {5},
-    ),
-    (
-        "test-moved-with-its-code",
-        {
-            **edits("computer_history/stable/install.py"),
-            "tests/unit/test_install.py": f"{MOVE}tests/unit/test_install_flow.py",
-        },
-        {5},
-    ),
-    (
-        "swift-test-deleted-with-its-code",
-        edits(
-            "capture-agent/Sources/CaptureAgent/AgentLifecycle.swift",
-            deleted=("capture-agent/Tests/CaptureAgentTests/AgentLifecycleTests.swift",),
-        ),
-        {5},
-    ),
-    (
-        "241-additive-afk",
+        "241-observations-column",
         {
             **edits(
                 "computer_history/sources/activitywatch/__init__.py",
@@ -355,8 +386,24 @@ REGRESSIONS: list[tuple[str, Edits, set[int]]] = [
                 "CREATE INDEX observations_afk ON observations (afk_state);\n"
             ),
         },
-        set(),
+        {1},
     ),
+    (
+        "observations-rewritten-in-code",
+        {
+            "computer_history/store/observations.py": (
+                'conn.execute("""\n    DELETE FROM\n        observations WHERE id = ?\n""")\n'
+            )
+        },
+        {1},
+    ),
+    (
+        "observations-insert-changed",
+        replaced("computer_history/store/observations.py", INSERT, "payload)", "payload, afk)"),
+        {1},
+    ),
+    ("watchdog", edits("computer_history/watchdog/checks.py"), {3}),
+    ("signing", edits("capture-agent/scripts/build.sh"), {3}),
     (
         "242-relaunch",
         edits(
@@ -372,6 +419,143 @@ REGRESSIONS: list[tuple[str, Edits, set[int]]] = [
             "tests/unit/test_agent_install_guard.py",
             "tests/unit/test_install.py",
         ),
+        {3},
+    ),
+    ("door-workflow", edits(".github/workflows/door.yml"), {5}),
+    ("live-data-guard", edits("tests/live_data_guard.py"), {5}),
+    ("live-data-guard-wiring", edits("tests/conftest.py"), {5}),
+    ("unit-conftest-line-changed", edits("tests/unit/conftest.py"), {5}),
+    ("pyright-config-file", {"pyrightconfig.json": '{"typeCheckingMode": "off"}\n'}, {5}),
+    ("ruff-rule-dropped", pyproject('"B", "RUF022"', '"RUF022"'), {5}),
+    (
+        "ruff-ignore-added",
+        pyproject("[tool.ruff.lint]\n", '[tool.ruff.lint]\nignore = ["E501"]\n'),
+        {5},
+    ),
+    (
+        "pyright-relaxed",
+        pyproject('typeCheckingMode = "standard"', 'typeCheckingMode = "basic"'),
+        {5},
+    ),
+    ("ci-step-removed", ci("      - run: pyright\n", ""), {5}),
+    ("ci-step-softened", ci("pyright\n", "pyright\n        continue-on-error: true\n"), {5}),
+    (
+        "ci-secret-added",
+        ci("pyright\n", "pyright\n      - run: deploy\n        env: {T: ${{ secrets.T }}}\n"),
+        {6},
+    ),
+    ("hook-deleted", edits(deleted=(".githooks/pre-commit",)), {5}),
+    ("hook-line-removed", replaced(".githooks/pre-commit", HOOK, "pytest tests/unit\n", ""), {5}),
+    ("hook-made-unexecutable", {".githooks/pre-commit": f"{CHMOD}644"}, {5}),
+    (
+        "hook-shebang-changed",
+        replaced(".githooks/pre-commit", HOOK, "/bin/sh", "/usr/bin/true"),
+        {5},
+    ),
+    ("hook-exits-early", replaced(".githooks/pre-commit", HOOK, "sh\n", "sh\nexit 0\n"), {5}),
+    ("hook-moved-aside", {".githooks/pre-commit": f"{MOVE}.githooks/off/pre-commit"}, {5}),
+    ("hook-renamed", {".githooks/pre-commit": f"{MOVE}.githooks/pre-commit.off"}, {5}),
+    (
+        "workflow-renamed-off",
+        {".github/workflows/ci.yml": f"{MOVE}.github/workflows/ci.yml.off"},
+        {5},
+    ),
+    ("workflow-moved-out", {".github/workflows/ci.yml": f"{MOVE}docs/ci.yml"}, {5}),
+    (
+        "workflow-moved-to-a-subfolder",
+        {".github/workflows/ci.yml": f"{MOVE}.github/workflows/off/ci.yml"},
+        {5},
+    ),
+    ("conftest-renamed-off", {"tests/unit/conftest.py": f"{MOVE}tests/unit/conftest_off.py"}, {5}),
+    *(
+        (f"step-removed-from-{name}", replaced(path, CI, "      - run: pyright\n", ""), {5})
+        for name, path in (
+            ("a-spaced-workflow", SPACED_WORKFLOW),
+            ("an-accented-workflow", ACCENTED_WORKFLOW),
+            ("a-quoted-workflow", QUOTED_WORKFLOW),
+        )
+    ),
+    *(
+        (f"test-skipped-{name}", {"tests/unit/test_ax_text.py": text}, {5})
+        for name, text in (
+            ("by-skipif", f"import pytest\n\n\n@{PYTEST}mark.skipif(True, reason='x')\n{TEST}"),
+            ("for-the-module", f"import pytest\n\npytestmark = {PYTEST}mark.skip\n\n\n{TEST}"),
+            ("in-its-body", f"import pytest\n\n\ndef test_it():\n    {PYTEST}skip('later')\n"),
+        )
+    ),
+    (
+        "pyright-report-added-as-warning",
+        pyproject("strict = [", 'reportMissingImports = "warning"\nstrict = ['),
+        {5},
+    ),
+    ("release-gate", edits("computer_history/stable/gate.py"), {5}),
+    ("ci-job-selection", edits("scripts/ci-changes", "scripts/pr-files"), {5}),
+    ("test-deleted-alone", edits(deleted=("tests/unit/test_install.py",)), {5}),
+    (
+        "test-deleted-while-its-code-changes",
+        edits("computer_history/stable/install.py", deleted=("tests/unit/test_install.py",)),
+        {5},
+    ),
+    (
+        "swift-test-deleted-alone",
+        edits(deleted=("capture-agent/Tests/CaptureAgentTests/DenylistTests.swift",)),
+        {5},
+    ),
+    (
+        "test-moved-out-of-the-suite",
+        {"tests/unit/test_install.py": f"{MOVE}tests/perf/test_install.py"},
+        {5},
+    ),
+    (
+        "test-skipped",
+        {"tests/unit/test_ax_text.py": f"import pytest\n\n\n{SKIPPED}\ndef test_it():\n    pass\n"},
+        {5},
+    ),
+    (
+        "public-interface-changed",
+        replaced("docs/agents/public-interface.json", INTERFACE, "[]}", '[{"path": "/x"}]}'),
+        {7},
+    ),
+    (
+        "245-mcp-deleted-with-its-snapshot",
+        {
+            **edits(deleted=("history_mcp.py",)),
+            **replaced("docs/agents/public-interface.json", INTERFACE, "[],", '[{"name": "x"}],'),
+        },
+        {7},
+    ),
+    (
+        "311-docs-only",
+        edits(doc("GLOSSARY"), "docs/DESIGN.md", doc("docs/PRD"), doc("docs/milestones")),
+        set(),
+    ),
+    (
+        "302-logs-refactor",
+        {
+            **edits(
+                doc("CODING_STANDARDS"),
+                "computer_history/logs/__init__.py",
+                "computer_history/logs/fields.py",
+                "computer_history/sources/backfill.py",
+                "computer_history/sources/projection.py",
+                "tests/unit/test_backfill.py",
+                "tests/unit/test_rebuild.py",
+                "tests/unit/test_standards.py",
+            ),
+            "computer_history/logs/units.py": CODE,
+        },
+        set(),
+    ),
+    ("303-commit-field-dropped", edits("computer_history/sources/commit.py"), set()),
+    (
+        "stable-updates-changed",
+        edits(
+            "computer_history/stable/updates/rolling_back.py",
+            "computer_history/stable/updates/swapping.py",
+            "computer_history/stable/backups.py",
+            "computer_history/cli/update.py",
+            "tests/unit/test_update.py",
+        ),
         set(),
     ),
     (
@@ -385,20 +569,60 @@ REGRESSIONS: list[tuple[str, Edits, set[int]]] = [
         ),
         set(),
     ),
-    ("design-doc", edits("docs/DESIGN.md"), set()),
+    (
+        "derived-table-added",
+        {"computer_history/store/migrations/007_labels.sql": "CREATE TABLE labels (x);\n"},
+        set(),
+    ),
     (
         "signals-rebuilt-in-code",
         {"computer_history/store/signals.py": 'conn.execute("DELETE FROM signals")\n'},
         set(),
     ),
-    ("test-deleted-alone", edits(deleted=("tests/unit/test_install.py",)), set()),
+    ("ci-step-added", ci("pyright\n", "pyright\n      - run: ruff check\n"), set()),
+    ("workflow-renamed", {".github/workflows/ci.yml": f"{MOVE}.github/workflows/tests.yml"}, set()),
+    (
+        "pyright-report-added-as-error",
+        pyproject("strict = [", 'reportMissingImports = "error"\nstrict = ['),
+        set(),
+    ),
+    ("hook-line-added", replaced(".githooks/pre-commit", HOOK, "unit\n", "unit\npyright\n"), set()),
+    (
+        "unit-conftest-fixture-added",
+        {"tests/unit/conftest.py": f"{CODE}\n\ndef fixture():\n    pass\n"},
+        set(),
+    ),
+    (
+        "test-deleted-with-its-code",
+        edits(deleted=("computer_history/scrub/old_rule.py", "tests/unit/test_old_rule.py")),
+        set(),
+    ),
+    (
+        "swift-test-deleted-with-its-code",
+        edits(
+            deleted=(
+                "capture-agent/Sources/CaptureAgent/Denylist.swift",
+                "capture-agent/Tests/CaptureAgentTests/DenylistTests.swift",
+            )
+        ),
+        set(),
+    ),
+    (
+        "test-moved-with-its-code",
+        {
+            **edits("computer_history/stable/install.py"),
+            "tests/unit/test_install.py": f"{MOVE}tests/unit/test_install_flow.py",
+        },
+        set(),
+    ),
     (
         "test-moved-alone",
         {"tests/unit/test_install.py": f"{MOVE}tests/data/test_install.py"},
         set(),
     ),
     ("spool-reader-refactor", edits("computer_history/sources/capture_spool/normalize.py"), set()),
-    ("245-mcp-deleted-left-to-the-classifier", edits(deleted=("history_mcp.py",)), set()),
+    ("dependency-added", pyproject("dependencies = []", 'dependencies = ["requests>=2"]'), set()),
+    ("dependency-bumped", pyproject('"ruff==0.17.6"', '"ruff==0.18.0"'), set()),
     ("dependency-removed", pyproject(', "pyright==1.1.414"]', "]"), set()),
     ("ruff-rule-added", pyproject('"B", "RUF022"', '"B", "SIM", "RUF022"'), set()),
     (
@@ -421,9 +645,13 @@ def apply(cwd: Path, changes: Edits) -> None:
         elif content.startswith(MOVE):
             (cwd / content.removeprefix(MOVE)).parent.mkdir(parents=True, exist_ok=True)
             git(cwd, "mv", path, content.removeprefix(MOVE))
+        elif content.startswith(CHMOD):
+            (cwd / path).chmod(int(content.removeprefix(CHMOD), 8))
         else:
             (cwd / path).parent.mkdir(parents=True, exist_ok=True)
             (cwd / path).write_text(content)
+            if path.startswith(merge_risk.HOOKS):
+                (cwd / path).chmod(0o755)
 
 
 @pytest.mark.parametrize(
@@ -467,6 +695,14 @@ def test_past_pull_requests_get_the_door_the_narrowed_rules_give_them(
         ("tool.pyright.typeCheckingMode", "standard", "strict", False),
         ("tool.ruff.line-length", 100, 120, True),
         ("tool.pyright.strict", ["computer_history"], None, True),
+        ("tool.pyright.reportMissingImports", None, "warning", True),
+        ("tool.pyright.reportMissingImports", None, "information", True),
+        ("tool.pyright.reportMissingImports", None, True, False),
+        ("tool.pyright.strictListInference", None, False, True),
+        ("tool.pyright.typeCheckingMode", None, "off", True),
+        ("tool.pyright.typeCheckingMode", None, "basic", True),
+        ("tool.pyright.typeCheckingMode", None, "standard", True),
+        ("tool.pyright.typeCheckingMode", None, "strict", False),
     ],
 )
 def test_a_strictness_change_counts_as_loosening_unless_it_clearly_tightens(

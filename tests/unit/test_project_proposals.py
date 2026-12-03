@@ -16,12 +16,11 @@ from fake_model import Label, LabellingModel, label
 
 from computer_history.classify import API_KEY_ACCOUNT, API_KEY_SERVICES, ModelRequest
 from computer_history.classify import add_new_work_types as add_work_types
-from computer_history.classify.labels import MAX_DESCRIPTION_LENGTH
+from computer_history.classify.labels import MAX_DESCRIPTION_LENGTH, MIN_CONFIDENCE
 from computer_history.classify.prompt import HANDLE_PREFIX
 from computer_history.classify.proposals import (
     MAX_NAME_LENGTH,
     MAX_PROPOSALS_PER_RUN,
-    MIN_CONFIDENCE,
 )
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
@@ -226,8 +225,6 @@ def test_a_name_matching_a_merged_project_labels_its_survivor_and_an_archived_on
 @pytest.mark.parametrize(
     "name",
     [
-        "",
-        "   ",
         "Wedding: invites",
         "line\nbreak",
         "<b>bold</b>",
@@ -236,7 +233,7 @@ def test_a_name_matching_a_merged_project_labels_its_survivor_and_an_archived_on
         "none",
         "---",
     ],
-    ids=["empty", "spaces", "colon", "newline", "markup", "49-chars", "new", "none", "no-letters"],
+    ids=["colon", "newline", "markup", "49-chars", "new", "none", "no-letters"],
 )
 def test_a_name_breaking_the_rules_leaves_the_window_unassigned_and_is_logged_without_its_text(
     classify: Classify,

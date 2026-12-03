@@ -14,11 +14,8 @@ from store_answers import stored_gaps
 from computer_history.sources.activitywatch import AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE
 from computer_history.sources.capture_spool import (
     MOMENT_KINDS,
-    PAUSED_KIND,
-    RESUMED_KIND,
-    SCREENSHOT_KIND,
-    SLEPT_KIND,
     WINDOW_TEXT_SOURCE,
+    RecordKind,
     capture_coverage,
     parse_record,
 )
@@ -244,7 +241,7 @@ def test_on_a_messy_day_capture_coverage_explains_the_exclusion_and_the_pause(
 ) -> None:
     dataset = build_dataset(MESSY_DAY, tmp_path / "messy")
     gaps, records, _ = stored_gaps(dataset)
-    explained = [gap for gap in dataset.manifest.explained if gap.kind != SLEPT_KIND]
+    explained = [gap for gap in dataset.manifest.explained if gap.kind != RecordKind.SLEPT]
     by_kind = {gap.kind: gap for gap in explained}
 
     assert sorted(by_kind) == ["excluded", "paused"] and len(explained) == 2
@@ -252,7 +249,9 @@ def test_on_a_messy_day_capture_coverage_explains_the_exclusion_and_the_pause(
         span = (gap.start, gap.end)
         assert not any(_overlaps((g.start, g.end), span) for g in gaps[WINDOW_TEXT_SOURCE])
     pause, exclusion = by_kind["paused"], by_kind["excluded"]
-    assert [(r.at, r.kind) for r in records if r.kind in (PAUSED_KIND, RESUMED_KIND)] == [
+    assert [
+        (r.at, r.kind) for r in records if r.kind in (RecordKind.PAUSED, RecordKind.RESUMED)
+    ] == [
         (pause.start, "paused"),
         (pause.end, "resumed"),
     ]
@@ -274,7 +273,7 @@ def test_on_a_messy_day_each_sleep_is_explained_from_its_slept_to_its_woke_recor
     dataset = build_dataset(MESSY_DAY, tmp_path / "messy")
     gaps, records, afk = stored_gaps(dataset)
     timeline = dataset.timeline
-    sleeps = [(g.start, g.end) for g in dataset.manifest.explained if g.kind == SLEPT_KIND]
+    sleeps = [(g.start, g.end) for g in dataset.manifest.explained if g.kind == RecordKind.SLEPT]
     unjudged = capture_coverage(
         records,
         active=[(s.start, s.end) for s in afk if not s.afk],
@@ -386,7 +385,7 @@ def _records(timeline: Timeline) -> list[tuple[datetime, str | None, str, str | 
         (record.captured_at, record.fields["trigger"], record.kind, record.fields["app_name"])
         for file in rendered.files
         for record in map(parse_record, file.lines)
-        if record.kind != SCREENSHOT_KIND
+        if record.kind != RecordKind.SCREENSHOT
     ]
 
 

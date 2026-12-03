@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from computer_history.sources.capture_spool import SCREENSHOT_KIND, InvalidRecord, parse_record
+from computer_history.sources.capture_spool import InvalidRecord, RecordKind, parse_record
 
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "spool" / "records.jsonl"
 FIXTURE_LINES = FIXTURE.read_text(encoding="utf-8").splitlines()
@@ -47,7 +47,7 @@ SCREENSHOT_KEYS = {
 def fixture_records(kind: str | None = None) -> list[dict]:
     records = [json.loads(line) for line in FIXTURE_LINES]
     if kind is None:
-        return [r for r in records if r["kind"] != SCREENSHOT_KIND]
+        return [r for r in records if r["kind"] != RecordKind.SCREENSHOT]
     return [r for r in records if r["kind"] == kind]
 
 
@@ -68,7 +68,7 @@ def test_every_capture_agent_line_parses_with_the_documented_keys() -> None:
 
 
 def test_every_screenshot_line_has_the_documented_keys_and_every_status() -> None:
-    records = fixture_records(SCREENSHOT_KIND)
+    records = fixture_records(RecordKind.SCREENSHOT)
     for record in records:
         assert set(record) == SCREENSHOT_KEYS
     assert sorted(r["status"] for r in records) == sorted(
@@ -77,7 +77,7 @@ def test_every_screenshot_line_has_the_documented_keys_and_every_status() -> Non
 
 
 def test_only_kept_and_duplicate_screenshots_carry_an_image_and_text() -> None:
-    for record in fixture_records(SCREENSHOT_KIND):
+    for record in fixture_records(RecordKind.SCREENSHOT):
         with_image = record["status"] in ("kept", "duplicate")
         for key in ("image_path", "perceptual_hash", "text", "text_sha256", "full_text_bytes"):
             assert (record[key] is not None) == with_image, (record["status"], key)
@@ -95,12 +95,12 @@ def test_every_fixture_line_is_a_record_the_backend_reads() -> None:
         "resumed",
         "slept",
         "woke",
-        SCREENSHOT_KIND,
+        RecordKind.SCREENSHOT,
     }
 
 
 def screenshot_line(**fields: object) -> str:
-    data = fixture_records(SCREENSHOT_KIND)[1] | fields
+    data = fixture_records(RecordKind.SCREENSHOT)[1] | fields
     return json.dumps(data, sort_keys=True, ensure_ascii=False)
 
 
@@ -121,7 +121,7 @@ def test_a_screenshot_record_failing_validation_says_why_and_names_its_kind(
 ) -> None:
     with pytest.raises(InvalidRecord, match=problem) as raised:
         parse_record(line)
-    assert raised.value.kind == SCREENSHOT_KIND
+    assert raised.value.kind == RecordKind.SCREENSHOT
 
 
 def test_a_line_naming_no_known_kind_is_invalid_without_a_kind() -> None:
@@ -132,7 +132,7 @@ def test_a_line_naming_no_known_kind_is_invalid_without_a_kind() -> None:
 
 
 def screenshot_with(status: str, **fields: object) -> str:
-    data = next(r for r in fixture_records(SCREENSHOT_KIND) if r["status"] == status) | fields
+    data = next(r for r in fixture_records(RecordKind.SCREENSHOT) if r["status"] == status) | fields
     return json.dumps({k: v for k, v in data.items() if v is not ...}, sort_keys=True)
 
 
@@ -158,15 +158,15 @@ def screenshot_with(status: str, **fields: object) -> str:
 def test_a_screenshot_record_breaking_its_status_rules_is_invalid(line: str, problem: str) -> None:
     with pytest.raises(InvalidRecord, match=problem) as raised:
         parse_record(line)
-    assert raised.value.kind == SCREENSHOT_KIND
+    assert raised.value.kind == RecordKind.SCREENSHOT
 
 
 @pytest.mark.parametrize(
     ("fields", "kind"),
     [
-        ({"version": 2}, SCREENSHOT_KIND),
-        ({"id": "NOT-A-UUID"}, SCREENSHOT_KIND),
-        ({"captured_at": "yesterday"}, SCREENSHOT_KIND),
+        ({"version": 2}, RecordKind.SCREENSHOT),
+        ({"id": "NOT-A-UUID"}, RecordKind.SCREENSHOT),
+        ({"captured_at": "yesterday"}, RecordKind.SCREENSHOT),
         ({"kind": "capture", "version": 2}, "capture"),
         ({"kind": "capture", "id": 7}, "capture"),
         ({"kind": "snapshot"}, None),

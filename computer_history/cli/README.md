@@ -780,6 +780,7 @@ Waiting for the startup gate after the start or wake at 2026-11-18 03:55, so no 
 The model may propose a project (GLOSSARY: Proposal). The run prints how
 many it stored as `proposed` and how many it refused, whose windows stay
 Unassigned; the log names refused proposals by window, never by their text.
+A `new` with no name at confidence 0.5 or above is a bad label, and its window is failed.
 Real output (fake model) of a run whose fourth new name was refused:
 
 ```
@@ -789,6 +790,26 @@ Classified 13 windows from 2026-11-17 10:00 to 2026-11-17 11:05 (run 1): 7 label
   2 model calls, 40000 input and 600 output tokens, $0.0008
   7 blocks rebuilt
   3 projects proposed, 1 proposal refused, left Unassigned
+```
+
+A window the model doesn't label is recorded `failed` and retried by later runs, as
+[window attempt](../../GLOSSARY.md) describes; no guessed label is written:
+
+```
+$ computer-history classify --once
+Profile dev (branch 285-retries-failed-windows at 1a2b3c4)
+Classified 2 windows from 2026-11-17 10:00 to 2026-11-17 10:10 (run 1): 1 labelled, 1 failed
+  4 model calls, 80000 input and 1200 output tokens, $0.0016
+  1 block rebuilt
+```
+
+When every call for a batch times out, OpenRouter is taken to be down: the run ends and
+spends no window's attempt:
+
+```
+$ computer-history classify --once
+Profile dev (branch 285-retries-failed-windows at 1a2b3c4)
+classify failed: a model call failed (ModelTimeout); 0 of 2 windows decided, the rest left for the next run
 ```
 
 Without an API key it refuses:

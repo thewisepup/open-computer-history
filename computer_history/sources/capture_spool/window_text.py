@@ -6,13 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import NamedTuple
 
-from computer_history.sources.capture_spool.record import (
-    CAPTURE_KIND,
-    EXCLUDED_KIND,
-    SLEPT_KIND,
-    WINDOW_TEXT_SOURCE,
-    WOKE_KIND,
-)
+from computer_history.sources.capture_spool.record import WINDOW_TEXT_SOURCE, RecordKind
 from computer_history.store import latest_payload_value, payload_values
 from computer_history.text import clean_text
 
@@ -23,7 +17,7 @@ FLAG_PATHS = ("$.text_cut_off", "$.timed_out")
 
 class StoredRecord(NamedTuple):
     at: datetime
-    kind: str | None
+    kind: RecordKind | None
     cut_off: bool = False
     timed_out: bool = False
     app: str | None = None
@@ -45,7 +39,7 @@ def stored_records(conn: sqlite3.Connection, start: datetime, end: datetime) -> 
     return [
         StoredRecord(
             row.started_at,
-            kind if isinstance(kind, str) else None,
+            RecordKind.parse(kind),
             bool(cut),
             bool(out),
             clean_text(app),
@@ -56,13 +50,13 @@ def stored_records(conn: sqlite3.Connection, start: datetime, end: datetime) -> 
 
 
 def newest_stored(
-    conn: sqlite3.Connection, *, until: datetime, kind: str | None = None
-) -> tuple[datetime, str | None] | None:
+    conn: sqlite3.Connection, *, until: datetime, kind: RecordKind | None = None
+) -> tuple[datetime, RecordKind | None] | None:
     found = latest_payload_value(conn, WINDOW_TEXT_SOURCE, KIND_PATH, until=until, matching=kind)
     if found is None:
         return None
     at, value = found
-    return at, value if isinstance(value, str) else None
+    return at, RecordKind.parse(value)
 
 
 def day_counts(records: Iterable[StoredRecord], since: datetime) -> DayCounts:
@@ -70,13 +64,13 @@ def day_counts(records: Iterable[StoredRecord], since: datetime) -> DayCounts:
     for record in records:
         if record.at < since:
             continue
-        if record.kind == EXCLUDED_KIND:
+        if record.kind is RecordKind.EXCLUDED:
             excluded += 1
-        elif record.kind == SLEPT_KIND:
+        elif record.kind is RecordKind.SLEPT:
             slept += 1
-        elif record.kind == WOKE_KIND:
+        elif record.kind is RecordKind.WOKE:
             woke += 1
-        elif record.kind == CAPTURE_KIND:
+        elif record.kind is RecordKind.CAPTURE:
             captures += 1
             cut_off += record.cut_off
             timed_out += record.timed_out

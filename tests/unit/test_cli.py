@@ -21,7 +21,7 @@ from computer_history.cli import ingest as cli_ingest
 from computer_history.cli import status as cli_status
 from computer_history.sources import CycleSummary, FailureKind, IngestOutcome, StreamFailure
 from computer_history.sources.activitywatch import AFK_SOURCE, WINDOW_SOURCE, AWError
-from computer_history.sources.capture_spool import RECORD_KINDS, SPOOL_VERSION
+from computer_history.sources.capture_spool import SPOOL_VERSION
 from computer_history.store import (
     DB_ENV_VAR,
     Observation,
@@ -529,5 +529,5 @@ def test_spool_reads_still_answers_the_older_installs_that_ask_every_version_the
     assert exited.value.code == 0
     assert json.loads(capsys.readouterr().out) == {
         "spool_version": SPOOL_VERSION,
-        "kinds": list(RECORD_KINDS),
+        "kinds": ["capture", "excluded", "paused", "resumed", "slept", "woke", "screenshot"],
     }

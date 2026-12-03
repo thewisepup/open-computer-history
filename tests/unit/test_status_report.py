@@ -16,9 +16,9 @@ from spool_records import spool_line
 from computer_history.sources import HealthFile, IngestHealth
 from computer_history.sources.activitywatch import AWError
 from computer_history.sources.capture_spool import (
-    CAPTURE_KIND,
     SPOOL_ENV_VAR,
     WINDOW_TEXT_SOURCE,
+    RecordKind,
     agent_config_path,
 )
 from computer_history.stable import stable_layout
@@ -121,7 +121,7 @@ def test_just_after_the_laptop_opens_from_twenty_minutes_closed_you_were_away(db
     woke.add(window, 59.9, 6, {"app": "Editor", "title": "w"})
     woke.add(afk, 0, 40 * 60, {"status": "not-afk"})
     woke.add(afk, 59.9, 6, {"status": "not-afk"})
-    write_record(db.parent / "spool", CAPTURE_KIND, at(40))
+    write_record(db.parent / "spool", RecordKind.CAPTURE, at(40))
     last_cycle(db, at(40))
     watching(db, since=at(-60), ran_at=at(40))
 
@@ -146,7 +146,7 @@ def test_without_a_running_watchdog_the_recent_past_counts_as_watched(db: Path, 
     if saved == "stopped":
         watching(db, since=at(-60), ran_at=at(50), unreachable_since=at(-30))
     last_cycle(db, at(40))
-    write_record(db.parent / "spool", CAPTURE_KIND, at(30))
+    write_record(db.parent / "spool", RecordKind.CAPTURE, at(30))
     aw = watchers()
     aw.events[f"aw-watcher-window_{HOST}"][0]["duration"] = 40 * 60
 
@@ -206,7 +206,7 @@ def test_the_configured_threshold_decides_when_the_backend_is_silent(db: Path) -
 
 
 def test_a_capture_agent_silent_while_you_were_active_is_a_problem(db: Path) -> None:
-    write_record(db.parent / "spool", CAPTURE_KIND, at(30))
+    write_record(db.parent / "spool", RecordKind.CAPTURE, at(30))
     watching(db, since=at(-60), ran_at=at(59))
 
     capture = report(db, watchers()).assessment.capture_agent

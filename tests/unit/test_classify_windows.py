@@ -19,12 +19,24 @@ from classify_history import (
 )
 from cli_output import PinNow, RunCli
 from fake_host import FakeHost
-from fake_model import FakeModel, LabellingModel, batch_windows, label, timed_out
+from fake_model import (
+    FakeModel,
+    LabellingModel,
+    batch_windows,
+    label,
+    labels_reply,
+    timed_out,
+)
 from spool_records import spool_line
 
 from computer_history.classify import ModelClient, SourceHealth, read_settings
 from computer_history.classify.awake import awake_for
-from computer_history.classify.run import ClassifyFailed, FailedAfterStart, classify_once
+from computer_history.classify.run import (
+    BATCH_ATTEMPTS,
+    ClassifyFailed,
+    FailedAfterStart,
+    classify_once,
+)
 from computer_history.classify.startup import STARTUP_GRACE, GateWait
 from computer_history.classify.windows import STALLED_AFTER, STARTUP_WAIT, observe_windows
 from computer_history.cli import app as cli_app
@@ -38,6 +50,7 @@ from computer_history.sources.capture_spool import (
     WOKE_KIND,
 )
 from computer_history.store import WindowOutcome, blocks_between, window_record
+from computer_history.store.ledger import MAX_WINDOW_ATTEMPTS
 from computer_history.watchdog import Check, Finding, Reason, Verdict, WatchdogFile, WatchdogState
 
 ACTIVITYWATCH = tuple(sorted((AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE)))
@@ -434,9 +447,10 @@ def test_a_window_taken_again_keeps_its_label_until_the_new_one_is_written(
     late_data_run(classify, conn, db_path, recent)
     pin_now(NOW + timedelta(minutes=10))
 
-    code, _, _ = classify(FakeModel(timed_out()))
+    code, _, err = classify(FakeModel(*[timed_out() for _ in range(BATCH_ATTEMPTS + 1)]))
 
     assert code == 1
+    assert "a model call failed (ModelTimeout)" in err
     assert outcomes(conn, recent) == {
         0: WindowOutcome.LABELLED,
         5: WindowOutcome.LABELLED,
@@ -447,6 +461,42 @@ def test_a_window_taken_again_keeps_its_label_until_the_new_one_is_written(
     }
     assert missing(conn, recent, 10) == ACTIVITYWATCH
     assert blocks(conn, recent) == [(0, 15, PROJECT)]
+
+
+def test_a_failed_redo_keeps_the_old_row_and_stops_after_the_last_attempt(
+    classify: Classify, conn: sqlite3.Connection, db_path: Path, pin_now: PinNow, recent: History
+) -> None:
+    late_data_run(classify, conn, db_path, recent)
+    before = {m: outcomes(conn, recent)[m] for m in (10, 15)}
+    pin_now(NOW + timedelta(minutes=10))
+    bad = labels_reply(label(recent.key(10), summary=""), label(recent.key(15), summary=""))
+
+    for attempt in range(2, MAX_WINDOW_ATTEMPTS + 1):
+        model = FakeModel(bad)
+        assert classify(model)[0] == 0
+        assert [batch_windows(request) for request in model.requests] == [
+            [recent.key(10), recent.key(15)]
+        ]
+        assert {m: outcomes(conn, recent)[m] for m in (10, 15)} == before
+        assert attempts(conn, recent, (10, 15)) == [attempt, attempt]
+    model = FakeModel()
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    assert model.requests == []
+    assert missing(conn, recent, 10) == ACTIVITYWATCH
+    assert blocks(conn, recent) == [(0, 15, PROJECT)]
+
+
+def attempts(conn: sqlite3.Connection, history: History, at: tuple[float, ...]) -> list[int]:
+    return [
+        conn.execute(
+            "SELECT attempts FROM classification_windows WHERE window_start = ?",
+            (history.at(minute).strftime("%Y-%m-%dT%H:%M:%S.000000Z"),),
+        ).fetchone()[0]
+        for minute in at
+    ]
 
 
 def test_the_newest_day_runs_first_and_each_day_oldest_first(
@@ -709,11 +759,13 @@ def test_a_failed_call_in_the_first_minutes_after_a_wake_raises_its_own_failure(
     recent.ingested = NOW
     recent.settle(20)
 
+    model = FakeModel(*[timed_out() for _ in range(BATCH_ATTEMPTS + 1)])
+
     with pytest.raises(ClassifyFailed) as failed:
         settings = read_settings(spool / "missing-config.json")
         classify_once(
             conn,
-            FakeModel(timed_out()),
+            model,
             FakeHost(),
             now=NOW,
             health=SourceHealth(spool),

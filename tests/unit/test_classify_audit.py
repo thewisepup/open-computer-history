@@ -10,7 +10,14 @@ import pytest
 from classify_history import History
 from cli_output import PinNow, RunCli
 from fake_host import FakeHost
-from fake_model import FakeModel, LabellingModel, label, labels_reply, timed_out
+from fake_model import (
+    FakeModel,
+    LabellingModel,
+    label,
+    labels_reply,
+    rate_limited,
+    timed_out,
+)
 
 from computer_history.classify import (
     API_KEY_ACCOUNT,
@@ -132,25 +139,30 @@ def test_each_call_writes_one_row_with_its_exact_prompt_reply_and_cost(
     }
 
 
-def test_a_rejected_reply_and_a_failed_call_each_keep_their_row_and_error(
+def test_every_attempt_keeps_its_row_with_its_errors(
     cli: Cli, conn: sqlite3.Connection, morning: History
 ) -> None:
     morning.active(0, 5)
     morning.settle(5)
     morning.active(120, 125)
     morning.settle(125)
+    model = FakeModel(labels_reply(label(morning.key(0), summary="")), timed_out(), rate_limited())
 
-    code, _, _ = cli("classify", "--once", model=FakeModel(labels_reply(), timed_out()))
+    code, _, _ = cli("classify", "--once", model=model)
 
     assert code == 1
-    rejected, failed = call_rows(conn)
+    rejected, timed, failed = call_rows(conn)
     assert (rejected["reply"], rejected["validation_errors"]) == (
-        '{"labels": []}',
-        '["missing-window"]',
+        json.dumps({"labels": [label(morning.key(0), summary="")]}),
+        '["empty-summary: 2026-11-17T18:00:00Z"]',
     )
+    assert (timed["reply"], timed["input_tokens"], timed["cost"]) == (None, None, None)
+    assert json.loads(str(timed["validation_errors"])) == [
+        "ModelTimeout: OpenRouter did not answer within 120s"
+    ]
     assert (failed["reply"], failed["input_tokens"], failed["cost"]) == (None, None, None)
     assert json.loads(str(failed["validation_errors"])) == [
-        "ModelTimeout: OpenRouter did not answer within 120s"
+        "ModelRateLimited: OpenRouter is rate-limiting calls: Rate limit exceeded"
     ]
 
 
@@ -322,17 +334,18 @@ def test_runs_lists_recent_runs_with_outcome_cost_and_error_counts(
     morning.active(0, 5)
     morning.afk(5, 10, afk=True)
     morning.settle(10)
-    assert cli("classify", "--once", model=FakeModel(labels_reply()))[0] == 0
+    empty_summary = labels_reply(label(morning.key(0), summary=""))
+    assert cli("classify", "--once", model=FakeModel(empty_summary))[0] == 0
     morning.active(120, 125)
     morning.settle(125)
-    assert cli("classify", "--once", model=FakeModel(timed_out()))[0] == 1
+    assert cli("classify", "--once", model=FakeModel(rate_limited()))[0] == 1
 
     code, out, err = cli("classify", "runs")
 
     assert code == 0, err
     assert out[1:] == [
         "Recent classification runs, newest first:",
-        "  run 2  2026-11-18 04:00  failed (ModelTimeout)  22 windows (22 unobserved)  1 call,"
+        "  run 2  2026-11-18 04:00  failed (ModelRateLimited)  22 windows (22 unobserved)  1 call,"
         " 1 failed  $0.0004",
         "  run 1  2026-11-18 04:00  completed  2 windows (1 afk, 1 failed)  1 call, 1 failed"
         "  $0.0004",
@@ -401,7 +414,7 @@ def test_classification_log_lines_carry_ids_and_never_captured_or_reply_text(
     assert {r["msg"] for r in classify_records} == {
         "model call answered",
         "window labelled",
-        "model reply rejected",
+        "window rejected",
         "classification run finished",
     }
     assert all(r["classification_run"] == 1 for r in classify_records)
@@ -415,5 +428,6 @@ def test_classification_log_lines_carry_ids_and_never_captured_or_reply_text(
     assert {(r["msg"], r["call"]) for r in per_call} == {
         ("model call answered", 1),
         ("window labelled", 1),
-        ("model reply rejected", 2),
+        ("model call answered", 2),
+        ("window rejected", 2),
     }

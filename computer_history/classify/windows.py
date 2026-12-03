@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -8,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from enum import Enum
 from pathlib import Path
 from typing import TypeVar
+from urllib.parse import urlsplit
 
 from computer_history.classify.awake import awake_for
 from computer_history.sources.activitywatch import (
@@ -19,7 +21,9 @@ from computer_history.sources.activitywatch import (
 )
 from computer_history.sources.capture_spool import (
     CAPTURE_TOLERANCE,
+    SCREENSHOT_SOURCE,
     SPOOL_STREAMS,
+    WINDOW_TEXT_SOURCE,
     SpoolError,
     spool_backlog,
 )
@@ -39,8 +43,20 @@ STARTUP_WAIT = timedelta(minutes=30)
 HORIZON = timedelta(days=14)
 SETTLED_STREAMS = (WINDOW_SOURCE, AFK_SOURCE, WEB_SOURCE)
 MAX_TITLES_PER_APP = 8
-MAX_DOMAINS_PER_APP = 8
+MAX_URLS_PER_APP = 8
+MAX_PATH_SEGMENTS = 4
+MAX_SEGMENT_CHARS = 40
+MIN_TOKEN_CHARS = 16
+MIN_DIGITLESS_TOKEN_CHARS = 20
+TOKEN_UPPER_SHARE = (0.25, 0.75)
 UNNAMED_APP = "(no name)"
+ELIDED = "…"
+REDACTED_SEGMENT = "[id]"
+WEB_SCHEMES = frozenset({"http", "https"})
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_RUN = re.compile(rf"[A-Za-z0-9_-]{{{MIN_TOKEN_CHARS},}}")
+_ALNUM_RUN = re.compile(rf"[A-Za-z0-9]{{{MIN_TOKEN_CHARS},}}")
+_HEX_RUN = re.compile(r"[0-9A-Fa-f-]+")
 
 Interval = tuple[datetime, datetime]
 Timed = TypeVar("Timed")
@@ -48,13 +64,13 @@ Timed = TypeVar("Timed")
 
 @dataclass(frozen=True)
 class AppTime:
-    """One app's attended time in a classification window, with its titles and domains ranked by
-    time."""
+    """One app's attended time in a classification window, with its titles and URLs (domain and
+    path) ranked by time."""
 
     app: str
     seconds: float
     titles: tuple[tuple[str, float], ...]
-    domains: tuple[tuple[str, float], ...]
+    urls: tuple[tuple[str, float], ...]
 
 
 @dataclass(frozen=True)
@@ -67,6 +83,31 @@ class WindowActivity:
     unobserved_seconds: float
     apps: tuple[AppTime, ...]
     outcome: WindowOutcome | None
+    afk_spans: tuple[Interval, ...]
+
+
+class TextKind(Enum):
+    WINDOW = "window"
+    RECOGNIZED = "recognized"
+
+
+@dataclass(frozen=True)
+class CapturedText:
+    """Text captured from an app the window attended, at an instant outside AFK time."""
+
+    at: datetime
+    app: str
+    kind: TextKind
+    text: str
+
+
+@dataclass(frozen=True)
+class BatchCaptures:
+    """The text captured in a batch's windows, and how many captures were left out because their
+    app was not in front."""
+
+    by_window: Mapping[datetime, Sequence[CapturedText]]
+    unmatched: int
 
 
 @dataclass(frozen=True)
@@ -253,7 +294,77 @@ def _activity(
         outcome = WindowOutcome.AFK
     elif not apps:
         outcome = WindowOutcome.EMPTY
-    return WindowActivity(start, attended, away, unobserved, apps, outcome)
+    return WindowActivity(start, attended, away, unobserved, apps, outcome, tuple(afk))
+
+
+def captured_text(conn: sqlite3.Connection, activities: Sequence[WindowActivity]) -> BatchCaptures:
+    """The window text and recognized text captured in each window, oldest first, keeping text
+    from apps the window attended and dropping text captured while AFK."""
+    if not activities:
+        return BatchCaptures({}, 0)
+    by_start = {activity.start: activity for activity in activities}
+    start, end = min(by_start), max(by_start) + CLASSIFICATION_WINDOW
+    kinds = {WINDOW_TEXT_SOURCE: TextKind.WINDOW, SCREENSHOT_SOURCE: TextKind.RECOGNIZED}
+    found: dict[datetime, list[CapturedText]] = defaultdict(list)
+    unmatched = 0
+    for signal in signals_between(conn, tuple(kinds), start, end):
+        activity = by_start.get(grid_floor(signal.started_at))
+        if activity is None or not signal.text or not signal.app:
+            continue
+        if any(a <= signal.started_at < b for a, b in activity.afk_spans):
+            continue
+        named = signal.app.casefold()
+        app = next((a.app for a in activity.apps if a.app.casefold() == named), None)
+        if app is None:
+            unmatched += 1
+            continue
+        found[activity.start].append(
+            CapturedText(signal.started_at, app, kinds[signal.source], signal.text)
+        )
+    return BatchCaptures(found, unmatched)
+
+
+def _short_url(url: str | None, domain: str | None) -> str | None:
+    """A web page's address as its site and path, with no query or fragment, segments that look
+    like tokens or ids redacted and a long path collapsed."""
+    if not url:
+        return domain
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return domain
+    if parts.scheme.lower() not in WEB_SCHEMES or not host:
+        return None
+    segments = [_short_segment(s) for s in parts.path.split("/") if s]
+    if len(segments) > MAX_PATH_SEGMENTS:
+        segments = [*segments[: MAX_PATH_SEGMENTS - 2], ELIDED, segments[-1]]
+    site = f"{host}:{port}" if port is not None and host in LOOPBACK_HOSTS else host
+    return site + ("/" + "/".join(segments) if segments else "")
+
+
+def _short_segment(segment: str) -> str:
+    if _token_like(segment):
+        return REDACTED_SEGMENT
+    return segment if len(segment) <= MAX_SEGMENT_CHARS else segment[:MAX_SEGMENT_CHARS] + ELIDED
+
+
+def _token_like(segment: str) -> bool:
+    for run in _RUN.findall(segment):
+        mixed_case = any(c.isupper() for c in run) and any(c.islower() for c in run)
+        if any(c.isdigit() for c in run):
+            if mixed_case or _HEX_RUN.fullmatch(run) or _ALNUM_RUN.search(run):
+                return True
+        elif len(run) >= MIN_DIGITLESS_TOKEN_CHARS and _random_case(run):
+            return True
+    return False
+
+
+def _random_case(run: str) -> bool:
+    letters = [c for c in run if c.isalpha()]
+    share = sum(c.isupper() for c in letters) / len(letters)
+    low, high = TOKEN_UPPER_SHARE
+    return low <= share <= high
 
 
 def _capture_focus(captures: Sequence[SignalSpan], focused: Sequence[Interval]) -> list[SignalSpan]:
@@ -289,21 +400,24 @@ def _app_times(
         if signal.title and attended:
             titles[app][signal.title] += _seconds(attended)
             titled.append((app, signal.title, attended))
-    domains: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    urls: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for signal in signals:
-        if signal.source != WEB_SOURCE or not signal.domain or not signal.title:
+        if signal.source != WEB_SOURCE or not signal.title:
+            continue
+        shown = _short_url(signal.url, signal.domain)
+        if not shown:
             continue
         tab = _clip([(signal.started_at, signal.ended_at)], start, end)
         for app, title, attended in titled:
             overlap = _seconds(_intersect(tab, attended)) if signal.title in title else 0
             if overlap:
-                domains[app][signal.domain] += overlap
+                urls[app][shown] += overlap
     apps = [
         AppTime(
             app,
             _seconds(_union(intervals)),
             _ranked(titles[app], MAX_TITLES_PER_APP),
-            _ranked(domains[app], MAX_DOMAINS_PER_APP),
+            _ranked(urls[app], MAX_URLS_PER_APP),
         )
         for app, intervals in focus.items()
     ]

@@ -101,7 +101,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def spool_reads_answer() -> str:
     """The --spool-reads JSON line, whose keys older stable versions parse."""
-    return json.dumps({"spool_version": SPOOL_VERSION, "kinds": list(RECORD_KINDS)})
+    return json.dumps(
+        {"spool_version": SPOOL_VERSION, "kinds": [kind.value for kind in RECORD_KINDS]}
+    )
 
 
 class PrintSpoolReads(argparse.Action):

@@ -117,12 +117,16 @@ def labels_reply(*labels: Label, cost: float = DEFAULT_COST) -> ModelReply:
 
 class LabellingModel(ModelClient):
     """Answers every call by labelling each window it asks about with the answer function's
-    label."""
+    label, at the given cost per call."""
 
-    def __init__(self, answer: Callable[[str], Label] = label) -> None:
+    def __init__(
+        self, answer: Callable[[str], Label] = label, *, cost: float = DEFAULT_COST
+    ) -> None:
         self.answer = answer
+        self.cost = cost
         self.requests: list[ModelRequest] = []
 
     def complete(self, request: ModelRequest) -> ModelReply:
         self.requests.append(request)
-        return labels_reply(*(self.answer(window) for window in batch_windows(request)))
+        labels = (self.answer(window) for window in batch_windows(request))
+        return labels_reply(*labels, cost=self.cost)

@@ -8,7 +8,18 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, TypeAlias
 
-from computer_history.classify import API_KEY_SERVICES, WorkTypeNudge, api_key_set, work_type_nudge
+from computer_history.classify import (
+    API_KEY_SERVICES,
+    Capped,
+    Spend,
+    SpendCap,
+    WorkTypeNudge,
+    api_key_set,
+    current_cap,
+    read_settings,
+    spend,
+    work_type_nudge,
+)
 from computer_history.host import Host, HostError
 from computer_history.sources import (
     CaptureHealth,
@@ -129,11 +140,16 @@ class ApiKeyState(Enum):
 @dataclass(frozen=True)
 class ClassificationDetails:
     """Whether this profile's Keychain entry holds the OpenRouter API key classification needs,
-    and how many work types are active (None when the store can't be read), with the nudge."""
+    what classification spent against its spend cap, what was wrong in its config, and how
+    many work types are active (None when the store can't be read), with the nudge."""
 
     keychain_service: str
     api_key: ApiKeyState
+    cap: SpendCap
+    spend: Spend | None = None
+    capped: Capped | None = None
     api_key_error: str | None = None
+    config_problems: tuple[str, ...] = ()
     work_types: int | None = None
     nudge: WorkTypeNudge | None = None
 
@@ -192,7 +208,7 @@ def status_report(
     return StatusReport(
         assessment=assessment,
         store=details,
-        classification=_classification(host, profile, conn, now),
+        classification=_classification(host, profile, conn, agent_config_path(db_path), now),
         backups=backups,
         backups_overdue=backups.overdue(now),
         install=_install(layout),
@@ -203,19 +219,30 @@ def status_report(
 
 
 def _classification(
-    host: Host, profile: Profile, conn: sqlite3.Connection | None, now: datetime
+    host: Host, profile: Profile, conn: sqlite3.Connection | None, config: Path, now: datetime
 ) -> ClassificationDetails:
     service = API_KEY_SERVICES[profile]
+    settings = read_settings(config)
     try:
         key = ApiKeyState.SET if api_key_set(host, profile) else ApiKeyState.UNSET
         error = None
     except HostError as exc:
         key, error = ApiKeyState.UNREADABLE, str(exc)
     if conn is None:
-        return ClassificationDetails(service, key, error)
+        return ClassificationDetails(
+            service, key, settings.cap, api_key_error=error, config_problems=settings.problems
+        )
     active = len(active_work_types(conn))
     return ClassificationDetails(
-        service, key, error, active, work_type_nudge(conn, active, now=now)
+        service,
+        key,
+        settings.cap,
+        spend(conn, now),
+        current_cap(conn, settings.cap, now),
+        error,
+        settings.problems,
+        active,
+        work_type_nudge(conn, active, now=now),
     )
 
 

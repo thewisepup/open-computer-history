@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from collections.abc import Callable, Mapping
 from datetime import datetime
 
@@ -15,13 +16,16 @@ from computer_history.classify import (
     inspect_window,
     prompt_messages,
     prune_expired_calls,
+    read_settings,
     recent_run_audits,
     require_api_key,
     window_key,
 )
 from computer_history.cli import formatting
 from computer_history.cli.db import db_path_after_command, opened_store
+from computer_history.logs import fields
 from computer_history.sources import resolve_spool_path
+from computer_history.sources.capture_spool import agent_config_path
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
     Purpose,
@@ -41,6 +45,8 @@ from computer_history.watchdog import (
 )
 
 DEFAULT_RUNS_SHOWN = 20
+
+log = logging.getLogger(__name__)
 
 
 def classify_arguments(sub: argparse.ArgumentParser) -> None:
@@ -104,6 +110,9 @@ def cmd_classify(args: argparse.Namespace) -> int:
 
 def cmd_classify_once(args: argparse.Namespace) -> int:
     now = formatting.utc_now()
+    settings = read_settings(agent_config_path(args.database))
+    for problem in settings.problems:
+        log.warning("classifier config problem", extra=fields(error=problem))
     watchdog, _ = WatchdogFile.beside(args.database).read()
     problems = _problems(watchdog, now)
     agent = problems.get(Check.CAPTURE_AGENT)
@@ -116,9 +125,19 @@ def cmd_classify_once(args: argparse.Namespace) -> int:
     with opened_store(args.database, Purpose.WRITE_EXISTING) as conn:
         prune_expired_calls(conn, now)
         client = OpenRouterClient(require_api_key(args.host, args.profile))
-        report = classify_once(conn, client, now=now, health=health)
+        report = classify_once(
+            conn,
+            client,
+            args.host,
+            now=now,
+            health=health,
+            horizon=settings.horizon,
+            cap=settings.cap,
+        )
     for line in report_lines(report):
         print(line)
+    for problem in settings.problems:
+        print(f"  config problem: {problem}")
     return 0
 
 
@@ -159,7 +178,10 @@ def report_lines(report: RunReport | StartupGate | None) -> list[str]:
         return gate_lines(report)
     span = f"{formatting.when(report.start)} to {formatting.when(report.end)}"
     if report.run_id is None:
-        return [f"Nothing to classify: every settled window from {span} is decided."]
+        return [
+            f"Nothing to classify: every settled window from {span} is decided.",
+            *_capped_lines(report),
+        ]
     windows = report.windows.total()
     lines = [
         f"Classified {windows} {formatting.plural('window', windows)} from {span}"
@@ -178,6 +200,7 @@ def report_lines(report: RunReport | StartupGate | None) -> list[str]:
         f" {report.input_tokens} input and {report.output_tokens} output tokens,"
         f" ${report.cost:.4f}",
         f"  {report.blocks} {formatting.plural('block', report.blocks)} rebuilt",
+        *_capped_lines(report),
     ]
     proposals: list[str] = []
     if report.proposed:
@@ -192,6 +215,19 @@ def report_lines(report: RunReport | StartupGate | None) -> list[str]:
     if proposals:
         lines.append(f"  {', '.join(proposals)}")
     return lines
+
+
+def _capped_lines(report: RunReport) -> list[str]:
+    if report.capped is None:
+        return []
+    line = (
+        f"  capped: the {report.capped.limit.value} spend cap is reached until"
+        f" {formatting.when(report.capped.until)}"
+    )
+    left = report.windows[WindowOutcome.CAPPED]
+    if left:
+        line += f"; {left} {formatting.plural('window', left)} left for then"
+    return [line]
 
 
 def gate_lines(gate: StartupGate) -> list[str]:

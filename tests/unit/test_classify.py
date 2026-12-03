@@ -337,8 +337,33 @@ ASKED_AGAIN_IDS = ["malformed", "no-labels", "extra-window", "timeout"]
             lambda h: [label(h.key(0), PROJECT), label(h.key(5), confidence=1.5)],
             {0: WindowOutcome.LABELLED, 5: WindowOutcome.FAILED},
         ),
+        (
+            lambda h: [
+                {**label(h.key(0), "new"), "new_project": {"name": " ", "description": "x"}},
+                label(h.key(5), PROJECT),
+            ],
+            {0: WindowOutcome.FAILED, 5: WindowOutcome.LABELLED},
+        ),
+        (
+            lambda h: [
+                {
+                    **label(h.key(0), "new", summary=""),
+                    "new_project": {"name": "Side Quest", "description": "x"},
+                },
+                label(h.key(5), PROJECT),
+            ],
+            {0: WindowOutcome.FAILED, 5: WindowOutcome.LABELLED},
+        ),
     ],
-    ids=["unlisted-project", "missing-window", "duplicated-window", "empty-summary", "confidence"],
+    ids=[
+        "unlisted-project",
+        "missing-window",
+        "duplicated-window",
+        "empty-summary",
+        "confidence",
+        "new-without-a-name",
+        "proposal-in-a-failed-window",
+    ],
 )
 def test_a_bad_window_in_a_valid_reply_fails_alone_and_gets_no_label(
     classify: Classify,
@@ -360,6 +385,7 @@ def test_a_bad_window_in_a_valid_reply_fails_alone_and_gets_no_label(
     [good] = [minute for minute, outcome in expected.items() if outcome is WindowOutcome.LABELLED]
     assert [label is None for label in labels(conn, morning)] == [good != 0, good != 5]
     assert stored_blocks(conn, morning) == [(good, good + 5, PROJECT)]
+    assert [name for (name,) in conn.execute("SELECT name FROM projects")] == [PROJECT]
     assert out[1].endswith(": 1 labelled, 1 failed")
 
 

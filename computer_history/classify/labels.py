@@ -10,10 +10,12 @@ from typing import cast
 from computer_history.text import clean_text, strip_invisible
 
 NO_PROJECT = "none"
+NEW_PROJECT = "new"
 NO_WORK_TYPE = "none"
 MAX_TAGS = 8
 MAX_TAG_LENGTH = 32
 MAX_SUMMARY_LENGTH = 120
+MAX_DESCRIPTION_LENGTH = 100
 
 
 class Rejection(Enum):
@@ -27,6 +29,7 @@ class Rejection(Enum):
     UNLISTED_PROJECT = "unlisted-project"
     BAD_CONFIDENCE = "bad-confidence"
     EMPTY_SUMMARY = "empty-summary"
+    EMPTY_PROJECT_NAME = "empty-project-name"
 
 
 class InvalidReply(Exception):
@@ -38,24 +41,40 @@ class InvalidReply(Exception):
 
 
 @dataclass(frozen=True)
+class Proposal:
+    """A new project the model named, its name as the model wrote it."""
+
+    name: str
+    description: str | None
+
+
+@dataclass(frozen=True)
 class ParsedLabel:
-    """One window's validated answer, its project and work type by name and None for none."""
+    """One window's validated answer, its project and work type by name and None for none, and
+    the project it proposed in place of a listed one."""
 
     project: str | None
     work_type: str | None
     confidence: float
     summary: str
     tags: tuple[str, ...]
+    proposal: Proposal | None = None
 
 
 def reply_schema(
     windows: Sequence[str], projects: Sequence[str], work_types: Sequence[str]
 ) -> dict[str, object]:
-    """The strict JSON schema of a reply: one label per window, its project and work type from the
-    lists, the work type left out when there are none."""
+    """The strict JSON schema of a reply: one label per window, its project from the list or a
+    new one it names, its work type from the list, left out when there are none."""
     properties: dict[str, object] = {
         "window": {"type": "string", "enum": list(windows)},
-        "project": {"type": "string", "enum": [*projects, NO_PROJECT]},
+        "project": {"type": "string", "enum": [*projects, NEW_PROJECT, NO_PROJECT]},
+        "new_project": {
+            "type": ["object", "null"],
+            "properties": {"name": {"type": "string"}, "description": {"type": "string"}},
+            "required": ["name", "description"],
+            "additionalProperties": False,
+        },
         "confidence": {"type": "number"},
         "summary": {"type": "string"},
         "tags": {"type": "array", "items": {"type": "string"}},
@@ -121,7 +140,7 @@ def _label(
     label: Mapping[str, object], projects: Sequence[str], work_types: Sequence[str]
 ) -> ParsedLabel | Rejection:
     project = label.get("project")
-    if not isinstance(project, str) or project not in (*projects, NO_PROJECT):
+    if not isinstance(project, str) or project not in (*projects, NEW_PROJECT, NO_PROJECT):
         return Rejection.UNLISTED_PROJECT
     confidence = label.get("confidence")
     if (
@@ -137,14 +156,28 @@ def _label(
     tags = _tags(label.get("tags"))
     if tags is None:
         return Rejection.WRONG_SHAPE
+    proposal = _proposal(label.get("new_project")) if project == NEW_PROJECT else None
+    if proposal is not None and not proposal.name.strip():
+        return Rejection.EMPTY_PROJECT_NAME
     work_type = label.get("work_type")
     return ParsedLabel(
-        None if project == NO_PROJECT else project,
+        None if project in (NEW_PROJECT, NO_PROJECT) else project,
         work_type if isinstance(work_type, str) and work_type in work_types else None,
         float(confidence),
         summary,
         tags,
+        proposal,
     )
+
+
+def _proposal(value: object) -> Proposal:
+    """The new project as the model gave it, an empty name when it gave none."""
+    given: Mapping[str, object] = (
+        cast(Mapping[str, object], value) if isinstance(value, dict) else {}
+    )
+    name = given.get("name")
+    description = _line(given.get("description"), MAX_DESCRIPTION_LENGTH)
+    return Proposal(name if isinstance(name, str) else "", description or None)
 
 
 def _tags(value: object) -> tuple[str, ...] | None:

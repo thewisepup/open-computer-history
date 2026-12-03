@@ -12,12 +12,17 @@ the day's blocks read back.
       |               the 14-day horizon), the windows still to do, and what each holds:
       |               attended, AFK and unobserved time, apps ranked by attended time
       +-- digest.py   one window as text: its coverage header and apps with titles and domains
-      +-- prompt.py   one call's request: the rules, the project and work-type lists (each
-      |               type's line from work_types.py), the digests
+      +-- prompt.py   one call's request: the rules, the confirmed projects and work types
+      |               (each type's line from work_types.py), then fenced under a tag new
+      |               for every call, the proposed projects and the digests
       +-- labels.py   the reply's strict schema, and its validation into window labels:
       |               malformed when cut off, not JSON, the wrong shape or naming a window
       |               outside the batch; otherwise a window missing, repeated or breaking
       |               the rules fails alone, and an unknown work type becomes none
+      +-- proposals.py  each label's project: none below confidence 0.5, a listed one, or
+      |               a "new" name checked against the name rules and resolved on its
+      |               match key (through merges, archived ones too), else stored as a
+      |               proposed project while the run has made fewer than 3
       +-- client.py   ModelClient (the Protocol): a request (messages, a strict JSON
       |               schema, an output-token cap) -> the reply's text with the tokens
       |               and cost OpenRouter reported (also carried by a failed call that

@@ -233,7 +233,6 @@ def classify_range(
         text_budget=text_budget,
         just_started=False,
         left="the rest still to do, for classify-backfill again",
-        bootstrap=None,
     )
 
 
@@ -257,10 +256,10 @@ def _run(
     text_budget: int,
     just_started: bool,
     left: str,
-    bootstrap: BootstrapRelabel | None,
+    bootstrap: BootstrapRelabel | None = None,
 ) -> RunReport:
     """Record a run deciding each list of windows in turn, newest day first, each day oldest
-    first."""
+    first, then the bootstrap re-label's windows under what the cap leaves."""
     span = report.span
     report.run_id = start_run(
         conn,

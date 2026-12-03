@@ -16,16 +16,25 @@ from computer_history.classify import (
     API_KEY_ACCOUNT,
     API_KEY_SERVICES,
     CALL_RETENTION,
+    MODEL,
+    ModelCallFailed,
     ModelClient,
+    ModelReply,
+    ModelRequest,
     prompt_messages,
 )
 from computer_history.classify.client import wire_messages
+from computer_history.classify.digest import DIGEST_VERSION
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
 from computer_history.store import (
     ClassificationCall,
     Profile,
     ProjectStatus,
+    RunStatus,
+    RunTotals,
+    WindowOutcome,
+    finish_run,
     insert_call,
     start_run,
 )
@@ -54,12 +63,15 @@ def cli(
     local_zone(ZONE)
     pin_now(NOW)
 
-    def go(*argv: str, model: ModelClient | None = None) -> tuple[int, list[str], str]:
+    def go(
+        *argv: str, model: ModelClient | None = None, keyed: bool = True
+    ) -> tuple[int, list[str], str]:
         if model is not None:
             monkeypatch.setattr(cli_classify, "OpenRouterClient", lambda key: model)
         flags = [arg for arg in argv if arg.startswith("--log-level")]
         rest = [arg for arg in argv if arg not in flags]
-        host = FakeHost(keychain={(API_KEY_SERVICES[Profile.DEV], API_KEY_ACCOUNT): KEY})
+        keychain = {(API_KEY_SERVICES[Profile.DEV], API_KEY_ACCOUNT): KEY} if keyed else {}
+        host = FakeHost(keychain=keychain)
         return run(cli_app.CODE_LOCATION, *flags, *rest, "--db-path", str(db_path), host=host)
 
     return go
@@ -114,8 +126,8 @@ def test_each_call_writes_one_row_with_its_exact_prompt_reply_and_cost(
         "output_tokens": 300,
         "cost": 0.0004,
         "latency_ms": row["latency_ms"],
-        "model": "openai/gpt-oss-120b",
-        "digest_version": 2,
+        "model": MODEL,
+        "digest_version": DIGEST_VERSION,
         "created_at": "2026-11-18T12:00:00.000000Z",
     }
 
@@ -142,25 +154,44 @@ def test_a_rejected_reply_and_a_failed_call_each_keep_their_row_and_error(
     ]
 
 
-def test_a_run_prunes_calls_older_than_thirty_days(
-    cli: Cli, conn: sqlite3.Connection, morning: History
-) -> None:
-    old_run = start_run(
+def old_run(conn: sqlite3.Connection, *, labelled: int = 0, afk: int = 0) -> int:
+    """A run 40 days before NOW, finished with the windows given."""
+    run_id = start_run(
         conn,
         started_at=NOW - timedelta(days=40),
         range_start=MORNING,
         range_end=MORNING,
-        model="m",
-        digest_version=1,
-        text_budget=2000,
+        model=MODEL,
+        digest_version=DIGEST_VERSION,
     )
-    for age in (CALL_RETENTION + timedelta(minutes=1), CALL_RETENTION - timedelta(minutes=1)):
+    windows = {WindowOutcome.LABELLED: labelled, WindowOutcome.AFK: afk}
+    finish_run(
+        conn,
+        run_id,
+        finished_at=NOW - timedelta(days=40),
+        status=RunStatus.COMPLETED,
+        totals=RunTotals(windows, 0, 0, 0.0),
+    )
+    return run_id
+
+
+def add_calls_aged(conn: sqlite3.Connection, run_id: int, *ages: timedelta) -> None:
+    for age in ages:
         insert_call(
             conn,
             ClassificationCall(
-                old_run, (MORNING,), "[]", None, (), None, None, None, 0, "m", 1, NOW - age
+                run_id, (MORNING,), "[]", None, (), None, None, None, 0, MODEL, 1, NOW - age
             ),
         )
+
+
+KEPT_AND_EXPIRED = (CALL_RETENTION + timedelta(minutes=1), CALL_RETENTION - timedelta(minutes=1))
+
+
+def test_a_run_prunes_calls_older_than_thirty_days(
+    cli: Cli, conn: sqlite3.Connection, morning: History
+) -> None:
+    add_calls_aged(conn, old_run(conn, labelled=1), *KEPT_AND_EXPIRED)
     morning.active(0, 5)
     morning.settle(5)
 
@@ -171,6 +202,48 @@ def test_a_run_prunes_calls_older_than_thirty_days(
         "2026-10-19T12:01:00.000000Z",
         "2026-11-18T12:00:00.000000Z",
     ]
+
+
+@pytest.mark.parametrize(
+    ("keyed", "settled", "exit_code"),
+    [(False, True, 1), (True, False, 0)],
+    ids=["no-api-key", "nothing-settled"],
+)
+def test_classify_prunes_expired_calls_even_when_it_classifies_nothing(
+    cli: Cli,
+    conn: sqlite3.Connection,
+    morning: History,
+    keyed: bool,
+    settled: bool,
+    exit_code: int,
+) -> None:
+    add_calls_aged(conn, old_run(conn, labelled=1), *KEPT_AND_EXPIRED)
+    if settled:
+        morning.active(0, 5)
+        morning.settle(5)
+
+    code, _, err = cli("classify", "--once", model=FakeModel(), keyed=keyed)
+
+    assert code == exit_code, err
+    assert [row["created_at"] for row in call_rows(conn)] == ["2026-10-19T12:01:00.000000Z"]
+
+
+class BrokenModel(ModelClient):
+    def complete(self, request: ModelRequest) -> ModelReply:
+        raise RuntimeError(f"stalled reading {SECRET_TITLE}")
+
+
+def test_a_call_ended_by_any_other_error_keeps_its_row_with_only_the_error_type(
+    cli: Cli, conn: sqlite3.Connection, morning: History
+) -> None:
+    morning.active(0, 5)
+    morning.settle(5)
+
+    code, _, _ = cli("classify", "--once", model=BrokenModel())
+
+    assert code == 1
+    [row] = call_rows(conn)
+    assert (row["reply"], row["validation_errors"]) == (None, '["RuntimeError"]')
 
 
 def test_inspect_shows_the_ledger_row_run_call_reply_and_errors_without_the_prompt(
@@ -193,8 +266,8 @@ def test_inspect_shows_the_ledger_row_run_call_reply_and_errors_without_the_prom
         f"  {PROJECT}, confidence 0.90",
         f"  summary: {REPLY_SUMMARY}",
         "  tags: sqlite",
-        "Run 1: completed, started 2026-11-18 04:00, openai/gpt-oss-120b, digest v2",
-        "  2 windows from 2026-11-17 10:00 to 2026-11-17 10:10: 2 labelled",
+        f"Run 1: completed, started 2026-11-18 04:00, {MODEL}, digest v{DIGEST_VERSION}",
+        "  2 windows (2 labelled) from 2026-11-17 10:00 to 2026-11-17 10:10",
         "  20000 input and 300 output tokens, $0.0004",
         "Call 1 (run 1) at 2026-11-18 04:00: 2 windows, 0.0s,"
         " 20000 input and 300 output tokens, $0.0004",
@@ -267,6 +340,21 @@ def test_runs_lists_recent_runs_with_outcome_cost_and_error_counts(
     assert cli("classify", "runs", "--limit", "1")[1][1:] == out[1:3]
 
 
+def test_runs_says_calls_pruned_only_for_an_old_run_that_made_calls(
+    cli: Cli, conn: sqlite3.Connection
+) -> None:
+    old_run(conn, afk=3)
+    old_run(conn, labelled=2)
+
+    code, out, err = cli("classify", "runs")
+
+    assert code == 0, err
+    assert out[2:] == [
+        "  run 2  2026-10-09 05:00  completed  2 windows (2 labelled)  calls pruned  $0.0000",
+        "  run 1  2026-10-09 05:00  completed  3 windows (3 afk)  0 calls, 0 failed  $0.0000",
+    ]
+
+
 def test_runs_with_no_runs_says_so(cli: Cli, conn: sqlite3.Connection) -> None:
     assert cli("classify", "runs")[1][1:] == ["No classification runs yet."]
 
@@ -289,7 +377,8 @@ def test_classification_log_lines_carry_ids_and_never_captured_or_reply_text(
     morning.tab(0, 10, SECRET_URL, SECRET_TITLE)
     morning.settle(10)
     morning.active(120, 125, "Microsoft Excel", SECRET_TITLE)
-    morning.settle(125)
+    morning.active(240, 245, "Microsoft Excel", SECRET_TITLE)
+    morning.settle(245)
     good = labels_reply(
         label(morning.key(0), PROJECT, summary=REPLY_SUMMARY, tags=["jordan-salary"]),
         label(morning.key(5), PROJECT, summary=REPLY_SUMMARY),
@@ -297,11 +386,12 @@ def test_classification_log_lines_carry_ids_and_never_captured_or_reply_text(
     rejected = labels_reply(
         label(morning.key(120), "Jordan's secret project", summary=REPLY_SUMMARY)
     )
-    model = FakeModel(good, rejected)
+    failed = ModelCallFailed(f"OpenRouter answered 400: cannot read {SECRET_TITLE} at {SECRET_URL}")
+    model = FakeModel(good, rejected, failed)
 
     code, _, err = cli("--log-level=DEBUG", "classify", "--once", model=model)
 
-    assert code == 0, err
+    assert code == 1, err
     lines = [line for path in log_dir.iterdir() for line in path.read_text().splitlines()]
     forbidden = (SECRET_TITLE, "bank.example.com", "4417", REPLY_SUMMARY, "jordan", "Jordan")
     leaked = [line for line in lines for text in forbidden if text in line]
@@ -315,6 +405,12 @@ def test_classification_log_lines_carry_ids_and_never_captured_or_reply_text(
         "classification run finished",
     }
     assert all(r["classification_run"] == 1 for r in classify_records)
+    [summary] = [r for r in classify_records if r["msg"] == "classification run finished"]
+    assert (summary["outcome"], summary["error"], summary["calls"]) == (
+        "failed",
+        "ModelCallFailed",
+        3,
+    )
     per_call = [r for r in classify_records if r["msg"] != "classification run finished"]
     assert {(r["msg"], r["call"]) for r in per_call} == {
         ("model call answered", 1),

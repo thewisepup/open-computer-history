@@ -8,7 +8,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from computer_history.classify.audit import CALL_RETENTION, stored_prompt
+from computer_history.classify.audit import stored_prompt
 from computer_history.classify.client import MODEL, ModelCallFailed, ModelClient, Usage
 from computer_history.classify.digest import DIGEST_VERSION, window_key
 from computer_history.classify.labels import NO_PROJECT, NO_WORK_TYPE, InvalidReply, parse_labels
@@ -39,7 +39,6 @@ from computer_history.store import (
     insert_call,
     ledger_rows,
     listed_projects,
-    prune_calls,
     record_windows,
     start_run,
 )
@@ -72,7 +71,6 @@ class RunReport:
     output_tokens: int = 0
     cost: float = 0.0
     blocks: int = 0
-    pruned_calls: int = 0
 
     def add_usage(self, usage: Usage | None) -> None:
         if usage is not None:
@@ -121,7 +119,6 @@ def classify_once(
     status, error = RunStatus.FAILED, None
     with unit(log, "classification run finished", failed=(ClassifyFailed,)) as summary:
         try:
-            report.pruned_calls = prune_calls(conn, now - CALL_RETENTION)
             for day in _local_days(pending):
                 _classify_day(conn, client, report, day, now, text_budget)
             status = RunStatus.COMPLETED
@@ -191,12 +188,20 @@ def _label_batch(
         text_budget=text_budget,
         hint=_previous_label(conn, batch[0].start, listed, types),
     )
-    audit = _CallAudit(conn, report, batch, stored_prompt(request), now)
+    if report.run_id is None:
+        raise RuntimeError("a model call outside a run")
+    audit = _CallAudit(conn, report.run_id, batch, stored_prompt(request), now)
     report.calls += 1
     try:
         reply = client.complete(request)
-    except ModelCallFailed as exc:
-        audit.write(None, exc.usage, type(exc).__name__, str(exc))
+    except Exception as exc:
+        failed = exc if isinstance(exc, ModelCallFailed) else None
+        audit.write(
+            None,
+            None if failed is None else failed.usage,
+            type(exc).__name__,
+            "" if failed is None else str(failed),
+        )
         raise
     report.add_usage(reply.usage)
     keys = [window_key(activity.start) for activity in batch]
@@ -260,19 +265,18 @@ def _previous_label(
 
 
 class _CallAudit:
-    """Writes one model call's row and its log record, naming the run and the call."""
+    """Writes one model call's row and, unless the call failed, its log record naming the run
+    and the call."""
 
     def __init__(
         self,
         conn: sqlite3.Connection,
-        report: RunReport,
+        run_id: int,
         batch: Sequence[WindowActivity],
         prompt: str,
         now: datetime,
     ) -> None:
-        if report.run_id is None:
-            raise RuntimeError("a model call outside a run")
-        self._conn, self._run_id, self._now = conn, report.run_id, now
+        self._conn, self._run_id, self._now = conn, run_id, now
         self._starts = tuple(activity.start for activity in batch)
         self._prompt = prompt
         self._began = time.monotonic()
@@ -316,11 +320,8 @@ class _CallAudit:
             }
         if error is None:
             log.debug("model call answered", extra=fields(**record))
-            return call_id
-        record["error"] = error
-        if reply is None:
-            log.warning("model call failed", extra=fields(**record))
-        else:
+        elif reply is not None:
+            record["error"] = error
             log.warning("model reply rejected", extra=fields(**record))
         return call_id
 
@@ -369,7 +370,6 @@ def _run_summary(report: RunReport, error: str | None) -> Fields:
         "failed": report.windows[WindowOutcome.FAILED],
         "blocks": report.blocks,
         "calls": report.calls,
-        "pruned_calls": report.pruned_calls,
         "input_tokens": report.input_tokens,
         "output_tokens": report.output_tokens,
         "cost_usd": report.cost,

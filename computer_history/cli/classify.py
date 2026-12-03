@@ -5,7 +5,6 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 
 from computer_history.classify import (
-    STARTUP_WAIT,
     OpenRouterClient,
     RunAudit,
     RunReport,
@@ -196,20 +195,13 @@ def report_lines(report: RunReport | StartupGate | None) -> list[str]:
 
 
 def gate_lines(gate: StartupGate) -> list[str]:
-    since = (
-        "the wake still in the spool"
-        if gate.since is None
-        else f"the start or wake at {formatting.when(gate.since)}"
-    )
-    lines = [f"Waiting for the startup gate after {since}, so no model call:"]
-    if gate.spool:
-        lines.append("  the spool backlog is not stored yet")
-    if gate.activitywatch and gate.since is not None:
-        lines.append(
-            "  ActivityWatch has not answered since; classifying without it from"
-            f" {formatting.when(gate.since + STARTUP_WAIT)}"
-        )
-    return lines
+    since = gate.since
+    after = "a wake" if since is None else f"the start or wake at {formatting.when(since)}"
+    return [
+        f"Waiting for the startup gate after {after}, so no model call before"
+        f" {formatting.when(gate.ends_by)} at the latest:",
+        *(f"  {wait.value}" for wait in sorted(gate.waits, key=lambda wait: wait.name)),
+    ]
 
 
 def inspect_lines(audit: WindowAudit, *, show_prompt: bool) -> list[str]:

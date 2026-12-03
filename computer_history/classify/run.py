@@ -14,7 +14,12 @@ from computer_history.classify.digest import DIGEST_VERSION, window_key
 from computer_history.classify.labels import InvalidReply, parse_labels
 from computer_history.classify.prompt import build_request, project_choices
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN, Attribution, attribute
-from computer_history.classify.startup import FIRST_MINUTES, StartupGate, startup_gate
+from computer_history.classify.startup import (
+    STARTUP_GRACE,
+    GateWait,
+    StartupGate,
+    startup_gate,
+)
 from computer_history.classify.windows import (
     SettledSpan,
     SourceHealth,
@@ -113,7 +118,13 @@ def classify_once(
         )
     gate = startup_gate(conn, now, health)
     if gate.waiting:
-        log.info("classification waiting for the startup gate", extra=fields(unmet=gate.unmet))
+        log.info(
+            "classification waiting for the startup gate",
+            extra=fields(
+                waits_for_spool=GateWait.SPOOL in gate.waits,
+                waits_for_activitywatch=GateWait.ACTIVITYWATCH in gate.waits,
+            ),
+        )
         return gate
     span = settled_range(conn, now, health, gate.since)
     if span is None:
@@ -161,10 +172,9 @@ def classify_once(
                 f" {len(fresh) + len(late)} windows decided, the rest left for the next run"
             )
             if gate.just_started(now):
-                minutes = FIRST_MINUTES.seconds // 60
+                minutes = STARTUP_GRACE.seconds // 60
                 raise FailedAfterStart(
-                    f"{message}; within {minutes} minutes of a start or wake, so not counted"
-                    " as a failed run"
+                    f"{message} (in the first {minutes} minutes after a start or wake)"
                 )
             raise ClassifyFailed(message)
     return report

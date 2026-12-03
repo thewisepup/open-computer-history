@@ -9,18 +9,18 @@ the day's blocks read back.
       |          labelled in batches of up to six, each call's row written to the call
       |          audit, each batch's ledger rows and rebuilt blocks written in one
       |          transaction; log records name the run and the call, never their text;
-      |          a failed call in the first minutes after a start or wake is not
-      |          counted as a failed run
-      +-- startup.py  the startup gate: after the newest start or wake (a stored woke
-      |               record or the running watchdog's start), wait while records from
-      |               before it or the wake's own are in the spool, and while ActivityWatch
-      |               has not answered since, for 30 minutes at most
+      |          a failed call in the first minutes after a start or wake raises its
+      |          own failure
+      +-- startup.py  the startup gate: for half an hour at most after the newest start
+      |               or wake, wait while records from before it or the wake's own are in
+      |               the spool, and until ActivityWatch has answered since
+      +-- awake.py    how long the Mac was awake between two instants, from slept and
+      |               woke records
       +-- windows.py  the settled span on the 5-minute grid (each working ActivityWatch
       |               stream's settled-until, finished spool files waiting, the 14-day
-      |               horizon) and its missing streams (streams stalled 2 hours, or 30
-      |               minutes when silent since a start or wake, clocks never running
-      |               across it; a dead capture agent, records still in the spool), the
-      |               windows still to do, and what each holds: attended, AFK and
+      |               horizon) and its missing streams (stalled streams, a dead capture
+      |               agent, records still in the spool; stall clocks count awake time),
+      |               the windows still to do, and what each holds: attended, AFK and
       |               unobserved time (captures standing in where there is no AFK
       |               verdict or window focus), apps ranked by attended time
       +-- digest.py   one window as text: its coverage header and apps with titles and domains
@@ -103,7 +103,7 @@ from computer_history.classify.digest import window_key
 from computer_history.classify.run import RunReport, classify_once
 from computer_history.classify.startup import StartupGate
 from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_timeline
-from computer_history.classify.windows import STARTUP_WAIT, SourceHealth
+from computer_history.classify.windows import SourceHealth
 from computer_history.classify.work_types import (
     MAX_PROMPT_LINE_LENGTH,
     WorkTypeNudge,
@@ -121,7 +121,6 @@ __all__ = [
     "NO_API_KEY",
     "OPENROUTER_URL",
     "PROVIDER_ROUTING",
-    "STARTUP_WAIT",
     "ApiKeyNotStored",
     "DayTimeline",
     "HttpAnswer",

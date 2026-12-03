@@ -13,6 +13,7 @@ from enum import Enum
 from computer_history.store.timefmt import to_utc, utc_iso
 
 CLASSIFICATION_WINDOW = timedelta(minutes=5)
+MAX_WINDOW_ATTEMPTS = 3
 
 
 def grid_floor(at: datetime) -> datetime:
@@ -77,6 +78,17 @@ INSERT INTO classification_windows
   (window_start, run_id, outcome, missing_sources, attempts, project_id, work_type_id, confidence,
    summary, tags)
 VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+ON CONFLICT (window_start) DO UPDATE SET
+  run_id = excluded.run_id,
+  outcome = excluded.outcome,
+  missing_sources = excluded.missing_sources,
+  attempts = classification_windows.attempts + 1,
+  project_id = excluded.project_id,
+  work_type_id = excluded.work_type_id,
+  confidence = excluded.confidence,
+  summary = excluded.summary,
+  tags = excluded.tags
+WHERE classification_windows.outcome = 'failed'
 """
 
 
@@ -138,11 +150,13 @@ def finish_run(
 def decided_window_starts(
     conn: sqlite3.Connection, start: datetime, end: datetime
 ) -> set[datetime]:
-    """The starts of the classification windows in the span that already have a ledger row."""
+    """The starts of the classification windows in the span whose ledger row needs no more work:
+    every row but a failed one with attempts left."""
     rows = conn.execute(
         "SELECT window_start FROM classification_windows"
-        " WHERE window_start >= ? AND window_start < ?",
-        (utc_iso(start), utc_iso(end)),
+        " WHERE window_start >= ? AND window_start < ?"
+        " AND NOT (outcome = ? AND attempts < ?)",
+        (utc_iso(start), utc_iso(end), WindowOutcome.FAILED.value, MAX_WINDOW_ATTEMPTS),
     )
     return {to_utc(row[0]) for row in rows}
 
@@ -156,10 +170,16 @@ def labelled_time_since(conn: sqlite3.Connection, since: datetime) -> timedelta:
     return CLASSIFICATION_WINDOW * count
 
 
-def insert_windows(conn: sqlite3.Connection, run_id: int, windows: Iterable[DecidedWindow]) -> None:
-    conn.executemany(
-        _INSERT_WINDOW,
-        (
+def insert_windows(
+    conn: sqlite3.Connection, run_id: int, windows: Iterable[DecidedWindow]
+) -> list[DecidedWindow]:
+    """Write each window's ledger row unless a row other than a failed one is already there,
+    returning the windows written."""
+    written: list[DecidedWindow] = []
+    for window in windows:
+        label = window.label
+        cursor = conn.execute(
+            _INSERT_WINDOW,
             (
                 utc_iso(window.start),
                 run_id,
@@ -167,19 +187,20 @@ def insert_windows(conn: sqlite3.Connection, run_id: int, windows: Iterable[Deci
                 _missing_text(window.missing_streams),
                 *(
                     (None,) * 5
-                    if window.label is None
+                    if label is None
                     else (
-                        window.label.project_id,
-                        window.label.work_type_id,
-                        window.label.confidence,
-                        window.label.summary,
-                        json.dumps(list(window.label.tags)),
+                        label.project_id,
+                        label.work_type_id,
+                        label.confidence,
+                        label.summary,
+                        json.dumps(list(label.tags)),
                     )
                 ),
-            )
-            for window in windows
-        ),
-    )
+            ),
+        )
+        if cursor.rowcount:
+            written.append(window)
+    return written
 
 
 def _missing_text(streams: tuple[str, ...]) -> str | None:
@@ -200,14 +221,25 @@ AND EXISTS (
       '+{int(CLASSIFICATION_WINDOW.total_seconds())} seconds') || '.000000Z'
     AND (o.ended_at > w.window_start OR o.started_at = w.window_start)
     AND o.ingested_at > r.started_at)
+AND w.attempts < {MAX_WINDOW_ATTEMPTS}
 ORDER BY w.window_start
 """
 
 
 def late_windows(conn: sqlite3.Connection, start: datetime, end: datetime) -> list[datetime]:
-    """The windows in the span that late data has reached, oldest first."""
+    """The windows in the span that late data has reached and with attempts left, oldest
+    first."""
     rows = conn.execute(_LATE_WINDOWS, (utc_iso(start), utc_iso(end)))
     return [to_utc(row[0]) for row in rows]
+
+
+def add_attempts(conn: sqlite3.Connection, starts: Iterable[datetime]) -> None:
+    """Count one more attempt on each window's row, keeping its outcome and label."""
+    conn.executemany(
+        "UPDATE classification_windows SET attempts = attempts + 1"
+        " WHERE window_start = ? AND outcome != ?",
+        ((utc_iso(start), WindowOutcome.FAILED.value) for start in starts),
+    )
 
 
 def delete_windows(conn: sqlite3.Connection, starts: Iterable[datetime]) -> None:

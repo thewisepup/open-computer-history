@@ -271,8 +271,12 @@ The model's validated answer for one classification window: project, work type, 
 _Avoid_: Prediction, result, classification
 
 **Classified frontier**:
-How far classification has got, kept as a ledger with one row per classification window: its outcome (labelled, AFK, empty, unobserved, failed or capped), its missing streams, and its window label. A window with no row is still to do; redoing time means deleting its rows.
+How far classification has got, kept as a ledger with one row per classification window: its outcome (labelled, AFK, empty, unobserved, failed or capped), its missing streams, and its window label. A window with no row is still to do, and so is a failed one with window attempts left; redoing time means deleting its rows.
 _Avoid_: Watermark, cursor, progress (that word is ingest's)
+
+**Window attempt**:
+One run's try at labelling a classification window, counted on its ledger row; a window is retried by later runs until its third. Within a run, a timed-out call or malformed reply is asked again once (a reply cut off at the output cap is not), then each window is asked alone, and a window still without a valid label, or one bad label in a valid reply (a blank `new` name above confidence 0.5 among them), spends the attempt as failed. When every call for a batch times out, the run ends and no attempt is spent, so an outage doesn't fail the backlog. A window taken again for late data whose redo fails keeps its old row and label, with the attempt counted.
+_Avoid_: Retry count, try
 
 **Stalled stream**:
 A stream classification stops waiting for: an ActivityWatch stream whose settled-until hasn't moved for 2 hours while the watchdog says ActivityWatch stopped reporting, or the capture streams when finished spool files have waited 2 hours or the spool can't be read.

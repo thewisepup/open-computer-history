@@ -8,12 +8,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 
-from computer_history.classify.labels import NEW_PROJECT, NO_PROJECT, ParsedLabel
+from computer_history.classify.labels import (
+    MIN_CONFIDENCE,
+    NEW_PROJECT,
+    NO_PROJECT,
+    ParsedLabel,
+)
 from computer_history.classify.work_types import NAME_PUNCTUATION
 from computer_history.store import add_proposed_project, project_for_name
 from computer_history.text import match_key
 
-MIN_CONFIDENCE = 0.5
 MAX_PROPOSALS_PER_RUN = 3
 MAX_NAME_LENGTH = 48
 

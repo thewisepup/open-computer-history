@@ -4,14 +4,21 @@ import logging
 import sqlite3
 import time
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from enum import Enum
 
 from computer_history.classify.audit import stored_prompt
-from computer_history.classify.client import MODEL, ModelCallFailed, ModelClient, Usage
+from computer_history.classify.client import (
+    MODEL,
+    ModelCallFailed,
+    ModelClient,
+    ModelTimeout,
+    Usage,
+)
 from computer_history.classify.digest import DIGEST_VERSION, window_key
-from computer_history.classify.labels import InvalidReply, parse_labels
+from computer_history.classify.labels import InvalidReply, ParsedLabel, Rejection, parse_labels
 from computer_history.classify.prompt import build_request, project_choices
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN, Attribution, attribute
 from computer_history.classify.startup import (
@@ -49,6 +56,7 @@ from computer_history.store import (
 )
 
 MAX_BATCH_WINDOWS = 6
+BATCH_ATTEMPTS = 2
 MAX_BATCH_GAP = timedelta(minutes=30)
 
 log = logging.getLogger(__name__)
@@ -60,7 +68,7 @@ class SignalsOutdated(CommandFailed):
 
 
 class ClassifyFailed(CommandFailed):
-    """A model call brought back no reply, which ended the run."""
+    """A model call failed in a way that ended the run."""
 
 
 class FailedAfterStart(ClassifyFailed):
@@ -130,7 +138,8 @@ def classify_once(
     if span is None:
         return None
     fresh = pending_windows(conn, span.start, span.end)
-    late = late_windows(conn, span.start, span.end)
+    fresh_starts = set(fresh)
+    late = [s for s in late_windows(conn, span.start, span.end) if s not in fresh_starts]
     report = RunReport(span, taken_again=frozenset(late))
     if not fresh and not late:
         return report
@@ -191,7 +200,7 @@ def _classify_day(
     without_call = [DecidedWindow(a.start, a.outcome) for a in activities if a.outcome]
     _record(conn, report, without_call, now)
     for batch in _batches([a for a in activities if a.outcome is None]):
-        _record(conn, report, _label_batch(conn, client, report, batch, now), now)
+        _label_batch(conn, client, report, batch, now)
 
 
 def _label_batch(
@@ -200,72 +209,171 @@ def _label_batch(
     report: RunReport,
     batch: Sequence[WindowActivity],
     now: datetime,
-) -> list[DecidedWindow]:
-    choices, types = project_choices(listed_projects(conn)), active_work_types(conn)
-    projects = {choice: p.id for choice, p in choices.items()}
-    work_types = {w.name: w.id for w in types}
-    request = build_request(batch, choices, types)
-    if report.run_id is None:
-        raise RuntimeError("a model call outside a run")
-    audit = _CallAudit(conn, report.run_id, batch, stored_prompt(request), now)
-    report.calls += 1
+) -> None:
+    """Record the batch's windows, each labelled or failed after the retries the glossary's
+    window attempt describes."""
+    asker = _Asker(conn, client, report, now)
+    for attempt in range(BATCH_ATTEMPTS):
+        answer = asker.ask(batch, retry_left=attempt < BATCH_ATTEMPTS - 1 or len(batch) > 1)
+        if isinstance(answer, list):
+            _record(conn, report, answer, now)
+            return
+        if answer is _Miss.CUT_OFF:
+            break
+    if len(batch) == 1:
+        _record(conn, report, [DecidedWindow(batch[0].start, WindowOutcome.FAILED)], now)
+        return
+    split: list[DecidedWindow] = []
     try:
-        reply = client.complete(request)
-    except Exception as exc:
-        failed = exc if isinstance(exc, ModelCallFailed) else None
-        audit.write(
-            None,
-            None if failed is None else failed.usage,
-            type(exc).__name__,
-            "" if failed is None else str(failed),
-        )
+        for activity in batch:
+            answer = asker.ask([activity], retry_left=False)
+            split += (
+                answer
+                if isinstance(answer, list)
+                else [DecidedWindow(activity.start, WindowOutcome.FAILED)]
+            )
+    except ModelCallFailed:
+        _record(conn, report, split, now)
         raise
-    report.add_usage(reply.usage)
-    keys = [window_key(activity.start) for activity in batch]
-    try:
-        parsed = parse_labels(
-            reply.text,
-            cut_off=reply.cut_off,
-            windows=keys,
-            projects=list(projects),
-            work_types=list(work_types),
+    _record(conn, report, split, now)
+
+
+class _Miss(Enum):
+    TIMED_OUT = "timed-out"
+    MALFORMED = "malformed"
+    CUT_OFF = "cut-off"
+
+
+class _Asker:
+    """One batch's model calls, ending the run when a timeout would spend a window's attempt
+    before any of them answered."""
+
+    def __init__(
+        self, conn: sqlite3.Connection, client: ModelClient, report: RunReport, now: datetime
+    ) -> None:
+        if report.run_id is None:
+            raise RuntimeError("a model call outside a run")
+        self._conn, self._client, self._report, self._now = conn, client, report, now
+        self._run_id = report.run_id
+        self._choices = project_choices(listed_projects(conn))
+        self._work_types = active_work_types(conn)
+        self._answered = False
+
+    def ask(
+        self, windows: Sequence[WindowActivity], *, retry_left: bool
+    ) -> list[DecidedWindow] | _Miss:
+        """The windows decided from one call, or why it decided none."""
+        request = build_request(windows, self._choices, self._work_types)
+        audit = _CallAudit(self._conn, self._run_id, windows, stored_prompt(request), self._now)
+        self._report.calls += 1
+        try:
+            reply = self._client.complete(request)
+        except ModelTimeout as exc:
+            if not retry_left and not self._answered:
+                audit.write(None, exc.usage, type(exc).__name__, str(exc))
+                raise
+            audit.write(
+                None,
+                exc.usage,
+                type(exc).__name__,
+                str(exc),
+                retried=retry_left,
+                fails_windows=not retry_left,
+            )
+            self._report.add_usage(exc.usage)
+            return _Miss.TIMED_OUT
+        except Exception as exc:
+            failed = exc if isinstance(exc, ModelCallFailed) else None
+            audit.write(
+                None,
+                None if failed is None else failed.usage,
+                type(exc).__name__,
+                "" if failed is None else str(failed),
+            )
+            raise
+        self._answered = True
+        self._report.add_usage(reply.usage)
+        projects = {choice: p.id for choice, p in self._choices.items()}
+        work_types = {w.name: w.id for w in self._work_types}
+        keys = [window_key(activity.start) for activity in windows]
+        try:
+            parsed = parse_labels(
+                reply.text,
+                cut_off=reply.cut_off,
+                windows=keys,
+                projects=list(projects),
+                work_types=list(work_types),
+            )
+        except InvalidReply as exc:
+            cut_off = exc.rejection is Rejection.CUT_OFF
+            retried = retry_left and (not cut_off or len(windows) > 1)
+            audit.write(reply.text, reply.usage, exc.rejection.value, retried=retried)
+            return _Miss.CUT_OFF if cut_off else _Miss.MALFORMED
+        rejected = tuple(
+            f"{answer.value}: {key}"
+            for key, answer in parsed.items()
+            if isinstance(answer, Rejection)
         )
-    except InvalidReply as exc:
-        audit.write(reply.text, reply.usage, exc.rejection.value)
-        return [DecidedWindow(activity.start, WindowOutcome.FAILED) for activity in batch]
-    call_id = audit.write(reply.text, reply.usage)
-    decided: list[DecidedWindow] = []
-    for activity, key in zip(batch, keys, strict=True):
-        label = parsed[key]
+        call_id = audit.write(reply.text, reply.usage, rejected=rejected)
+        return [
+            self._decided(call_id, activity.start, key, parsed[key], projects, work_types)
+            for activity, key in zip(windows, keys, strict=True)
+        ]
+
+    def _decided(
+        self,
+        call_id: int,
+        start: datetime,
+        key: str,
+        answer: ParsedLabel | Rejection,
+        projects: Mapping[str, int],
+        work_types: Mapping[str, int],
+    ) -> DecidedWindow:
+        """The window's outcome, a proposal made only for a window that is labelled."""
+        report = self._report
+        if isinstance(answer, Rejection):
+            log.debug(
+                "window rejected",
+                extra=fields(
+                    classification_run=report.run_id,
+                    call=call_id,
+                    window_start=key,
+                    error=answer.value,
+                ),
+            )
+            return DecidedWindow(start, WindowOutcome.FAILED)
         attribution = attribute(
-            conn,
-            label,
+            self._conn,
+            answer,
             projects,
             may_propose=report.proposed < MAX_PROPOSALS_PER_RUN,
-            now=now,
+            now=self._now,
         )
         _count_proposal(report, attribution, call_id, key)
-        window_label = WindowLabel(
+        label = WindowLabel(
             attribution.project_id,
-            None if label.work_type is None else work_types[label.work_type],
-            label.confidence,
-            label.summary,
-            label.tags,
+            None if answer.work_type is None else work_types[answer.work_type],
+            answer.confidence,
+            answer.summary,
+            answer.tags,
         )
-        log.debug(
-            "window labelled",
-            extra=fields(
-                classification_run=report.run_id,
-                call=call_id,
-                window_start=key,
-                model=MODEL,
-                confidence=label.confidence,
-                project_id=window_label.project_id,
-                work_type_id=window_label.work_type_id,
-            ),
-        )
-        decided.append(DecidedWindow(activity.start, WindowOutcome.LABELLED, window_label))
-    return decided
+        _log_labelled(report, call_id, key, label)
+        return DecidedWindow(start, WindowOutcome.LABELLED, label)
+
+
+def _log_labelled(report: RunReport, call_id: int, key: str, label: WindowLabel) -> None:
+    log.debug(
+        "window labelled",
+        extra=fields(
+            classification_run=report.run_id,
+            call=call_id,
+            window_start=key,
+            model=MODEL,
+            confidence=label.confidence,
+            project_id=label.project_id,
+            work_type_id=label.work_type_id,
+        ),
+    )
 
 
 def _count_proposal(report: RunReport, attribution: Attribution, call_id: int, key: str) -> None:
@@ -295,8 +403,8 @@ def _count_proposal(report: RunReport, attribution: Attribution, call_id: int, k
 
 
 class _CallAudit:
-    """Writes one model call's row and, unless the call failed, its log record naming the run
-    and the call."""
+    """Writes one model call's row and, unless the call failed for good, its log record naming
+    the run and the call."""
 
     def __init__(
         self,
@@ -317,7 +425,12 @@ class _CallAudit:
         usage: Usage | None,
         error: str | None = None,
         detail: str = "",
+        *,
+        rejected: Sequence[str] = (),
+        retried: bool = False,
+        fails_windows: bool = False,
     ) -> int:
+        """Record the call with its error, or with the windows its reply left unlabelled."""
         latency_ms = round((time.monotonic() - self._began) * 1000)
         call_id = insert_call(
             self._conn,
@@ -326,7 +439,7 @@ class _CallAudit:
                 self._starts,
                 self._prompt,
                 reply,
-                () if error is None else (f"{error}: {detail}" if detail else error,),
+                tuple(rejected) if error is None else (f"{error}: {detail}" if detail else error,),
                 None if usage is None else usage.prompt_tokens,
                 None if usage is None else usage.completion_tokens,
                 None if usage is None else usage.cost,
@@ -349,10 +462,17 @@ class _CallAudit:
                 "cost_usd": usage.cost,
             }
         if error is None:
+            if rejected:
+                record["rejected"] = len(rejected)
             log.debug("model call answered", extra=fields(**record))
+            return call_id
+        record["error"] = error
+        if retried:
+            log.info("model call asked again", extra=fields(**record))
         elif reply is not None:
-            record["error"] = error
             log.warning("model reply rejected", extra=fields(**record))
+        elif fails_windows:
+            log.warning("model call timed out", extra=fields(**record))
         return call_id
 
 
@@ -365,11 +485,12 @@ def _record(
         replace(window, missing_streams=report.span.missing_streams(window.start))
         for window in windows
     ]
-    report.blocks += record_windows(
-        conn, report.run_id, windows, now=now, replacing=report.taken_again
+    recorded = record_windows(conn, report.run_id, windows, now=now, replacing=report.taken_again)
+    report.blocks += recorded.blocks
+    report.windows.update(window.outcome for window in recorded.written)
+    report.without.update(
+        stream for window in recorded.written for stream in window.missing_streams
     )
-    report.windows.update(window.outcome for window in windows)
-    report.without.update(stream for window in windows for stream in window.missing_streams)
 
 
 def _local_days(starts: Sequence[datetime]) -> Iterator[list[datetime]]:

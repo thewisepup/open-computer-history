@@ -27,8 +27,8 @@ generate.py         the inputs (persona, scenario, tier, heavy, seed) -> one tim
       |             truth and naming a project from the request's list or proposing it
   manifest.py       the true answers, from the timeline and never the database
       |             gaps.py: the stretches each source leaves unobserved, and explained gaps
-      |             classified.py: each window's outcome from what the sources report, the
-      |             answer key's labels and the blocks they make, and the runs
+      |             expected_classification.py: each window's outcome from what the sources
+      |             report, the answer key's labels, the blocks they make, and the runs
       |
   cache.py          built datasets per user, keyed by inputs and code, renamed into place
   devdb.py          a cached dataset copied out for local use, never over the live database

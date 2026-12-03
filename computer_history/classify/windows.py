@@ -247,20 +247,12 @@ def observe_windows(conn: sqlite3.Connection, starts: Sequence[datetime]) -> lis
     if not starts:
         return []
     start, end = min(starts), max(starts) + CLASSIFICATION_WINDOW
-    return window_activities(
-        starts,
-        stored_afk_spans(conn, start, end),
+    afk = _by_window(stored_afk_spans(conn, start, end), lambda span: (span.start, span.end))
+    signals = _by_window(
         signals_between(conn, (WINDOW_SOURCE, WEB_SOURCE, *SPOOL_STREAMS), start, end),
+        lambda span: (span.started_at, span.ended_at),
     )
-
-
-def window_activities(
-    starts: Sequence[datetime], afk_spans: Iterable[AfkSpan], signals: Iterable[SignalSpan]
-) -> list[WindowActivity]:
-    """What each of the classification windows holds, from the AFK spans and signals over them."""
-    afk = _by_window(afk_spans, lambda span: (span.start, span.end))
-    found = _by_window(signals, lambda span: (span.started_at, span.ended_at))
-    return [_activity(window, afk.get(window, []), found.get(window, [])) for window in starts]
+    return [_activity(window, afk.get(window, []), signals.get(window, [])) for window in starts]
 
 
 def _by_window(

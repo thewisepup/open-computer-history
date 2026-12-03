@@ -671,15 +671,12 @@ Dataset persona=developer, scenario=typical, tier=day, seed=1, start=2026-01-05,
 Builds a synthetic dataset through the real backfill and poll, or reuses the
 one in the dataset cache (`reused from the cache`), and copies it into
 `--out`: the database, the manifest of true answers and the rendered source
-files. The build also classifies it: it adds the work types the dataset
-names, then runs `classify --once` the way the hourly job would, through a
-fake model that labels each window from the dataset's answer key (no
-recorded replies exist yet), so the database holds ledger rows, blocks,
-proposed projects and runs. The `messy` scenario ingests in stages so its
-runs meet a stalled ActivityWatch, a spool left unread, and a tiny spend cap;
-`timeline --db-path /tmp/dev/history.db` reads the result. `--persona`, `--scenario`, `--tier` and `--seed` are required; `--start`,
-`--timezone` and `--heavy` (a heavier user, `--heavy 3` for another factor) are
-optional. The same inputs always give the same database contents.
+files. The build also classifies the dataset through a fake model that
+answers each window from the dataset's answer key. `--persona`, `--scenario`,
+`--tier` and `--seed` are required; `--start`, `--timezone` and `--heavy` (a
+heavier user, `--heavy 3` for another factor) are optional. The same inputs
+always give the same observations, signals, window outcomes and blocks; run
+and call timings differ between builds.
 
 It refuses, with exit code 1, to write into a live folder (after resolving
 symlinks and ignoring case), and an `--out` that already holds a file it would

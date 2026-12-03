@@ -78,6 +78,7 @@ def make_dev_database(
             raise OutputNotAFolder(f"{out} is a file, not a folder")
         _refuse_existing(out, _in_the_way(target, KNOWN_NAMES), force)
         dataset = cached_dataset(inputs, cache_root())
+        answered = answered_from_key(dataset.manifest_path)
         names = [*(item.name for item in sorted(dataset.folder.iterdir())), *KNOWN_NAMES]
         refuse_live([target / name for name in names], live, replaced=True)
         in_the_way = _in_the_way(target, names)
@@ -87,18 +88,25 @@ def make_dev_database(
                 shutil.rmtree(path)
             else:
                 path.unlink()
-        copied = copy_dataset(dataset, target)
-        return DevDatabase(dataset, copied, answered_from_key(dataset.manifest_path))
-    except (LiveDatabaseRefused, OutputExists, OutputNotAFolder):
+        return DevDatabase(dataset, copy_dataset(dataset, target), answered)
+    except (LiveDatabaseRefused, OutputExists, OutputNotAFolder, BuildFailed):
         raise
     except LIBRARY_FAILURES as exc:
         raise BuildFailed(named(exc)) from exc
 
 
 def answered_from_key(manifest: Path) -> int:
-    """How many windows the dataset's build had the answer key label, from its manifest."""
-    found: object = json.loads(manifest.read_text(encoding="utf-8"))["classification"]
-    return int(cast(Mapping[str, int], found)["answered_from_key"])
+    """How many windows the dataset's build had the answer key label, as its manifest says."""
+    found: object = json.loads(manifest.read_text(encoding="utf-8"))
+    try:
+        return int(
+            cast(Mapping[str, Mapping[str, int]], found)["classification"]["answered_from_key"]
+        )
+    except (KeyError, TypeError):
+        raise BuildFailed(
+            f"{manifest} was written before datasets were classified; delete the dataset cache"
+            " to rebuild it"
+        ) from None
 
 
 def _refuse_existing(out: Path, in_the_way: Sequence[Path], force: bool) -> None:

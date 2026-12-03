@@ -2,19 +2,25 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 from bisect import bisect_right
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, TypeVar
 
-from computer_history.classify import ModelClient, ModelReply, ModelRequest, Usage
-from computer_history.classify.labels import NEW_PROJECT, NO_PROJECT, NO_WORK_TYPE
-from computer_history.classify.prompt import project_choices
-from computer_history.classify.text_budget import CHARS_PER_TOKEN
-from computer_history.classify.work_types import NAME_PUNCTUATION
-from computer_history.store import CLASSIFICATION_WINDOW, listed_projects, to_utc
+from computer_history.classify import (
+    CHARS_PER_TOKEN,
+    HANDLE_PREFIX,
+    NAME_PUNCTUATION,
+    NEW_PROJECT,
+    NO_PROJECT,
+    NO_WORK_TYPE,
+    ModelClient,
+    ModelReply,
+    ModelRequest,
+    Usage,
+)
+from computer_history.store import CLASSIFICATION_WINDOW, to_utc
 from computer_history.synthetic.timeline import Stretch, Timeline
 from computer_history.text import match_key
 
@@ -23,6 +29,7 @@ COMPLETION_TOKENS_PER_WINDOW = 60
 NO_APP_SUMMARY = "Nothing in front"
 
 _NAME_PARTS = re.compile(r"[-_ ]+")
+_HANDLED = re.compile(rf"^- ({re.escape(HANDLE_PREFIX)}\d+) \(([^)]*)\)", re.MULTILINE)
 _REFUSED = re.compile(rf"[^\w {re.escape(NAME_PUNCTUATION)}]|_")
 
 Key = TypeVar("Key")
@@ -68,9 +75,8 @@ def window_answer(stretches: Sequence[Stretch], start: datetime) -> WindowAnswer
 
 
 def spelled(name: str, start: datetime) -> str:
-    """The project's name as the answer key writes it for the window: the persona's name with
-    what the name rules refuse turned to spaces, every other window in title case, both sharing
-    one match key."""
+    """The project's name as the answer key writes it: refused characters turned to spaces, and in
+    title case on every other window."""
     written = " ".join(_REFUSED.sub(" ", name).split())
     if (start - start.replace(hour=0, minute=0, second=0)) // CLASSIFICATION_WINDOW % 2 == 0:
         return written
@@ -81,8 +87,7 @@ class AnswerKeyModel(ModelClient):
     """Labels every window it is asked about from the timeline's truth, naming a project from the
     request's list when its match key is listed and proposing it otherwise."""
 
-    def __init__(self, conn: sqlite3.Connection, timeline: Timeline) -> None:
-        self._conn = conn
+    def __init__(self, timeline: Timeline) -> None:
         self._stretches = timeline.stretches
         self.answered = 0
 
@@ -91,10 +96,7 @@ class AnswerKeyModel(ModelClient):
         properties = schema["properties"]["labels"]["items"]["properties"]
         windows: list[str] = list(properties["window"]["enum"])
         work_types = set(properties.get("work_type", {}).get("enum", ()))
-        choices = {
-            match_key(project.name): choice
-            for choice, project in project_choices(listed_projects(self._conn)).items()
-        }
+        choices = _choices(request, properties["project"]["enum"])
         labels = [self._label(window, choices, work_types) for window in windows]
         self.answered += len(windows)
         prompt_chars = sum(len(message.content) for message in request.messages)
@@ -132,6 +134,22 @@ class AnswerKeyModel(ModelClient):
                 answer.work_type if answer.work_type in work_types else NO_WORK_TYPE
             )
         return label
+
+
+def _choices(request: ModelRequest, listed: Sequence[str]) -> dict[str, str]:
+    """Each project the reply may name, by match key: a listed name as itself, and a proposed
+    project's handle by the name the request's project list gives it."""
+    choices = {
+        match_key(choice): choice
+        for choice in listed
+        if choice not in (NEW_PROJECT, NO_PROJECT) and not choice.startswith(HANDLE_PREFIX)
+    }
+    handles = {choice for choice in listed if choice.startswith(HANDLE_PREFIX)}
+    for message in request.messages:
+        for handle, name in _HANDLED.findall(message.content):
+            if handle in handles:
+                choices.setdefault(match_key(name), handle)
+    return choices
 
 
 def _overlapping(stretches: Sequence[Stretch], start: datetime, end: datetime) -> list[Stretch]:

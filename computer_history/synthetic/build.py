@@ -7,9 +7,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from computer_history.classify import SourceHealth, SpendCap, add_new_work_types, classify_once
-from computer_history.classify.settings import DAILY_CAP, MONTHLY_CAP
-from computer_history.classify.text_budget import DEFAULT_TEXT_BUDGET
+from computer_history.classify import (
+    DAILY_CAP,
+    DEFAULT_TEXT_BUDGET,
+    MONTHLY_CAP,
+    SourceHealth,
+    SpendCap,
+    add_new_work_types,
+    classify_once,
+)
 from computer_history.failures import CommandFailed
 from computer_history.sources import plan_all_backfills, poll, run_backfill
 from computer_history.store import (
@@ -48,7 +54,7 @@ class Dataset:
     feeds: tuple[Feed, ...]
     manifest: Manifest
     now: datetime
-    classified: Classified
+    classify_runs: ClassifyRuns
 
 
 def build_dataset(inputs: DatasetInputs, folder: Path) -> Dataset:
@@ -71,7 +77,7 @@ def build_timeline(
     try:
         conn = connect(db_path)
         try:
-            classified = _ingest_and_classify(conn, timeline, feeds, folder / INGEST_FOLDER, now)
+            classify_runs = _ingest_and_classify(conn, timeline, feeds, folder / INGEST_FOLDER, now)
             digest = content_digest(conn)
         finally:
             conn.close()
@@ -80,7 +86,7 @@ def build_timeline(
             timeline,
             rendered.values(),
             digest,
-            answered_from_key=classified.answered,
+            answered_from_key=classify_runs.answered,
         )
         manifest_path.write_text(manifest.to_json(), encoding="utf-8")
     except BaseException:
@@ -90,12 +96,19 @@ def build_timeline(
     finally:
         shutil.rmtree(folder / INGEST_FOLDER, ignore_errors=True)
     return Dataset(
-        db_path, manifest_path, timeline, rendered, tuple(feeds.values()), manifest, now, classified
+        db_path,
+        manifest_path,
+        timeline,
+        rendered,
+        tuple(feeds.values()),
+        manifest,
+        now,
+        classify_runs,
     )
 
 
 @dataclass(frozen=True)
-class Classified:
+class ClassifyRuns:
     """How many windows the answer key labelled in the dataset's classification runs, and the
     notifications the runs showed."""
 
@@ -117,13 +130,13 @@ def _ingest_and_classify(
     feeds: Mapping[str, Feed],
     spool: Path,
     now: datetime,
-) -> Classified:
-    """Ingest each source as far as it had been read by each scheduled run, then run it, after
-    adding the timeline's work types."""
+) -> ClassifyRuns:
+    """Add the timeline's work types, then ingest each source as far as each scheduled run had
+    read it and run it, with a horizon reaching back over the whole timeline."""
     added = work_types(timeline)
     if added:
         add_new_work_types(conn, added, now=timeline.start)
-    model, notifier = AnswerKeyModel(conn, timeline), _Notifications()
+    model, notifier = AnswerKeyModel(timeline), _Notifications()
     read: dict[str, datetime] = {}
     horizon = now - timeline.start + CLASSIFICATION_WINDOW
     for run in scheduled_runs(timeline):
@@ -153,7 +166,7 @@ def _ingest_and_classify(
             cap=cap,
             text_budget=DEFAULT_TEXT_BUDGET,
         )
-    return Classified(model.answered, tuple(notifier.shown))
+    return ClassifyRuns(model.answered, tuple(notifier.shown))
 
 
 def render_sources(timeline: Timeline, seed: int) -> dict[str, RenderedSource]:

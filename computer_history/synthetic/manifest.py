@@ -5,13 +5,17 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
+from enum import Enum
 from zoneinfo import ZoneInfo
 
 from computer_history.sources.activitywatch import WEB_SOURCE, WINDOW_SOURCE
 from computer_history.store import Gap
 from computer_history.synthetic.afk import reported_afk
 from computer_history.synthetic.captures import Capture, agent_captures
-from computer_history.synthetic.classified import Classification, expected_classification
+from computer_history.synthetic.expected_classification import (
+    Classification,
+    expected_classification,
+)
 from computer_history.synthetic.gaps import ExplainedGap, explained, unobserved
 from computer_history.synthetic.generate import DatasetInputs
 from computer_history.synthetic.renderer import RenderedSource
@@ -68,7 +72,7 @@ class Manifest:
     content_digest: str
 
     def to_json(self) -> str:
-        return json.dumps(asdict(self), default=_iso, indent=2, sort_keys=True) + "\n"
+        return json.dumps(asdict(self), default=_json_value, indent=2, sort_keys=True) + "\n"
 
 
 def true_answers(
@@ -77,7 +81,7 @@ def true_answers(
     rendered: Iterable[RenderedSource],
     content_digest: str,
     *,
-    answered_from_key: int = 0,
+    answered_from_key: int,
 ) -> Manifest:
     afk = reported_afk(timeline)
     records = agent_captures(timeline)
@@ -172,7 +176,9 @@ def _pieces_within(pieces: list[Piece], spans: list[tuple[datetime, datetime]]) 
             probe += 1
 
 
-def _iso(value: object) -> str:
+def _json_value(value: object) -> str:
     if isinstance(value, date | datetime):
         return value.isoformat()
+    if isinstance(value, Enum):
+        return str(value.value)
     raise TypeError(f"cannot write {value!r} to the manifest")

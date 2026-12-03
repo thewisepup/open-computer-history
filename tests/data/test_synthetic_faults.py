@@ -40,6 +40,7 @@ from computer_history.synthetic import build as synthetic_build
 from computer_history.synthetic.activitywatch import BUCKETS, ActivityWatchRenderer
 from computer_history.synthetic.days import live
 from computer_history.synthetic.persona import Rhythm
+from computer_history.synthetic.scenarios import OUTAGE_AFTER_START, OUTAGE_LENGTH
 from computer_history.synthetic.spans import merge
 from computer_history.synthetic.spool import RenderedSpool, SpoolRenderer
 from computer_history.synthetic.timeline import local_midnight, stretch_at
@@ -197,8 +198,10 @@ def test_the_messy_scenario_places_every_happening_on_its_one_day() -> None:
     assert sorted(kind.value for kind in faults) == sorted(kind.value for kind in FaultKind)
     assert len(timeline.faults) == len(FaultKind)
     outage = faults[FaultKind.AW_DOWN]
-    assert outage.end - outage.start >= timedelta(hours=3)
-    assert time(9, 30) <= _local(outage.start) and _local(outage.end) <= time(13, 30)
+    rhythm = PERSONAS["developer"].rhythm
+    planned = datetime.combine(MONDAY, rhythm.workday_start) + OUTAGE_AFTER_START
+    assert outage.end - outage.start >= OUTAGE_LENGTH
+    assert planned.time() <= _local(outage.start) < (planned + timedelta(minutes=30)).time()
     assert [(s.start, s.end, s.app) for s in timeline.stretches if s.app == "1Password"] == [
         (excluded.start, excluded.end, "1Password")
     ]

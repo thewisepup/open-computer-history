@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from computer_history.sources.capture_spool import (
     KEPT_STATUS,
+    OPEN_FILE,
     SCREENSHOT_SOURCE,
     SPOOL_VERSION,
     WINDOW_TEXT_RECORD_FIELDS,
@@ -23,7 +24,6 @@ from computer_history.sources.capture_spool import (
     CaptureSpool,
     RecordKind,
 )
-from computer_history.sources.capture_spool.spool import OPEN_FILE
 from computer_history.synthetic.captures import Capture, agent_captures
 from computer_history.synthetic.renderer import Feed
 from computer_history.synthetic.screenshots import Screenshot, agent_screenshots, perceptual_hash
@@ -88,9 +88,7 @@ class RenderedSpool:
 
 
 class _StagedSpool:
-    """The ingest copy of the spool as the agent had left it at an instant: the files it had
-    finished by then that ingest has not taken, and the records it had written since in its open
-    file."""
+    """The spool ingest reads, as the capture agent had left it at an instant."""
 
     def __init__(self, files: tuple[SpoolFile, ...], folder: Path) -> None:
         self._files, self._folder = files, folder

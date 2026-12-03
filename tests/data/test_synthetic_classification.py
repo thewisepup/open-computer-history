@@ -17,7 +17,6 @@ from store_answers import expected_blocks, expected_outcomes, stored_blocks, sto
 from computer_history.classify.labels import NEW_PROJECT
 from computer_history.classify.prompt import HANDLE_PREFIX
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN
-from computer_history.sources.activitywatch import AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
     CallCounts,
@@ -48,11 +47,12 @@ from computer_history.store.blocks import BlockStatus
 from computer_history.synthetic import Dataset, DatasetInputs, FaultKind, build_dataset
 from computer_history.synthetic.answer_key import spelled
 from computer_history.synthetic.runs import RunReason
+from computer_history.synthetic.timeline import AFFECTED_STREAMS
 from computer_history.text import match_key
 
 MESSY_DAY = DatasetInputs("developer", "messy", "day", 1)
 TYPICAL_DAY = DatasetInputs("developer", "typical", "day", 1)
-ACTIVITYWATCH = (AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE)
+ACTIVITYWATCH = tuple(sorted(AFFECTED_STREAMS[FaultKind.AW_DOWN]))
 
 
 @pytest.fixture(scope="module")
@@ -82,7 +82,7 @@ def _runs(conn: sqlite3.Connection) -> list[RunRecord]:
 
 def _run_of(conn: sqlite3.Connection, dataset: Dataset, reason: RunReason) -> RunRecord:
     reasons = [run.reason for run in dataset.manifest.classification.runs]
-    return _runs(conn)[reasons.index(reason.value)]
+    return _runs(conn)[reasons.index(reason)]
 
 
 def _fault(dataset: Dataset, kind: FaultKind) -> tuple[datetime, datetime]:
@@ -119,7 +119,7 @@ def _replied_labels(calls: list[StoredCall]) -> list[dict[str, object]]:
     ]
 
 
-def test_every_window_s_ledger_row_has_the_manifest_s_outcome_and_its_block_s_label(
+def test_each_ledger_row_has_the_manifest_outcome_and_its_block_label(
     messy: Dataset, conn: sqlite3.Connection
 ) -> None:
     outcomes = expected_outcomes(messy.manifest)
@@ -132,13 +132,13 @@ def test_every_window_s_ledger_row_has_the_manifest_s_outcome_and_its_block_s_la
     assert stored_outcomes(conn, messy.manifest) == outcomes
     for at, outcome in outcomes.items():
         record = window_record(conn, at)
-        assert record is not None and record.outcome.value == outcome
+        assert record is not None and record.outcome is outcome
         named = None if record.project is None else match_key(record.project)
         assert labels.get(at) == ((named, record.work_type) if record.label else None)
     assert failed_windows(conn) is None
 
 
-def test_the_blocks_are_the_manifest_s(messy: Dataset, conn: sqlite3.Connection) -> None:
+def test_the_blocks_are_the_manifest_blocks(messy: Dataset, conn: sqlite3.Connection) -> None:
     blocks = stored_blocks(conn, messy.manifest)
 
     assert blocks == expected_blocks(messy.manifest)
@@ -155,7 +155,7 @@ def test_each_run_the_faults_call_for_is_recorded_with_the_calls_it_made(
     counts = run_call_counts(conn, messy.manifest.start)
     calls = _calls(conn, messy)
 
-    assert [run.reason for run in expected] == [reason.value for reason in RunReason]
+    assert [run.reason for run in expected] == list(RunReason)
     assert [(run.started_at, run.status) for run in runs] == [
         (run.at, RunStatus.CAPPED if run.capped else RunStatus.COMPLETED) for run in expected
     ]
@@ -169,13 +169,13 @@ def test_each_run_the_faults_call_for_is_recorded_with_the_calls_it_made(
         run_id: CallCounts(n, 0, n)
         for run_id, n in Counter(call.call.run_id for call in calls).items()
     }
-    assert sum(len(call.call.window_starts) for call in calls) == messy.classified.answered
-    assert messy.manifest.classification.answered_from_key == messy.classified.answered
+    assert sum(len(call.call.window_starts) for call in calls) == messy.classify_runs.answered
+    assert messy.manifest.classification.answered_from_key == messy.classify_runs.answered
     for at, outcome in expected_outcomes(messy.manifest).items():
         record = window_record(conn, at)
         assert record is not None
         deciding = [c for c in window_calls(conn, at) if c.call.run_id == record.run_id]
-        assert len(deciding) == (outcome == WindowOutcome.LABELLED.value)
+        assert len(deciding) == (outcome is WindowOutcome.LABELLED)
 
 
 def test_windows_taken_while_activitywatch_was_stalled_keep_it_as_missing(
@@ -234,7 +234,7 @@ def test_the_capped_run_sent_nothing_and_a_later_run_labelled_what_it_capped(
     assert capped.totals.windows[WindowOutcome.CAPPED] > 0
     assert capped.totals.windows[WindowOutcome.LABELLED] == 0 and capped.totals.cost == 0
     assert capped.id not in run_call_counts(conn, messy.manifest.start)
-    [notified] = messy.classified.notifications
+    [notified] = messy.classify_runs.notifications
     assert "daily spend cap is reached" in notified
     assert (
         final.totals.windows[WindowOutcome.LABELLED] >= capped.totals.windows[WindowOutcome.CAPPED]

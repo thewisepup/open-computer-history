@@ -24,6 +24,7 @@ from computer_history.sources.capture_spool import (
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
     Gap,
+    WindowOutcome,
     blocks_between,
     connect,
     find_gaps,
@@ -32,7 +33,7 @@ from computer_history.store import (
 )
 from computer_history.synthetic import DATABASE_NAME, MANIFEST_NAME, Dataset, Manifest, Totals
 from computer_history.synthetic.activitywatch import HOST
-from computer_history.synthetic.classified import ExpectedBlock
+from computer_history.synthetic.expected_classification import ExpectedBlock
 from computer_history.synthetic.spool import RENDERED_SPOOL_FOLDER
 from computer_history.text import extract_domain, match_key
 
@@ -114,9 +115,9 @@ def stored_gaps(dataset: Dataset) -> tuple[dict[str, tuple[Gap, ...]], list, lis
     return {**gaps, WINDOW_TEXT_SOURCE: coverage.unobserved}, records, afk
 
 
-def expected_outcomes(manifest: Manifest) -> dict[datetime, str]:
+def expected_outcomes(manifest: Manifest) -> dict[datetime, WindowOutcome]:
     """Each classification window's outcome as the manifest records it."""
-    found: dict[datetime, str] = {}
+    found: dict[datetime, WindowOutcome] = {}
     for span in manifest.classification.outcomes:
         at = span.start
         while at < span.end:
@@ -125,10 +126,10 @@ def expected_outcomes(manifest: Manifest) -> dict[datetime, str]:
     return found
 
 
-def stored_outcomes(conn: sqlite3.Connection, manifest: Manifest) -> dict[datetime, str]:
+def stored_outcomes(conn: sqlite3.Connection, manifest: Manifest) -> dict[datetime, WindowOutcome]:
     """Each classification window's outcome as the ledger holds it."""
     rows = ledger_rows(conn, manifest.start - timedelta(days=1), manifest.end + timedelta(days=1))
-    return {row.start: row.outcome.value for row in rows}
+    return {row.start: row.outcome for row in rows}
 
 
 def stored_blocks(conn: sqlite3.Connection, manifest: Manifest) -> list[ExpectedBlock]:

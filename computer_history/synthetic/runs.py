@@ -4,20 +4,16 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 
-from computer_history.classify.windows import STALLED_AFTER
+from computer_history.classify import STALLED_AFTER
 from computer_history.sources.activitywatch import (
-    AFK_SOURCE,
     AFK_STABILITY_MARGIN_SECONDS,
     STABILITY_MARGIN_SECONDS,
-    WEB_SOURCE,
-    WINDOW_SOURCE,
 )
 from computer_history.store import NewWorkType
-from computer_history.synthetic.timeline import Fault, FaultKind, Timeline
+from computer_history.synthetic.timeline import AFFECTED_STREAMS, Fault, FaultKind, Timeline
 
 SETTLE_AFTER = timedelta(seconds=max(STABILITY_MARGIN_SECONDS, AFK_STABILITY_MARGIN_SECONDS) + 60)
 STALLED_RUN_AFTER = STALLED_AFTER + timedelta(minutes=10)
-ACTIVITYWATCH_STREAMS = frozenset({WINDOW_SOURCE, AFK_SOURCE, WEB_SOURCE})
 WORK_TYPE_DEFINITIONS = {
     "coding": "writing, running or debugging code",
     "review": "reading someone else's code or pull requests",
@@ -41,9 +37,7 @@ class RunReason(Enum):
 
 @dataclass(frozen=True)
 class ScheduledRun:
-    """One hourly classification run the dataset holds: when it ran, since when ActivityWatch
-    and the spool had last been read, since when the capture agent was dead, and whether a tiny
-    spend cap held."""
+    """One classification run the dataset holds, and how far each source had been read by then."""
 
     at: datetime
     reason: RunReason
@@ -63,15 +57,12 @@ def finished_at(timeline: Timeline) -> datetime:
 
 
 def scheduled_runs(timeline: Timeline) -> tuple[ScheduledRun, ...]:
-    """The runs the faults call for, oldest first, and the final one once the timeline has
-    settled: one two hours into each ActivityWatch outage long enough to stall, one at the end of
-    each stretch the spool went unread, and one under each spend cap."""
-    moments: list[tuple[datetime, RunReason]] = []
-    for fault in timeline.faults_of(FaultKind.AW_DOWN):
-        if frozenset(fault.streams) == ACTIVITYWATCH_STREAMS and fault.end - fault.start > (
-            STALLED_RUN_AFTER
-        ):
-            moments.append((fault.start + STALLED_RUN_AFTER, RunReason.STALLED))
+    """The runs the faults call for, oldest first, then the final one."""
+    moments = [
+        (fault.start + STALLED_RUN_AFTER, RunReason.STALLED)
+        for fault in _activitywatch_outages(timeline)
+        if fault.end - fault.start > STALLED_RUN_AFTER
+    ]
     moments += [(f.end, RunReason.SPOOL_LATE) for f in timeline.faults_of(FaultKind.SPOOL_UNREAD)]
     moments += [(f.start, RunReason.CAPPED) for f in timeline.faults_of(FaultKind.SPEND_CAPPED)]
     runs = [_run(timeline, at, reason) for at, reason in sorted(moments, key=lambda m: m[0])]
@@ -80,11 +71,7 @@ def scheduled_runs(timeline: Timeline) -> tuple[ScheduledRun, ...]:
 
 
 def _run(timeline: Timeline, at: datetime, reason: RunReason) -> ScheduledRun:
-    down = [
-        f
-        for f in _holding(timeline.faults_of(FaultKind.AW_DOWN), at)
-        if frozenset(f.streams) == ACTIVITYWATCH_STREAMS
-    ]
+    down = _holding(_activitywatch_outages(timeline), at)
     unread = [f for f in timeline.faults_of(FaultKind.SPOOL_UNREAD) if f.start < at <= f.end]
     dead = _holding(timeline.faults_of(FaultKind.AGENT_DOWN), at)
     capped = _holding(timeline.faults_of(FaultKind.SPEND_CAPPED), at, from_start=True)
@@ -96,6 +83,12 @@ def _run(timeline: Timeline, at: datetime, reason: RunReason) -> ScheduledRun:
         min((f.start for f in dead), default=None),
         bool(capped),
     )
+
+
+def _activitywatch_outages(timeline: Timeline) -> list[Fault]:
+    """The faults that take all of ActivityWatch down, not one watcher."""
+    every = set(AFFECTED_STREAMS[FaultKind.AW_DOWN])
+    return [f for f in timeline.faults_of(FaultKind.AW_DOWN) if set(f.streams) == every]
 
 
 def _holding(faults: list[Fault], at: datetime, *, from_start: bool = False) -> list[Fault]:

@@ -2,13 +2,15 @@
 # globs is labelled door:one-way and not auto-merged. docs/agents/merge-risk.md says why.
 # scripts/merge-risk reads this file from the base branch, never the PR's copy.
 #
-# Each rule is a glob, then "# <trigger> <name>". "*" stays inside one folder,
+# Each rule is a glob, then "# <trigger> <name>", a pair scripts/merge-risk's
+# Trigger enum must hold. "*" stays inside one folder,
 # "**" crosses folders, and a leading "**/" also matches at the top. "deleted
 # <glob>" matches only a file the PR deletes or moves away.
 # Triggers 1, 5 and 6 also have diff checks in scripts/merge-risk. A guardrail
 # is one-way only when the diff loosens it, so workflows, git hooks and test
-# conftests are diff-checked, not listed; the rules a pull request is judged by
-# and the live-data guard stay listed, so no edit to them merges itself.
+# conftests are diff-checked, not listed. The rules a pull request is judged by,
+# the live-data guard, the release gate and the scripts that pick which CI jobs
+# run stay listed, since a loosening there is silent.
 
 capture-agent/Sources/CaptureAgent/SpoolRecord.swift  # 2 spool record format
 computer_history/sources/capture_spool/record.py      # 2 spool record format
@@ -41,6 +43,9 @@ docs/agents/merge-risk*                               # 5 merge rules
 scripts/merge-risk                                    # 5 merge rules
 scripts/merge-resolution                              # 5 merge rules
 .github/workflows/door.yml                            # 5 merge rules
+computer_history/stable/gate.py                       # 5 release gate
+scripts/ci-changes                                    # 5 CI job selection
+scripts/pr-files                                      # 5 CI job selection
 tests/live_data_guard.py                              # 5 live-data guard
 tests/conftest.py                                     # 5 live-data guard
 .claude/hooks/**                                      # 5 live-data guard

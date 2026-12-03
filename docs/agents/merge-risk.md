@@ -16,13 +16,16 @@ even in a sensitive file, and the daily digest lists it with its blast.
 
 | # | One-way when it | Why a revert doesn't undo it | Example | Two-way in the same area |
 |---|---|---|---|---|
-| 1 | Loses, rewrites, merges or drops stored rows (a lossy migration, dedup), or changes what is written to `observations`: a new column filled in, a new kind of captured content (also a privacy call) | raw rows are immutable, so a row lost or written in a new shape stays that way | #241 stored every AFK event whole | a new table or column outside `observations`; a signals change, which `rebuild-signals` redoes |
-| 2 | Changes what is written to, read from or deleted in the spool: the record format, file naming, or when files are deleted or held | a lost or misread spool record is gone | #240 never reuses a spool file name | code that only uses what the spool handed over, like dropping an unread field from commit results (#303) |
-| 3 | Changes how capture starts or keeps running: the agent's launch and relaunch, its watchers (focus changes, the capture loop), LaunchAgents, signing, entitlements, permissions (TCC), or the watchdog | time not captured can't be backfilled | #242 relaunches the capture agent from one place | what happens to a capture once it is taken; `status` and its display |
-| 4 | Takes away the stable install's way back by design: removes rollback, `restore` or the pre-update backup, or makes `update` unable to take a newer commit | a broken update can't install the fix for itself | — | a bug in update, install or rollback code: the fake-host tests of that code gate it, among them a round trip (update, roll back, then take the next fix), so it merges itself with blast high |
-| 5 | Loosens a guardrail: removes or weakens a check, a hook, a required test, a CI step, or a lint, type or test setting; deletes a test while the code it tests stays; or changes the merge rules or the live-data guard at all | the next mistake goes unnoticed | #226 lets agents run status, #202 drops the perf gate | adding or tightening a check; deleting a test together with the code it tested |
-| 6 | Secrets, CI permissions, network exposure (loopback binding), anything published to the public repository (the `pr-evidence` branch) | a leak can't be taken back | #183 keeps the conflict fixer away from secrets | adding, upgrading or removing a dependency: CI catches a break and a revert undoes it |
-| 7 | Deletes or renames an interface an outside caller uses (an MCP tool, a REST route), changes `docs/agents/public-interface.json`, or spends money | someone already depends on it | #245 deleted the proof of concept's tools and routes, #222 set the spend cap | CLI commands; `docs/DESIGN.md`, `GLOSSARY.md`, `docs/PRD.md`, `docs/milestones.md` and every other doc, even when they define new fields (#311) |
+| 1 | Loses, rewrites or drops stored rows, or changes what is written to `observations` (also a privacy call when it is a new kind of content) | raw rows are immutable, so a row lost or written in a new shape stays that way | #241 stored every AFK event whole | a new table or column outside `observations`; a signals change, which `rebuild-signals` redoes |
+| 2 | Changes what is written to, read from or deleted in the spool | a lost or misread spool record is gone | #240 never reuses a spool file name | code that only uses what the spool handed over, like dropping an unread field from commit results (#303) |
+| 3 | Changes how capture starts or keeps running | time not captured can't be backfilled | #242 relaunches the capture agent from one place | what happens to a capture once it is taken; `status` and its display |
+| 4 | Takes away the stable install's way back by design | a broken update can't install the fix for itself | — | a bug in update, install or rollback code: its fake-host tests gate it, among them a round trip (update, roll back, then take the next fix), so it merges itself with blast high |
+| 5 | Loosens a guardrail, deletes a test while the code it tests stays, or touches the rules that judge pull requests, the live-data guard, the release gate or the scripts that pick which CI jobs run | the next mistake goes unnoticed | #226 lets agents run status, #202 drops the perf gate | adding or tightening a check; deleting a test together with the code it tested |
+| 6 | Secrets, CI permissions, network exposure (loopback binding), anything published to the public repository | a leak can't be taken back | #183 keeps the conflict fixer away from secrets | adding, upgrading or removing a dependency: CI catches a break and a revert undoes it |
+| 7 | Deletes or renames an interface an outside caller uses (an MCP tool, a REST route), or spends money | someone already depends on it | #245 deleted the proof of concept's tools and routes, #222 set the spend cap | CLI commands; every doc, even one that defines new fields (#311) |
+
+`merge-risk-paths.txt` lists the files behind each trigger the floor checks
+by path.
 
 Not triggers, so two-way:
 
@@ -74,61 +77,39 @@ Two judges, and either can make it one-way; neither can make it two-way again.
   changes against `origin/main` and matches them against
   `merge-risk-paths.txt`, read from `origin/main`, never from the pull
   request. A pull request can't loosen the rules it is judged by, and a rule
-  it adds applies only once it merges. Every rule there names its trigger.
-  The listed paths are the spool's own code (2), capture's launch, watchers,
-  signing, permissions and watchdog (3), the merge rules and the live-data
-  guard, which are one-way whatever the change (5), config files that would
-  override `pyproject.toml`'s strictness (5), secrets files (6) and the
-  interface snapshot (7). Then it reads the diff for what a path can't say:
-  - **Observations** (trigger 1): a new file under
-    `computer_history/store/migrations/` whose SQL, comments aside, has
-    `DROP`, `DELETE`, `UPDATE`, `REPLACE` or `TRUNCATE`, or alters
-    `observations`; any change to, deletion or move of a migration already
-    there; Python lines added under `computer_history/` that delete from,
-    update, replace into, alter or drop `observations`, or drop a trigger;
-    and an added or removed line that inserts into `observations`.
-  - **Strictness** (trigger 5): under `[tool.pyright]`, `[tool.ruff]` and
-    `[tool.pytest.ini_options]`, any setting removed; a list item removed; an
-    item added to a list whose name has ignore, exclude, omit, filterwarnings
-    or addopts; a new setting, unless it is a level above the lowest
-    (`reportX = "error"`, `strictX = true`); a level lowered (`strict` to
-    `basic`, `error` to `warning`, `true` to `false`); any other changed
-    value, since it can't tell which way it went.
-  - **Workflows, git hooks and test conftests** (triggers 5 and 6): a file
-    under `.github/` ending `.yml` or `.yaml`, under `.githooks/`, or named
-    `conftest.py` under `tests/`, that is deleted; or that loses or changes
-    a line other than a blank or `#` comment, since it can't tell whether the
-    line was loosened; or that gains `continue-on-error`, `paths-ignore`,
-    `branches-ignore`, `--no-verify`, `--exit-zero`, `collect_ignore`,
-    `--deselect`, `-p no:` or `|| true`. A workflow line added that uses a
-    secret, grants write access or uses `pull_request_target` is trigger 6.
-    Pure additions otherwise (a new step, job or hook command) are two-way.
-  - **Tests** (trigger 5): a `tests/**/test_*.py` or capture agent
-    `FooTests.swift` deleted, unless the pull request also deletes a file it
-    tests: a module it imports from `computer_history` (`from a.b import c`
-    counts `a/b.py`, `a/b/__init__.py`, `a/b/c.py` and `a/b/c/`), a script it
-    loads, or any file named after it (`test_install.py` and `install.py`,
-    `FooTests.swift` and `Foo.swift`). A moved test is still there when it
-    lands in `tests/unit/`, `tests/data/` or its own folder; moved anywhere
-    else (`tests/perf/`, out of `tests/`) it counts as deleted. A test file
-    that gains `@pytest.mark.skip`, `@pytest.mark.xfail` or `XCTSkip` is one-way.
+  it adds applies only once it merges. Every rule names a trigger from the
+  script's `Trigger` enum. Then it reads the diff for what a path can't say,
+  each check a function in the script:
+  - **Observations** (trigger 1, `lossy_migrations`, `lossy_code`): a
+    migration that drops or rewrites rows or alters `observations`, an
+    applied migration touched, or code that rewrites `observations` or
+    changes the line that inserts into it. A payload built elsewhere and
+    passed to an unchanged insert, the shape #241 had, is left to the
+    classifier.
+  - **Strictness** (trigger 5, `loosens`): a lint, type or test setting
+    removed, lowered, or added below the top of its scale (pyright passes on
+    a warning), or changed in a way it can't rank.
+  - **Workflows, git hooks and test conftests** (triggers 5 and 6,
+    `guardrail_reasons`): one deleted, moved where git or GitHub no longer
+    runs it, made unexecutable, losing or changing a line, or gaining a
+    softener (`SOFTENS`); a workflow line that uses a secret or write access
+    (`GRANTS`). A pure addition is two-way.
+  - **Tests** (trigger 5, `deleted_test_reasons`, `guardrail_reasons`): a
+    test deleted while the code it tests stays, moved out of the stages that
+    run on every pull request, or skipped (`SKIPS_TEST`).
 - **The classifier.** An agent on a fresh context reads the diff and this
   rubric only, writes the decision box or the two-way line with its blast,
   and adds `door:one-way` when a trigger applies, or an escape hatch at
   medium or high blast. It catches what the floor can't: a new kind of
   captured content, a loosened check the diff checks miss (a step given an
-  `if:` that skips it, a test function deleted from a file that stays, the
-  release gate's check list or `scripts/ci-changes` skipping more), and a
-  stable-install change that takes away the way back.
+  `if:` that skips it, a test function deleted from a file that stays), and
+  a stable-install change that takes away the way back.
 
-`tests/unit/test_public_interface.py` reads every MCP tool (`@x.tool`) and
-REST route (`@x.get("/path")` and the other methods) declared in
-`computer_history/` and the repository's top-level Python files, and fails
-until `docs/agents/public-interface.json` matches. Updating the snapshot is
-what makes the pull request one-way (trigger 7). The proof of concept that
-defined the last ones was deleted in #245, so the snapshot is empty until the
-rewrite's server adds some. Routes are recorded as written in the decorator,
-without a router's prefix.
+`tests/unit/test_public_interface.py` fails until
+`docs/agents/public-interface.json` matches the MCP tools and REST routes in
+the code (its docstrings say how it reads them). Updating the snapshot is
+what makes the pull request one-way (trigger 7). It is empty until the
+rewrite's server adds some: #245 deleted the last ones.
 
 The door is judged again after every conflict-resolving push, with the rules
 on `main` as they are then and the pull request's new diff. A pull request

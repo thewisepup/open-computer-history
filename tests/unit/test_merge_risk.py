@@ -31,7 +31,9 @@ def load_script() -> ModuleType:
 
 merge_risk = load_script()
 Door = merge_risk.Door
-RULES = merge_risk.parse_rules((REPO / merge_risk.RULES).read_text(encoding="utf-8"))
+Trigger = merge_risk.Trigger
+RULES_TEXT = (REPO / merge_risk.RULES).read_text(encoding="utf-8")
+RULES = merge_risk.parse_rules(RULES_TEXT)
 
 
 @pytest.mark.parametrize(
@@ -62,13 +64,30 @@ def test_a_deleted_rule_matches_only_a_file_the_pull_request_deletes() -> None:
     deleted = [merge_risk.Change("tests/unit/test_x.py", True)]
 
     assert merge_risk.one_way_matches(edited, rules) == []
-    assert [rule.trigger for _, rule in merge_risk.one_way_matches(deleted, rules)] == [5]
+    assert [rule.trigger for _, rule in merge_risk.one_way_matches(deleted, rules)] == [
+        Trigger.GUARDRAIL
+    ]
 
 
-def test_every_rule_is_tagged_with_its_trigger_number_and_name() -> None:
-    assert {(rule.trigger, rule.name) for rule in RULES} >= {(5, "guardrail")}
-    with pytest.raises(ValueError, match="line 2"):
-        merge_risk.parse_rules("# a comment\ncomputer_history/x.py\n")
+def test_every_rule_names_a_trigger_the_script_defines() -> None:
+    tags = re.findall(r"#\s*([1-7] \S.*?)\s*$", RULES_TEXT, re.MULTILINE)
+
+    assert tags
+    assert set(tags) <= {str(trigger) for trigger in Trigger}
+    assert {rule.trigger for rule in RULES} >= {Trigger.GUARDRAIL, Trigger.OUTSIDE_CALLERS}
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ("# a comment\ncomputer_history/x.py\n", "line 2: end the rule"),
+        ("computer_history/x.py  # 5 nonsense\n", "line 1: '5 nonsense' is not a trigger"),
+        ("computer_history/x.py  # 4 guardrail\n", "line 1: '4 guardrail' is not a trigger"),
+    ],
+)
+def test_a_rule_without_a_known_trigger_is_refused(text: str, problem: str) -> None:
+    with pytest.raises(ValueError, match=problem):
+        merge_risk.parse_rules(text)
 
 
 def test_a_rename_counts_its_old_path_as_deleted() -> None:
@@ -180,10 +199,15 @@ ROLLBACK_TEST = (
 )
 RULE_TEST = "from computer_history.scrub.old_rule import x\n\n\ndef test_it():\n    pass\n"
 SKIPPED = "@pytest.mark." + "skip"
+PYTEST = "pytest" + "."
+TEST = "def test_it():\n    pass\n"
 CI = "jobs:\n  unit:\n    steps:\n      - run: pytest tests/unit\n      - run: pyright\n"
 HOOK = "#!/bin/sh\nruff check\npytest tests/unit\n"
 INSERT = 'INSERT = "INSERT INTO observations (source, payload) VALUES (?, ?)"\n'
 INTERFACE = '{"mcp_tools": [], "rest_routes": []}\n'
+SPACED_WORKFLOW = ".github/workflows/my ci.yml"
+ACCENTED_WORKFLOW = ".github/workflows/vérifier.yml"
+QUOTED_WORKFLOW = '.github/workflows/a"b.yml'
 
 
 def doc(name: str) -> str:
@@ -260,9 +284,16 @@ BASE_FILES = {
     "tests/unit/test_old_rule.py": RULE_TEST,
     "tests/unit/test_rollback_agent.py": ROLLBACK_TEST,
     "tests/unit/test_update.py": CODE,
+    "computer_history/stable/gate.py": CODE,
+    "scripts/ci-changes": CODE,
+    "scripts/pr-files": CODE,
+    SPACED_WORKFLOW: CI,
+    ACCENTED_WORKFLOW: CI,
+    QUOTED_WORKFLOW: CI,
     "pyproject.toml": PYPROJECT,
 }
 MOVE = "moved to "
+CHMOD = "mode "
 
 Edits = Mapping[str, str | None]
 
@@ -415,6 +446,50 @@ REGRESSIONS: list[tuple[str, Edits, set[int]]] = [
     ),
     ("hook-deleted", edits(deleted=(".githooks/pre-commit",)), {5}),
     ("hook-line-removed", replaced(".githooks/pre-commit", HOOK, "pytest tests/unit\n", ""), {5}),
+    ("hook-made-unexecutable", {".githooks/pre-commit": f"{CHMOD}644"}, {5}),
+    (
+        "hook-shebang-changed",
+        replaced(".githooks/pre-commit", HOOK, "/bin/sh", "/usr/bin/true"),
+        {5},
+    ),
+    ("hook-exits-early", replaced(".githooks/pre-commit", HOOK, "sh\n", "sh\nexit 0\n"), {5}),
+    ("hook-moved-aside", {".githooks/pre-commit": f"{MOVE}.githooks/off/pre-commit"}, {5}),
+    ("hook-renamed", {".githooks/pre-commit": f"{MOVE}.githooks/pre-commit.off"}, {5}),
+    (
+        "workflow-renamed-off",
+        {".github/workflows/ci.yml": f"{MOVE}.github/workflows/ci.yml.off"},
+        {5},
+    ),
+    ("workflow-moved-out", {".github/workflows/ci.yml": f"{MOVE}docs/ci.yml"}, {5}),
+    (
+        "workflow-moved-to-a-subfolder",
+        {".github/workflows/ci.yml": f"{MOVE}.github/workflows/off/ci.yml"},
+        {5},
+    ),
+    ("conftest-renamed-off", {"tests/unit/conftest.py": f"{MOVE}tests/unit/conftest_off.py"}, {5}),
+    *(
+        (f"step-removed-from-{name}", replaced(path, CI, "      - run: pyright\n", ""), {5})
+        for name, path in (
+            ("a-spaced-workflow", SPACED_WORKFLOW),
+            ("an-accented-workflow", ACCENTED_WORKFLOW),
+            ("a-quoted-workflow", QUOTED_WORKFLOW),
+        )
+    ),
+    *(
+        (f"test-skipped-{name}", {"tests/unit/test_ax_text.py": text}, {5})
+        for name, text in (
+            ("by-skipif", f"import pytest\n\n\n@{PYTEST}mark.skipif(True, reason='x')\n{TEST}"),
+            ("for-the-module", f"import pytest\n\npytestmark = {PYTEST}mark.skip\n\n\n{TEST}"),
+            ("in-its-body", f"import pytest\n\n\ndef test_it():\n    {PYTEST}skip('later')\n"),
+        )
+    ),
+    (
+        "pyright-report-added-as-warning",
+        pyproject("strict = [", 'reportMissingImports = "warning"\nstrict = ['),
+        {5},
+    ),
+    ("release-gate", edits("computer_history/stable/gate.py"), {5}),
+    ("ci-job-selection", edits("scripts/ci-changes", "scripts/pr-files"), {5}),
     ("test-deleted-alone", edits(deleted=("tests/unit/test_install.py",)), {5}),
     (
         "test-deleted-while-its-code-changes",
@@ -505,6 +580,12 @@ REGRESSIONS: list[tuple[str, Edits, set[int]]] = [
         set(),
     ),
     ("ci-step-added", ci("pyright\n", "pyright\n      - run: ruff check\n"), set()),
+    ("workflow-renamed", {".github/workflows/ci.yml": f"{MOVE}.github/workflows/tests.yml"}, set()),
+    (
+        "pyright-report-added-as-error",
+        pyproject("strict = [", 'reportMissingImports = "error"\nstrict = ['),
+        set(),
+    ),
     ("hook-line-added", replaced(".githooks/pre-commit", HOOK, "unit\n", "unit\npyright\n"), set()),
     (
         "unit-conftest-fixture-added",
@@ -564,9 +645,13 @@ def apply(cwd: Path, changes: Edits) -> None:
         elif content.startswith(MOVE):
             (cwd / content.removeprefix(MOVE)).parent.mkdir(parents=True, exist_ok=True)
             git(cwd, "mv", path, content.removeprefix(MOVE))
+        elif content.startswith(CHMOD):
+            (cwd / path).chmod(int(content.removeprefix(CHMOD), 8))
         else:
             (cwd / path).parent.mkdir(parents=True, exist_ok=True)
             (cwd / path).write_text(content)
+            if path.startswith(merge_risk.HOOKS):
+                (cwd / path).chmod(0o755)
 
 
 @pytest.mark.parametrize(
@@ -610,6 +695,14 @@ def test_past_pull_requests_get_the_door_the_narrowed_rules_give_them(
         ("tool.pyright.typeCheckingMode", "standard", "strict", False),
         ("tool.ruff.line-length", 100, 120, True),
         ("tool.pyright.strict", ["computer_history"], None, True),
+        ("tool.pyright.reportMissingImports", None, "warning", True),
+        ("tool.pyright.reportMissingImports", None, "information", True),
+        ("tool.pyright.reportMissingImports", None, True, False),
+        ("tool.pyright.strictListInference", None, False, True),
+        ("tool.pyright.typeCheckingMode", None, "off", True),
+        ("tool.pyright.typeCheckingMode", None, "basic", True),
+        ("tool.pyright.typeCheckingMode", None, "standard", True),
+        ("tool.pyright.typeCheckingMode", None, "strict", False),
     ],
 )
 def test_a_strictness_change_counts_as_loosening_unless_it_clearly_tightens(

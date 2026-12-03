@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import re
 import sqlite3
@@ -32,6 +33,7 @@ from computer_history.classify.text_budget import (
 from computer_history.classify.windows import AppTime, CapturedText, TextKind, observe_windows
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
+from computer_history.sources.capture_spool import agent_config_path
 from computer_history.store import Profile, ProjectStatus
 
 ZONE = "America/Los_Angeles"
@@ -406,3 +408,39 @@ def test_a_run_records_its_digest_version_and_text_budget(
     assert code == 0, err
     rows = conn.execute("SELECT digest_version, text_budget FROM classification_runs")
     assert [tuple(row) for row in rows] == [(DIGEST_VERSION, DEFAULT_TEXT_BUDGET)]
+
+
+def test_the_text_budget_comes_from_the_config_file(
+    classify: Classify, conn: sqlite3.Connection, db_path: Path, morning: History
+) -> None:
+    agent_config_path(db_path).write_text(json.dumps({"classifier": {"text_budget_tokens": 500}}))
+    morning.active(0, 5)
+    morning.window_text(1, words(3000, "c"))
+    morning.settle(5)
+    model = LabellingModel()
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    shown = texts(digests(model.requests[0])[morning.key(0)])["Cursor"]
+    assert CUT.search(shown) is not None
+    assert 490 <= tokens(shown) <= 500
+    rows = conn.execute("SELECT text_budget FROM classification_runs")
+    assert [row[0] for row in rows] == [500]
+
+
+def test_a_text_budget_of_zero_leaves_out_every_text_and_cut_marker(
+    classify: Classify, db_path: Path, morning: History
+) -> None:
+    agent_config_path(db_path).write_text(json.dumps({"classifier": {"text_budget_tokens": 0}}))
+    morning.active(0, 5)
+    morning.window_text(1, words(3000, "c"))
+    morning.settle(5)
+    model = LabellingModel()
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    digest = digests(model.requests[0])[morning.key(0)]
+    assert texts(digest) == {}
+    assert "tokens cut" not in digest

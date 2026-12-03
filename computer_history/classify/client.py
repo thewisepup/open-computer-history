@@ -51,6 +51,10 @@ class ModelTimeout(ModelCallFailed):
     """The model did not answer within the call's timeout."""
 
 
+class ModelUnreachable(ModelCallFailed):
+    """OpenRouter could not be reached, as when the network is not back yet after a wake."""
+
+
 class ModelRateLimited(ModelCallFailed):
     """OpenRouter refused the call for going over its rate limit."""
 
@@ -164,7 +168,7 @@ class OpenRouterClient:
             raise ModelTimeout(f"OpenRouter did not answer within {CALL_TIMEOUT_SECONDS}s") from exc
         except OSError as exc:
             detail = self._without_key(str(exc))
-            raise ModelCallFailed(f"could not reach OpenRouter: {detail}") from None
+            raise ModelUnreachable(f"could not reach OpenRouter: {detail}") from None
         except http.client.HTTPException as exc:
             detail = self._without_key(f"{type(exc).__name__}: {exc}")
             raise ModelCallFailed(f"could not read OpenRouter's answer: {detail}") from None

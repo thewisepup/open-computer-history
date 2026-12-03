@@ -141,6 +141,7 @@ def cmd_classify_once(args: argparse.Namespace) -> int:
             health=health,
             horizon=settings.horizon,
             cap=settings.cap,
+            text_budget=settings.text_budget,
         )
     for line in report_lines(report):
         print(line)

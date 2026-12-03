@@ -295,8 +295,12 @@ One row per model call, kept for 30 days: the exact prompt, the raw reply, the v
 _Avoid_: Call log, transcript, trace
 
 **Startup gate**:
-The wait after a start or wake before any model call: until ActivityWatch has answered once and the spool backlog is drained, or 30 awake minutes have passed without ActivityWatch, after which windows are classified and marked as missing it.
+The wait after a start or wake before any model call: until ActivityWatch has answered once and the spool holds no records from before it or the wake's own, for 30 minutes at most. After 30 minutes without ActivityWatch, windows are classified and marked as missing it.
 _Avoid_: Warm-up, cooldown, grace period
+
+**Start or wake**:
+The newest moment the Mac came back: its newest `woke` record, stored or still in the spool, or when the running watchdog last started after a break. Stall clocks count only awake time, leaving out each stretch from a `slept` record to the next record or the watchdog's start.
+_Avoid_: Boot, resume
 
 **Block**:
 A continuous stretch of time carrying exactly one project and one work type.
@@ -315,7 +319,7 @@ The signals that overlap a block's time, shown as the reason for its labels.
 _Avoid_: Sources, proof
 
 **Correction**:
-A user's setting of a block's project, work type or tags. A corrected block is locked: the classifier never changes it again.
+A user's setting of a block's project, work type or tags over a stretch of time. A corrected block is locked: the classifier never changes, overlaps or merges into it, and the uncorrected blocks a correction lands on are rebuilt around it when it is stored, keeping the labelled time on either side.
 _Avoid_: Override, edit, fix
 
 **Split**:

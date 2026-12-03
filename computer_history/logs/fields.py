@@ -23,7 +23,6 @@ class Fields(TypedDict, total=False):
     blocks: int
     calls: int
     call: int
-    pruned_calls: int
     proposed: int
     proposals_refused: int
     refused: str

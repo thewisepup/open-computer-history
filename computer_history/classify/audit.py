@@ -12,7 +12,9 @@ from computer_history.store import (
     CallCounts,
     RunRecord,
     StoredCall,
+    WindowOutcome,
     WindowRecord,
+    prune_calls,
     recent_runs,
     run_call_counts,
     run_record,
@@ -21,6 +23,11 @@ from computer_history.store import (
 )
 
 CALL_RETENTION = timedelta(days=30)
+
+
+def prune_expired_calls(conn: sqlite3.Connection, now: datetime) -> int:
+    """Delete the calls past the call retention and return how many."""
+    return prune_calls(conn, now - CALL_RETENTION)
 
 
 def stored_prompt(request: ModelRequest) -> str:
@@ -71,7 +78,22 @@ def recent_run_audits(conn: sqlite3.Connection, limit: int, *, now: datetime) ->
     return [
         RunAudit(
             run,
-            counts.get(run.id, None if run.started_at < kept_since else CallCounts(0, 0)),
+            counts.get(
+                run.id,
+                None if run.started_at < kept_since and _made_calls(run) else CallCounts(0, 0),
+            ),
         )
         for run in runs
     ]
+
+
+def _made_calls(run: RunRecord) -> bool:
+    """Whether the run's own row shows it called the model: a window labelled or failed, tokens
+    used, or an error that ended it."""
+    windows = run.totals.windows
+    return bool(
+        windows.get(WindowOutcome.LABELLED)
+        or windows.get(WindowOutcome.FAILED)
+        or run.totals.input_tokens
+        or run.error
+    )

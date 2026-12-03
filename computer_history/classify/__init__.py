@@ -2,9 +2,11 @@
 the day's blocks read back.
 
     run.py       classify_once: refuse while signals are behind the projection version,
-      |          then per local day, the windows without a ledger row: decided without a
-      |          call (afk, empty, unobserved) or labelled in batches of up to six, each
-      |          batch's ledger rows and rebuilt blocks written in one transaction
+      |          prune calls past the 30-day retention, then per local day, the windows
+      |          without a ledger row: decided without a call (afk, empty, unobserved) or
+      |          labelled in batches of up to six, each call's row written with its exact
+      |          prompt and raw reply, each batch's ledger rows and rebuilt blocks written
+      |          in one transaction; log records name the run and the call, never their text
       +-- windows.py  the settled span on the 5-minute grid (ActivityWatch's settled-until,
       |               the 14-day horizon), the windows still to do, and what each holds:
       |               attended, AFK and unobserved time, apps ranked by attended time,
@@ -33,6 +35,8 @@ the day's blocks read back.
 
 timeline.py  one local day's blocks and its unlabelled stretches from the ledger, each
              counted only for its part inside the day
+audit.py     a call's prompt as its row stores it; one classification window's ledger
+             row, deciding run and kept calls; the recent runs with their calls counted
 
 Commands build an OpenRouterClient from the key and pass it down; tests pass the
 scripted fake model kept beside the fake host adapter.
@@ -47,6 +51,14 @@ from computer_history.classify.api_key import (
     read_api_key,
     require_api_key,
     store_api_key,
+)
+from computer_history.classify.audit import (
+    CALL_RETENTION,
+    RunAudit,
+    WindowAudit,
+    inspect_window,
+    prompt_messages,
+    recent_run_audits,
 )
 from computer_history.classify.client import (
     CALL_TIMEOUT_SECONDS,
@@ -73,6 +85,7 @@ from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_t
 __all__ = [
     "API_KEY_ACCOUNT",
     "API_KEY_SERVICES",
+    "CALL_RETENTION",
     "CALL_TIMEOUT_SECONDS",
     "MODEL",
     "NO_API_KEY",
@@ -90,14 +103,19 @@ __all__ = [
     "ModelTimeout",
     "OpenRouterClient",
     "Role",
+    "RunAudit",
     "RunReport",
     "TimelineEntry",
     "Usage",
+    "WindowAudit",
     "api_key_set",
     "classify_once",
     "day_timeline",
+    "inspect_window",
     "post_json",
+    "prompt_messages",
     "read_api_key",
+    "recent_run_audits",
     "require_api_key",
     "store_api_key",
     "window_key",

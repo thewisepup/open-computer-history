@@ -17,6 +17,7 @@ from computer_history.classify import (
     ModelClient,
     ModelRateLimited,
     ModelTimeout,
+    ModelUnreachable,
     ParsedLabel,
     Usage,
     WindowActivity,
@@ -47,6 +48,7 @@ class PickKind(Enum):
 class CallFailure(Enum):
     TIMED_OUT = "timed-out"
     RATE_LIMITED = "rate-limited"
+    UNREACHABLE = "unreachable"
     FAILED = "call-failed"
 
 
@@ -224,4 +226,6 @@ def _failure(failed: ModelCallFailed) -> CallFailure:
         return CallFailure.TIMED_OUT
     if isinstance(failed, ModelRateLimited):
         return CallFailure.RATE_LIMITED
+    if isinstance(failed, ModelUnreachable):
+        return CallFailure.UNREACHABLE
     return CallFailure.FAILED

@@ -296,7 +296,7 @@ def test_the_text_budget_is_an_input_of_the_run() -> None:
 
     assert any(sentence in r.messages[1].content for r in generous.requests)
     assert not any(sentence in r.messages[1].content for r in starved.requests)
-    assert any("tokens cut]" in r.messages[1].content for r in starved.requests)
+    assert not any("\n  text: " in r.messages[1].content for r in starved.requests)
 
 
 def gate_cases() -> list[Any]:

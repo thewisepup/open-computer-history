@@ -746,9 +746,8 @@ Answers and scores: ~/Library/Application Support/ComputerHistory-dev/eval/runs/
 the classifier's own batches of up to six, digest, prompt, client and reply
 validation, one call at a time, with the routing every classifier call carries
 and reasoning at `--reasoning` (default `low`). `--text-budget` sets the
-captured-text tokens per window (default 2000; `0` leaves titles and URLs with
-a cut marker), so the budget comparison is one run per budget on the same
-windows. `--windows` takes a labelled-window file, or `synthetic` for the 100
+captured-text tokens per window (default 2000; `0` sends titles and URLs
+only), so the budget comparison is one run per budget on the same windows. `--windows` takes a labelled-window file, or `synthetic` for the 100
 committed synthetic windows (25 each for research, sales, design and
 operations, `computer_history/model_eval/synthetic_windows.json`); repeat it
 for several, default the synthetic ones.
@@ -985,12 +984,13 @@ Nothing to classify: every settled window from 2026-11-17 10:00 to 2026-11-17 11
 
 The `classifier` section of the agent's config file beside the database
 (`agent-config.json`, so dev and stable each have their own) can change the
-caps and the horizon; `computer_history/classify/settings.py` has the
+caps, the horizon and `text_budget_tokens`, the tokens of captured text each
+window's digest may carry; `computer_history/classify/settings.py` has the
 defaults and ranges. A bad value falls back to its default and shows as a
 `config problem:` line in `classify` and `status`:
 
 ```json
-{"classifier": {"daily_cap_usd": 3, "horizon_days": 21}}
+{"classifier": {"daily_cap_usd": 3, "horizon_days": 21, "text_budget_tokens": 4000}}
 ```
 
 ## classify inspect — why a window got its outcome

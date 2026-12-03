@@ -213,8 +213,9 @@ def _classification(
         key, error = ApiKeyState.UNREADABLE, str(exc)
     if conn is None:
         return ClassificationDetails(service, key, error)
+    active = len(active_work_types(conn))
     return ClassificationDetails(
-        service, key, error, len(active_work_types(conn)), work_type_nudge(conn, now=now)
+        service, key, error, active, work_type_nudge(conn, active, now=now)
     )
 
 

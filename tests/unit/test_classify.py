@@ -356,9 +356,10 @@ def test_a_run_ended_by_any_other_error_is_recorded_as_failed_with_its_error(
         for line in path.read_text().splitlines()
         if "classification run" in line
     ]
-    assert (record["msg"], record["level"], record["error"]) == (
-        "classification run failed",
+    assert (record["msg"], record["level"], record["outcome"], record["error"]) == (
+        "classification run finished",
         "error",
+        "crashed",
         "OperationalError",
     )
 

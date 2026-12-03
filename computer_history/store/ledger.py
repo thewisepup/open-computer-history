@@ -210,3 +210,110 @@ def _ledger_row(
             tuple(json.loads(tags)) if tags else (),
         )
     return LedgerRow(to_utc(start), decided, label)
+
+
+@dataclass(frozen=True)
+class WindowRecord:
+    """A classification window's whole ledger row, with its label's project and work type
+    named."""
+
+    start: datetime
+    run_id: int
+    outcome: WindowOutcome
+    attempts: int
+    missing_sources: str | None
+    label: WindowLabel | None
+    project: str | None
+    work_type: str | None
+
+
+def window_record(conn: sqlite3.Connection, start: datetime) -> WindowRecord | None:
+    """The ledger row of the classification window starting at the instant, or None."""
+    row = conn.execute(
+        "SELECT w.window_start, w.outcome, w.project_id, w.work_type_id, w.confidence,"
+        " w.summary, w.tags, w.run_id, w.attempts, w.missing_sources, p.name, t.name"
+        " FROM classification_windows AS w"
+        " LEFT JOIN projects AS p ON p.id = w.project_id"
+        " LEFT JOIN work_types AS t ON t.id = w.work_type_id"
+        " WHERE w.window_start = ?",
+        (utc_iso(start),),
+    ).fetchone()
+    if row is None:
+        return None
+    ledger = _ledger_row(*row[:7])
+    run_id, attempts, missing, project, work_type = row[7:]
+    return WindowRecord(
+        ledger.start, run_id, ledger.outcome, attempts, missing, ledger.label, project, work_type
+    )
+
+
+@dataclass(frozen=True)
+class RunRecord:
+    """A classification run as recorded: when and over what span it ran, with which model and
+    digest version, how it ended, and its totals."""
+
+    id: int
+    started_at: datetime
+    finished_at: datetime | None
+    range_start: datetime
+    range_end: datetime
+    model: str
+    digest_version: int | None
+    status: RunStatus
+    error: str | None
+    totals: RunTotals
+
+
+_RUN_COLUMNS = (
+    "id, started_at, finished_at, range_start, range_end, model, digest_version, status, error,"
+    f" json_array({', '.join(_COUNT_COLUMNS.values())}), input_tokens, output_tokens, cost"
+)
+
+
+def run_record(conn: sqlite3.Connection, run_id: int) -> RunRecord | None:
+    row = conn.execute(
+        f"SELECT {_RUN_COLUMNS} FROM classification_runs WHERE id = ?", (run_id,)
+    ).fetchone()
+    return None if row is None else _run_record(*row)
+
+
+def recent_runs(conn: sqlite3.Connection, limit: int) -> list[RunRecord]:
+    """The most recent runs, newest first."""
+    rows = conn.execute(
+        f"SELECT {_RUN_COLUMNS} FROM classification_runs ORDER BY id DESC LIMIT ?", (limit,)
+    )
+    return [_run_record(*row) for row in rows]
+
+
+def _run_record(
+    run_id: int,
+    started_at: str,
+    finished_at: str | None,
+    range_start: str,
+    range_end: str,
+    model: str,
+    digest_version: int | None,
+    status: str,
+    error: str | None,
+    counts: str,
+    input_tokens: int,
+    output_tokens: int,
+    cost: float,
+) -> RunRecord:
+    return RunRecord(
+        run_id,
+        to_utc(started_at),
+        None if finished_at is None else to_utc(finished_at),
+        to_utc(range_start),
+        to_utc(range_end),
+        model,
+        digest_version,
+        RunStatus(status),
+        error,
+        RunTotals(
+            dict(zip(_COUNT_COLUMNS, json.loads(counts), strict=True)),
+            input_tokens,
+            output_tokens,
+            cost,
+        ),
+    )

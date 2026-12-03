@@ -9,7 +9,9 @@ status, screenshots  -> read queries
 projects, work_types -> the projects and work types a window may be labelled with;
                         add_work_types, the user's new work types in one transaction
 ledger               -> the classified frontier (one row per decided classification window,
-                        its window label) and classification_runs
+                        its window label) and classification_runs, written and read back
+calls                -> the call audit: each model call's prompt, reply, errors and cost,
+                        pruned by age
 blocks               -> record_windows: ledger rows + blocks rebuilt from window labels, one
                         transaction; blocks_between for the timeline
 backup, contents -> copies and digests
@@ -25,6 +27,15 @@ from computer_history.store.backup import (
     snapshot_database,
 )
 from computer_history.store.blocks import blocks_between, record_windows
+from computer_history.store.calls import (
+    CallCounts,
+    ClassificationCall,
+    StoredCall,
+    insert_call,
+    prune_calls,
+    run_call_counts,
+    window_calls,
+)
 from computer_history.store.contents import content_digest
 from computer_history.store.db import (
     Migration,
@@ -41,15 +52,20 @@ from computer_history.store.ledger import (
     CLASSIFICATION_WINDOW,
     DecidedWindow,
     LedgerRow,
+    RunRecord,
     RunStatus,
     RunTotals,
     WindowLabel,
     WindowOutcome,
+    WindowRecord,
     decided_window_starts,
     finish_run,
     labelled_time_since,
     ledger_rows,
+    recent_runs,
+    run_record,
     start_run,
+    window_record,
 )
 from computer_history.store.observations import (
     InsertResult,
@@ -139,6 +155,8 @@ __all__ = [
     "STATUS_WINDOW",
     "VERSIONS_FOLDER_NAME",
     "ActiveWorkType",
+    "CallCounts",
+    "ClassificationCall",
     "DatabaseCopy",
     "DatabaseExists",
     "DatabaseInUse",
@@ -161,6 +179,7 @@ __all__ = [
     "RebuildAborted",
     "RebuildDatabaseError",
     "RebuildResult",
+    "RunRecord",
     "RunStatus",
     "RunTotals",
     "RunningCode",
@@ -170,9 +189,11 @@ __all__ = [
     "SourceSummary",
     "SpoolHold",
     "StoreState",
+    "StoredCall",
     "UnclaimedSource",
     "WindowLabel",
     "WindowOutcome",
+    "WindowRecord",
     "active_work_types",
     "add_work_types",
     "backup_database",
@@ -190,6 +211,7 @@ __all__ = [
     "first_observation_at",
     "first_screenshot_at",
     "get_progress",
+    "insert_call",
     "insert_observations",
     "labelled_time_since",
     "latest_payload_value",
@@ -202,7 +224,9 @@ __all__ = [
     "open_store",
     "payload_values",
     "projection_version",
+    "prune_calls",
     "rebuild_signals",
+    "recent_runs",
     "record_windows",
     "refuse_live",
     "refuse_live_in_dev",
@@ -210,6 +234,8 @@ __all__ = [
     "resolve_db_path",
     "resolve_dev_db_path",
     "restore_database",
+    "run_call_counts",
+    "run_record",
     "running_code",
     "schema_version",
     "screenshot_totals",
@@ -227,5 +253,7 @@ __all__ = [
     "to_utc",
     "transaction",
     "utc_iso",
+    "window_calls",
+    "window_record",
     "work_type_names",
 ]

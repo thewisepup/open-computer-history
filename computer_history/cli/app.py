@@ -17,6 +17,7 @@ from computer_history.cli.backfill import cmd_backfill
 from computer_history.cli.backup import backup_arg, cmd_backup, cmd_restore
 from computer_history.cli.classifier import add_classifier_commands, cmd_classifier
 from computer_history.cli.classify import classify_arguments, cmd_classify
+from computer_history.cli.db import DB_PATH_HELP, db_path_after_command
 from computer_history.cli.dev import add_dev_commands, cmd_dev
 from computer_history.cli.ingest import cmd_ingest
 from computer_history.cli.install import cmd_install, cmd_uninstall
@@ -41,10 +42,6 @@ from computer_history.stable import (
     stable_layout,
 )
 from computer_history.store import (
-    DATABASE_NAME,
-    DB_ENV_VAR,
-    DEV_FOLDER_NAME,
-    LIVE_FOLDER_NAME,
     LiveDatabaseRefused,
     Profile,
     live_folder,
@@ -63,13 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="computer-history",
         description="Local activity store and ActivityWatch ingest.",
     )
-    db_help = (
-        f"SQLite database path (default: ${DB_ENV_VAR}, else {DATABASE_NAME} in the profile's"
-        f" data folder: ~/Library/Application Support/{DEV_FOLDER_NAME}/ for dev,"
-        f" {LIVE_FOLDER_NAME}/ for stable). For dev snapshot it is where the copy goes, always"
-        " dev's database whichever profile runs"
-    )
-    parser.add_argument("--db-path", help=db_help)
+    parser.add_argument("--db-path", help=DB_PATH_HELP)
     parser.add_argument(
         "--spool-reads",
         action=PrintSpoolReads,
@@ -85,8 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
         " $COMPUTER_HISTORY_LOG_LEVEL, else INFO to the file and, except for ingest --watch,"
         " WARNING to stderr)",
     )
-    db_after_command = argparse.ArgumentParser(add_help=False)
-    db_after_command.add_argument("--db-path", default=argparse.SUPPRESS, help=db_help)
+    db_after_command = db_path_after_command()
     aw = argparse.ArgumentParser(add_help=False)
     aw.add_argument(
         "--aw-url",
@@ -393,8 +383,9 @@ COMMANDS: dict[str, Command] = {
         ),
         Command(
             "classify",
-            "Label every settled classification window not yet decided, then rebuild the blocks"
-            " around them.",
+            "Classification: --once labels every settled window not yet decided and rebuilds the"
+            " blocks around them, inspect shows why a window got its outcome, runs lists recent"
+            " runs.",
             cmd_classify,
             classify_arguments,
             needs_db=True,

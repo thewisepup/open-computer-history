@@ -18,7 +18,13 @@ the day's blocks read back.
       |          would eat into the cap's reserve for fresh windows, each window keeping
       |          its old label until a new one replaces it; log
       |          records name the run and the call, never their text; a failed call in the
-      |          first minutes after a start or wake raises its own failure
+      |          first minutes after a start or wake raises its own failure;
+      |          classify_range runs the same over a range past the horizon (no late
+      |          windows, no startup gate) for a classification backfill
+      +-- past_horizon.py  a classification backfill's plan, writing nothing: its range
+      |               on the grid, refused inside the horizon, the windows still to do
+      |               from where history begins and their most cost, the cap they count
+      |               against, and the failed windows --retry-failed would clear
       +-- spend.py    the spend cap: what runs started this local day and month spent, a
       |               call's estimate from the last week's cost per window (or per token),
       |               the limit a call would cross, whether a full call would cross one
@@ -71,7 +77,8 @@ the day's blocks read back.
 
 signals.py   refuse while the signals were projected by an older projection version
 run_lock.py  one run at a time: a lock file beside the database, which a second run waits
-             up to a minute for and then gives up, and which the OS lets go when a run dies
+             up to a minute for and then gives up, and which the OS lets go when a run dies;
+             a backfill marks it, and the hourly run skips at once instead of waiting
 streak.py    each run counted on its own failure streak (a file beside the database):
              failed when no model call brought back a reply, ok once one did, neither
              when it made no call or, unless a call answered, when it timed out or could
@@ -84,6 +91,10 @@ bootstrap.py the bootstrap re-label work-types add offers: queued once, at most 
              and above that only when confirmed, after its estimate (windows, tokens and cost
              from the last week's mean per window sent, days within what the cap leaves it);
              its progress in local days
+needs_you.py  the needs-you items, derived from the store: windows past the horizon still
+              to do (with the backfill command and its cost) and the monthly cap hit in 2
+              of the last 3 months; the hourly run notifies each once, remembered in a file
+              beside the database until it clears
 
 timeline.py  one local day's blocks and its unlabelled stretches from the ledger, each
              counted only for its part inside the day
@@ -170,6 +181,19 @@ from computer_history.classify.labels import (
     ParsedLabel,
     parse_labels,
 )
+from computer_history.classify.needs_you import (
+    NEEDS_YOU_FILE_NAME,
+    NeedsYou,
+    NeedsYouKind,
+    needs_you,
+    needs_you_text,
+    notify_needs_you,
+)
+from computer_history.classify.past_horizon import (
+    PastHorizonPlan,
+    failed_to_retry,
+    plan_past_horizon,
+)
 from computer_history.classify.prompt import HANDLE_PREFIX, Hint, build_request, project_choices
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN
 from computer_history.classify.run import (
@@ -177,8 +201,14 @@ from computer_history.classify.run import (
     RunReport,
     classification_batches,
     classify_once,
+    classify_range,
 )
-from computer_history.classify.run_lock import RUN_LOCK_NAME, RunBusy, holding_run_lock
+from computer_history.classify.run_lock import (
+    RUN_LOCK_NAME,
+    BackfillRunning,
+    RunBusy,
+    holding_run_lock,
+)
 from computer_history.classify.settings import (
     DAILY_CAP,
     MONTHLY_CAP,
@@ -245,6 +275,7 @@ __all__ = [
     "MODEL",
     "MONTHLY_CAP",
     "NAME_PUNCTUATION",
+    "NEEDS_YOU_FILE_NAME",
     "NEW_PROJECT",
     "NO_API_KEY",
     "NO_PROJECT",
@@ -259,6 +290,7 @@ __all__ = [
     "UNTYPED_SHARE_FOR_NUDGE",
     "ApiKeyNotStored",
     "AppTime",
+    "BackfillRunning",
     "BootstrapEstimate",
     "BootstrapOffer",
     "BootstrapProgress",
@@ -280,8 +312,11 @@ __all__ = [
     "ModelRequest",
     "ModelTimeout",
     "ModelUnreachable",
+    "NeedsYou",
+    "NeedsYouKind",
     "OpenRouterClient",
     "ParsedLabel",
+    "PastHorizonPlan",
     "ReasoningEffort",
     "Role",
     "RunAudit",
@@ -308,14 +343,20 @@ __all__ = [
     "classify_counted",
     "classify_health_file",
     "classify_once",
+    "classify_range",
     "classify_streak",
     "current_cap",
     "day_timeline",
+    "failed_to_retry",
     "frontier_state",
     "holding_run_lock",
     "inspect_window",
+    "needs_you",
+    "needs_you_text",
+    "notify_needs_you",
     "offer_bootstrap",
     "parse_labels",
+    "plan_past_horizon",
     "post_json",
     "project_choices",
     "prompt_messages",

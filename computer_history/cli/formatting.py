@@ -5,7 +5,7 @@ from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 
 from computer_history.stable import RELEASE_GATE, GateVerdict, version_name
-from computer_history.store import DatabaseCopy
+from computer_history.store import CLASSIFICATION_WINDOW, DatabaseCopy
 from computer_history.text import duration
 from computer_history.watchdog import Check, Finding, Reason, Verdict
 
@@ -30,6 +30,12 @@ def ago(value: datetime | None, now: datetime) -> str:
 
 def plural(noun: str, count: int) -> str:
     return noun if count == 1 else f"{noun}s"
+
+
+def windows(count: int) -> str:
+    """A count of classification windows with the time they cover."""
+    covered = duration(count * CLASSIFICATION_WINDOW.total_seconds())
+    return f"{count:,} {plural('window', count)} ({covered})"
 
 
 def local_midnight(now: datetime) -> datetime:

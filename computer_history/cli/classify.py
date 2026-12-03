@@ -8,6 +8,7 @@ from functools import partial
 from pathlib import Path
 
 from computer_history.classify import (
+    BackfillRunning,
     ClassifierSettings,
     OpenRouterClient,
     RunAudit,
@@ -19,6 +20,7 @@ from computer_history.classify import (
     classify_streak,
     holding_run_lock,
     inspect_window,
+    notify_needs_you,
     prompt_messages,
     prune_expired_calls,
     read_settings,
@@ -124,39 +126,66 @@ def classifier_settings(database: Path) -> ClassifierSettings:
 
 def cmd_classify_once(args: argparse.Namespace) -> int:
     settings = classifier_settings(args.database)
-    with (
-        holding_run_lock(args.database),
-        opened_store(args.database, Purpose.WRITE_EXISTING) as conn,
-    ):
-        now = formatting.utc_now()
-        watchdog, _ = WatchdogFile.beside(args.database).read()
-        problems = _problems(watchdog, now)
-        agent = problems.get(Check.CAPTURE_AGENT)
-        health = SourceHealth(
-            resolve_spool_path(args.spool_path, args.database, args.profile),
-            agent_dead_since=None if agent is None else agent.last_seen,
-            activitywatch_down=Check.ACTIVITYWATCH in problems,
-            watching_since=running_since(watchdog, now),
-        )
-        prune_expired_calls(conn, now)
-        client = OpenRouterClient(require_api_key(args.host, args.profile))
-        streak = classify_streak(args.database, partial(notify_streak, args.host))
-        report = classify_counted(
-            conn,
-            client,
-            args.host,
-            streak,
-            now=now,
-            health=health,
-            horizon=settings.horizon,
-            cap=settings.cap,
-            text_budget=settings.text_budget,
-        )
+    try:
+        report = _classify_once(args, settings)
+    except BackfillRunning as exc:
+        log.info("classification run skipped", extra=fields(error=str(exc)))
+        print(f"Skipped: {exc}; the next hourly run takes what it leaves.")
+        return 0
     for line in report_lines(report):
         print(line)
     for problem in settings.problems:
         print(f"  config problem: {problem}")
     return 0
+
+
+def _classify_once(
+    args: argparse.Namespace, settings: ClassifierSettings
+) -> RunReport | StartupGate | None:
+    with (
+        holding_run_lock(args.database),
+        opened_store(args.database, Purpose.WRITE_EXISTING) as conn,
+    ):
+        now = formatting.utc_now()
+        health = source_health(args, now)
+        prune_expired_calls(conn, now)
+        client = OpenRouterClient(require_api_key(args.host, args.profile))
+        streak = classify_streak(args.database, partial(notify_streak, args.host))
+        try:
+            return classify_counted(
+                conn,
+                client,
+                args.host,
+                streak,
+                now=now,
+                health=health,
+                horizon=settings.horizon,
+                cap=settings.cap,
+                text_budget=settings.text_budget,
+            )
+        finally:
+            notify_needs_you(
+                conn,
+                args.database,
+                args.profile,
+                args.host,
+                now=now,
+                horizon=settings.horizon,
+                cap=settings.cap,
+            )
+
+
+def source_health(args: argparse.Namespace, now: datetime) -> SourceHealth:
+    """The spool and what the running watchdog last judged of the sources."""
+    watchdog, _ = WatchdogFile.beside(args.database).read()
+    problems = _problems(watchdog, now)
+    agent = problems.get(Check.CAPTURE_AGENT)
+    return SourceHealth(
+        resolve_spool_path(args.spool_path, args.database, args.profile),
+        agent_dead_since=None if agent is None else agent.last_seen,
+        activitywatch_down=Check.ACTIVITYWATCH in problems,
+        watching_since=running_since(watchdog, now),
+    )
 
 
 def _problems(watchdog: WatchdogState, now: datetime) -> dict[Check, Finding]:

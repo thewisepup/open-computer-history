@@ -55,21 +55,6 @@ STORE_FUNCTION_EXEMPTIONS: Mapping[str, tuple[str, str]] = {
         "bootstrap_relabel",
         "moves the bootstrap re-label's progress; checked in tests/unit/test_bootstrap_relabel.py",
     ),
-    "relabel_extent": (
-        "classification_windows",
-        "counts the classification ledger's labelled windows outside corrected blocks; checked"
-        " in tests/unit/test_bootstrap_relabel.py",
-    ),
-    "sent_windows_since": (
-        "classification_windows",
-        "counts the classification ledger's windows sent in the last week; the re-label"
-        " reserve it feeds is checked in tests/unit/test_bootstrap_relabel.py",
-    ),
-    "relabel_windows": (
-        "classification_windows",
-        "reads the classification ledger's labelled windows outside corrected blocks; checked"
-        " in tests/unit/test_bootstrap_relabel.py",
-    ),
 }
 FIELD_EXEMPTIONS: Mapping[tuple[type, str], str] = {}
 PROBES: Mapping[tuple[type, str], object] = {

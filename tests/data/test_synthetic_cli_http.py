@@ -14,11 +14,12 @@ from urllib.request import urlopen
 import pytest
 from aw_http import aw_server, served_over_http
 from db_states import stored_progress
+from shared_datasets import SharedDataset, SharedDatasetLoader
 
 from computer_history.sources.activitywatch import DEFAULT_AW_URL, AWClient, AWError
 from computer_history.sources.capture_spool import WINDOW_TEXT_SOURCE
-from computer_history.store import connect, content_digest, utc_iso
-from computer_history.synthetic import SCENARIOS, Dataset, DatasetInputs, build_dataset
+from computer_history.store import connect, connect_immutable, content_digest, utc_iso
+from computer_history.synthetic import SCENARIOS, DatasetInputs
 from computer_history.synthetic.activitywatch import ActivityWatchRenderer, RenderedActivityWatch
 from computer_history.synthetic.aw_api import ServedAW
 from computer_history.synthetic.spool import RENDERED_SPOOL_FOLDER
@@ -31,10 +32,10 @@ DEVELOPER_DAY = DatasetInputs(persona="developer", scenario="typical", tier="day
 
 @pytest.mark.parametrize("scenario", sorted(SCENARIOS))
 def test_the_real_cli_over_http_stores_what_the_in_process_build_stores(
-    tmp_path: Path, scenario: str
+    tmp_path: Path, shared_dataset: SharedDatasetLoader, scenario: str
 ) -> None:
     inputs = DatasetInputs(persona="developer", scenario=scenario, tier="day", seed=1)
-    dataset = build_dataset(inputs, tmp_path / "in-process")
+    dataset = shared_dataset(inputs)
     spool = tmp_path / "cli" / "spool"
     shutil.copytree(dataset.db_path.parent / RENDERED_SPOOL_FOLDER, spool)
     db_path = tmp_path / "cli" / "history.db"
@@ -45,7 +46,7 @@ def test_the_real_cli_over_http_stores_what_the_in_process_build_stores(
         _run_cli(tmp_path, "--db-path", db_path, "ingest", "--aw-url", url, "--spool-path", spool)
     finished = datetime.now(UTC)
 
-    in_process, cli = connect(dataset.db_path), connect(db_path)
+    in_process, cli = connect_immutable(dataset.db_path), connect(db_path)
     try:
         assert content_digest(cli, progress=False) == content_digest(in_process, progress=False)
         assert _progress(cli, WINDOW_TEXT_SOURCE) == _progress(in_process, WINDOW_TEXT_SOURCE)
@@ -61,8 +62,8 @@ def test_the_real_cli_over_http_stores_what_the_in_process_build_stores(
     assert list(spool.glob("*.jsonl")) == []
 
 
-def test_the_http_server_answers_as_the_in_process_api(tmp_path: Path) -> None:
-    served = _served(build_dataset(DEVELOPER_DAY, tmp_path / "day"))
+def test_the_http_server_answers_as_the_in_process_api(shared_dataset: SharedDatasetLoader) -> None:
+    served = _served(shared_dataset(DEVELOPER_DAY))
 
     with served_over_http(served) as url:
         client = AWClient(url)
@@ -90,8 +91,10 @@ def test_the_http_server_answers_as_the_in_process_api(tmp_path: Path) -> None:
         assert refused.value.code == 400
 
 
-def test_the_http_server_binds_only_loopback_on_an_ephemeral_port(tmp_path: Path) -> None:
-    served = _served(build_dataset(DEVELOPER_DAY, tmp_path / "day"))
+def test_the_http_server_binds_only_loopback_on_an_ephemeral_port(
+    shared_dataset: SharedDatasetLoader,
+) -> None:
+    served = _served(shared_dataset(DEVELOPER_DAY))
 
     server = aw_server(served)
     try:
@@ -106,7 +109,7 @@ def test_the_http_server_binds_only_loopback_on_an_ephemeral_port(tmp_path: Path
     assert len(ports) == 3 and LIVE_AW_PORT not in ports
 
 
-def _served(dataset: Dataset) -> ServedAW:
+def _served(dataset: SharedDataset) -> ServedAW:
     rendered = dataset.rendered[ActivityWatchRenderer.name]
     assert isinstance(rendered, RenderedActivityWatch)
     return ServedAW(rendered.buckets, rendered.events)

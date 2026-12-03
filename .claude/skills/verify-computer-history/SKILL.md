@@ -117,7 +117,7 @@ to apply when it fails:
 | `$C spool-seed --now` | Writes one fresh `capture` record timestamped now (makes the agent's check read `ok: recording`). |
 | `$C spool-seed --bad` | Writes a file with 2 valid records and one torn line (the ingest must reject the line and set the file aside). |
 | `$C spool-ls` | Lists the spool tree, `unreadable/` included. |
-| `$C sql [--json] "<SELECT ...>"` | Query on the run's database with `PRAGMA query_only=1` (writes are refused); refuses when the database does not exist yet. `--json` prints the rows as a JSON array (`sqlite3 -json`; nothing for no rows). |
+| `$C sql [--json] "<SELECT ...>"` | Query on the run's database with `PRAGMA query_only=1` (writes are refused); refuses when the database does not exist yet. `--json` prints the rows as a JSON array (`[]` for no rows). |
 | `$C cli status --json` | The status report as one JSON object (the CLI README's `status` section); with `doctor --json` and `sql --json`, the way to check a run's state without parsing text. |
 | `$C aw-advance` | Closes the growing ActivityWatch events (see Launch). |
 | `$C watch-start` / `$C watch-stop` | Runs `ingest --watch` in the background (60s cycles, first cycle immediately) and returns once that first cycle is logged / stops it with SIGINT. |

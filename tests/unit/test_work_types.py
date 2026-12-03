@@ -160,13 +160,7 @@ def test_a_field_before_any_type_is_a_usage_error(work_types: RunWorkTypes) -> N
 def label_windows(conn: sqlite3.Connection, count: int, *, end: datetime) -> None:
     start = end - CLASSIFICATION_WINDOW * count
     run_id = start_run(
-        conn,
-        started_at=end,
-        range_start=start,
-        range_end=end,
-        model="fake",
-        digest_version=1,
-        text_budget=2000,
+        conn, started_at=end, range_start=start, range_end=end, model="fake", digest_version=1
     )
     windows = [
         DecidedWindow(

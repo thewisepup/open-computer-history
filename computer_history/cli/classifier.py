@@ -24,16 +24,20 @@ def cmd_classifier(args: argparse.Namespace) -> int:
 
 
 def cmd_set_key(args: argparse.Namespace) -> int:
+    service = store_api_key(args.host, args.profile, hidden_key(KEY_PROMPT))
+    print(f'Stored the OpenRouter API key in the Keychain entry "{service}".')
+    return 0
+
+
+def hidden_key(prompt: str) -> str:
+    """The key typed at a prompt that doesn't echo it, empty for Ctrl-D."""
     try:
-        key = getpass.getpass(KEY_PROMPT)
+        return getpass.getpass(prompt)
     except EOFError:
-        key = ""
+        return ""
     except KeyboardInterrupt:
         print(file=sys.stderr)
         raise ApiKeyNotStored("interrupted, nothing stored") from None
-    service = store_api_key(args.host, args.profile, key)
-    print(f'Stored the OpenRouter API key in the Keychain entry "{service}".')
-    return 0
 
 
 CLASSIFIER_HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {"set-key": cmd_set_key}

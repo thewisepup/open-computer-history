@@ -224,6 +224,7 @@ def test_no_private_names_imported_across_modules(path: Path) -> None:
 
 FORBIDDEN_IMPORTS = {
     "host": (
+        "computer_history.model_eval",
         "computer_history.classify",
         "computer_history.store",
         "computer_history.sources",
@@ -234,6 +235,7 @@ FORBIDDEN_IMPORTS = {
         "computer_history.cli",
     ),
     "store": (
+        "computer_history.model_eval",
         "computer_history.classify",
         "computer_history.sources",
         "computer_history.synthetic",
@@ -243,6 +245,7 @@ FORBIDDEN_IMPORTS = {
         "computer_history.cli",
     ),
     "sources": (
+        "computer_history.model_eval",
         "computer_history.classify",
         "computer_history.synthetic",
         "computer_history.stable",
@@ -271,6 +274,7 @@ FORBIDDEN_IMPORTS = {
     ),
     "status": ("computer_history.synthetic", "computer_history.cli"),
     "scrub": (
+        "computer_history.model_eval",
         "computer_history.host",
         "computer_history.logs",
         "computer_history.store",
@@ -282,6 +286,14 @@ FORBIDDEN_IMPORTS = {
         "computer_history.cli",
     ),
     "classify": (
+        "computer_history.model_eval",
+        "computer_history.synthetic",
+        "computer_history.stable",
+        "computer_history.watchdog",
+        "computer_history.status",
+        "computer_history.cli",
+    ),
+    "model_eval": (
         "computer_history.synthetic",
         "computer_history.stable",
         "computer_history.watchdog",
@@ -1085,9 +1097,9 @@ CATCHES_A_LIBRARY_ERROR = {
     " date.fromisoformat's error into the ArgumentTypeError argparse prints",
     "computer_history/cli/classify.py::window_arg::ValueError": "argparse's type hook: it turns"
     " datetime.fromisoformat's error into the ArgumentTypeError argparse prints",
-    "computer_history/cli/classifier.py::cmd_set_key::EOFError": "Ctrl-D at the hidden key prompt"
+    "computer_history/cli/classifier.py::hidden_key::EOFError": "Ctrl-D at the hidden key prompt"
     " is an empty answer, refused as no key given",
-    "computer_history/cli/classifier.py::cmd_set_key::KeyboardInterrupt": "Ctrl-C at the hidden"
+    "computer_history/cli/classifier.py::hidden_key::KeyboardInterrupt": "Ctrl-C at the hidden"
     " key prompt stores nothing and fails without a traceback",
     "computer_history/cli/ingest.py::cmd_ingest::KeyboardInterrupt": "Ctrl-C is how ingest"
     " --watch stops, and it exits 0",

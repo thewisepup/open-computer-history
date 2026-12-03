@@ -50,14 +50,17 @@ the day's blocks read back.
       |               proposed project while the run has made fewer than 3
       +-- client.py   ModelClient (the Protocol): a request (messages, a strict JSON
       |               schema, an output-token cap) -> the reply's text with the tokens
-      |               and cost OpenRouter reported (also carried by a failed call that
-      |               reported them), ModelTimeout and ModelRateLimited among its
-      |               failures; OpenRouterClient sends it over HTTPS with the model, the
-      |               routing every call carries and a 120 s deadline on the whole call
+      |               (reasoning ones among them) and cost OpenRouter reported (also
+      |               carried by a failed call that reported them), ModelTimeout and
+      |               ModelRateLimited among its failures; OpenRouterClient sends it over
+      |               HTTPS with the model (the classifier's unless an eval names
+      |               another), its reasoning effort, the routing every call carries and a
+      |               120 s deadline on the whole call
       +-- api_key.py  the profile's Keychain entry (dev and stable apart) for the
                       OpenRouter API key, read, stored and checked for (without
                       reading it) through the host adapter; with no key,
-                      classification is off
+                      classification is off; any OpenRouter key stored in an entry
+                      a caller names
 
 run_lock.py  one run at a time: a lock file beside the database, which a second run waits
              up to a minute for and then gives up, and which the OS lets go when a run dies
@@ -93,6 +96,7 @@ from computer_history.classify.api_key import (
     read_api_key,
     require_api_key,
     store_api_key,
+    store_openrouter_key,
 )
 from computer_history.classify.audit import (
     CALL_RETENTION,
@@ -108,6 +112,7 @@ from computer_history.classify.client import (
     MODEL,
     OPENROUTER_URL,
     PROVIDER_ROUTING,
+    REASONING_EFFORT,
     HttpAnswer,
     Message,
     ModelCallFailed,
@@ -117,15 +122,30 @@ from computer_history.classify.client import (
     ModelRequest,
     ModelTimeout,
     OpenRouterClient,
+    ReasoningEffort,
     Role,
     Usage,
     post_json,
 )
 from computer_history.classify.digest import window_key
 from computer_history.classify.frontier import FrontierState, Unsettled, frontier_state
-from computer_history.classify.run import RunReport, classify_once
+from computer_history.classify.labels import (
+    MIN_CONFIDENCE,
+    NO_PROJECT,
+    NO_WORK_TYPE,
+    InvalidReply,
+    ParsedLabel,
+    parse_labels,
+)
+from computer_history.classify.prompt import Hint, build_request, project_choices
+from computer_history.classify.run import (
+    MAX_BATCH_GAP,
+    RunReport,
+    classification_batches,
+    classify_once,
+)
 from computer_history.classify.run_lock import RUN_LOCK_NAME, RunBusy, holding_run_lock
-from computer_history.classify.settings import read_settings
+from computer_history.classify.settings import MONTHLY_CAP, read_settings
 from computer_history.classify.spend import (
     CapLimit,
     Capped,
@@ -141,8 +161,15 @@ from computer_history.classify.streak import (
     classify_health_file,
     classify_streak,
 )
+from computer_history.classify.text_budget import DEFAULT_TEXT_BUDGET
 from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_timeline
-from computer_history.classify.windows import SourceHealth
+from computer_history.classify.windows import (
+    AppTime,
+    CapturedText,
+    SourceHealth,
+    TextKind,
+    WindowActivity,
+)
 from computer_history.classify.work_types import (
     MAX_PROMPT_LINE_LENGTH,
     WorkTypeNudge,
@@ -155,19 +182,30 @@ __all__ = [
     "API_KEY_SERVICES",
     "CALL_RETENTION",
     "CALL_TIMEOUT_SECONDS",
+    "DEFAULT_TEXT_BUDGET",
     "FAILED_RUNS_BEFORE_ALERT",
+    "MAX_BATCH_GAP",
     "MAX_PROMPT_LINE_LENGTH",
+    "MIN_CONFIDENCE",
     "MODEL",
+    "MONTHLY_CAP",
     "NO_API_KEY",
+    "NO_PROJECT",
+    "NO_WORK_TYPE",
     "OPENROUTER_URL",
     "PROVIDER_ROUTING",
+    "REASONING_EFFORT",
     "RUN_LOCK_NAME",
     "ApiKeyNotStored",
+    "AppTime",
     "CapLimit",
     "Capped",
+    "CapturedText",
     "DayTimeline",
     "FrontierState",
+    "Hint",
     "HttpAnswer",
+    "InvalidReply",
     "Message",
     "ModelCallFailed",
     "ModelClient",
@@ -176,6 +214,8 @@ __all__ = [
     "ModelRequest",
     "ModelTimeout",
     "OpenRouterClient",
+    "ParsedLabel",
+    "ReasoningEffort",
     "Role",
     "RunAudit",
     "RunBusy",
@@ -184,13 +224,17 @@ __all__ = [
     "Spend",
     "SpendCap",
     "StartupGate",
+    "TextKind",
     "TimelineEntry",
     "Unsettled",
     "Usage",
+    "WindowActivity",
     "WindowAudit",
     "WorkTypeNudge",
     "add_new_work_types",
     "api_key_set",
+    "build_request",
+    "classification_batches",
     "classify_counted",
     "classify_health_file",
     "classify_once",
@@ -200,7 +244,9 @@ __all__ = [
     "frontier_state",
     "holding_run_lock",
     "inspect_window",
+    "parse_labels",
     "post_json",
+    "project_choices",
     "prompt_messages",
     "prune_expired_calls",
     "read_api_key",
@@ -209,6 +255,7 @@ __all__ = [
     "require_api_key",
     "spend",
     "store_api_key",
+    "store_openrouter_key",
     "window_key",
     "work_type_nudge",
 ]

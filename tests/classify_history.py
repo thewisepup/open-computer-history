@@ -98,6 +98,10 @@ class History:
             timed_out=None,
         )
 
+    def moment(self, minute: float, kind: str) -> None:
+        """A slept or woke record the capture agent wrote at the minute."""
+        self._capture(WINDOW_TEXT_SOURCE, minute, kind)
+
     def settle(self, minute: float, *streams: str) -> None:
         """The streams, every ActivityWatch stream by default, settled up to the minute."""
         until = self.at(minute)

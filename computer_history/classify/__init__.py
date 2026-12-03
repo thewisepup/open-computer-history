@@ -2,21 +2,28 @@
 the day's blocks read back.
 
     run.py       classify_once: refuse while signals are behind the projection version,
-      |          then per local day (newest first, each oldest first) the windows without
-      |          a ledger row, then those late data has reached (their old rows kept until
-      |          replaced), each marked with its missing streams: decided without a call
-      |          (afk, empty, unobserved) or labelled in batches of up to six, each call's
-      |          row written to the call audit, each batch's ledger rows and rebuilt blocks
-      |          written in one transaction; log records name the run and the call, never
-      |          their text
+      |          wait while the startup gate is shut, then per local day (newest first,
+      |          each oldest first) the windows without a ledger row, then those late
+      |          data has reached (their old rows kept until replaced), each marked with
+      |          its missing streams: decided without a call (afk, empty, unobserved) or
+      |          labelled in batches of up to six, each call's row written to the call
+      |          audit, each batch's ledger rows and rebuilt blocks written in one
+      |          transaction; log records name the run and the call, never their text;
+      |          a failed call in the first minutes after a start or wake raises its
+      |          own failure
+      +-- startup.py  the startup gate: for half an hour at most after the newest start
+      |               or wake, wait while records from before it or the wake's own are in
+      |               the spool, and until ActivityWatch has answered since
+      +-- awake.py    whether the Mac was awake long enough between two instants: asleep
+      |               from each slept record until the next record
       +-- windows.py  the settled span on the 5-minute grid (each working ActivityWatch
       |               stream's settled-until, finished spool files waiting, the 14-day
       |               horizon) and its missing streams (stalled streams, a dead capture
-      |               agent, records still in the spool), the windows still to do, and what
-      |               each holds: attended, AFK and unobserved time (captures standing in
-      |               where there is no AFK verdict or window focus), apps ranked by
-      |               attended time, and the window and recognized text captured outside
-      |               AFK time
+      |               agent, records still in the spool; stall clocks count awake time),
+      |               the windows still to do, and what each holds: attended, AFK and
+      |               unobserved time (captures standing in where there is no AFK
+      |               verdict or window focus), apps ranked by attended time, and the
+      |               window and recognized text captured outside AFK time
       +-- digest.py   one window as text: its coverage header and apps with titles, URLs
       |               (domain and path) and captured text
       |   +-- text_budget.py  only 8-word runs the window had not shown yet (window text
@@ -99,6 +106,7 @@ from computer_history.classify.client import (
 )
 from computer_history.classify.digest import window_key
 from computer_history.classify.run import RunReport, classify_once
+from computer_history.classify.startup import StartupGate
 from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_timeline
 from computer_history.classify.windows import SourceHealth
 from computer_history.classify.work_types import (
@@ -133,6 +141,7 @@ __all__ = [
     "RunAudit",
     "RunReport",
     "SourceHealth",
+    "StartupGate",
     "TimelineEntry",
     "Usage",
     "WindowAudit",

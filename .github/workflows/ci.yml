@@ -15,6 +15,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       python: ${{ steps.reach.outputs.python }}
+      data: ${{ steps.reach.outputs.data }}
       e2e: ${{ steps.reach.outputs.e2e }}
       agent: ${{ steps.reach.outputs.agent }}
     steps:
@@ -70,7 +71,7 @@ jobs:
 
   data:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.data != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -82,7 +83,7 @@ jobs:
         with:
           enable-cache: false
       - run: uv pip install --system -e '.[test,dev]'
-      - run: python -m pytest -q -n auto --dist worksteal tests/data
+      - run: python -m pytest -q -n auto --dist worksteal tests/data --durations=15
 
   poc:
     needs: changes

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from computer_history.classify.client import ModelClient
 from computer_history.classify.run import RunReport, classify_once
+from computer_history.classify.windows import SourceHealth
 from computer_history.failures import named
 from computer_history.sources import FailureStreak, HealthFile, StreakAlert, StreakSubject
 from computer_history.store import recent_runs, run_call_counts
@@ -29,14 +30,19 @@ def classify_streak(db_path: Path, notify: Callable[[StreakAlert], None]) -> Fai
 
 
 def classify_counted(
-    conn: sqlite3.Connection, client: ModelClient, streak: FailureStreak, *, now: datetime
+    conn: sqlite3.Connection,
+    client: ModelClient,
+    streak: FailureStreak,
+    *,
+    now: datetime,
+    health: SourceHealth,
 ) -> RunReport | None:
     """Run classify_once and count it on the streak: ok once a model call brought back a reply,
     failed when none did and the run raised or made calls, not counted otherwise."""
     newest = recent_runs(conn, 1)
     before = newest[0].id if newest else 0
     try:
-        report = classify_once(conn, client, now=now)
+        report = classify_once(conn, client, now=now, health=health)
     except Exception as exc:
         _count(conn, streak, before, now, named(exc))
         raise

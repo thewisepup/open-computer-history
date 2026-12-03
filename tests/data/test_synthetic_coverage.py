@@ -76,6 +76,12 @@ STORE_FUNCTION_EXEMPTIONS: Mapping[str, tuple[str, str]] = {
         " dataset until #296; status's line for them is checked in"
         " tests/unit/test_classify_unattended.py",
     ),
+    "late_windows": (
+        "classification_windows",
+        "reads the classification ledger's missing streams against late observations, both"
+        " empty in every synthetic dataset until #296 (whose messy scenario has ActivityWatch"
+        " down and late spool files); checked in tests/unit/test_classify_windows.py",
+    ),
     "run_record": (
         "classification_runs",
         "reads classification runs, empty in every synthetic dataset until #296",

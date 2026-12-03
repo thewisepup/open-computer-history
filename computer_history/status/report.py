@@ -11,6 +11,7 @@ from typing import Any, TypeAlias
 from computer_history.classify import (
     API_KEY_SERVICES,
     FrontierState,
+    SourceHealth,
     WorkTypeNudge,
     api_key_set,
     classify_health_file,
@@ -66,6 +67,7 @@ from computer_history.store import (
 )
 from computer_history.watchdog import (
     Assessment,
+    Verdict,
     WatchdogFile,
     WatchdogState,
     assess,
@@ -206,7 +208,9 @@ def status_report(
     return StatusReport(
         assessment=assessment,
         store=details,
-        classification=_classification(host, profile, db_path, conn, now),
+        classification=_classification(
+            host, profile, db_path, conn, now, _source_health(assessment, spool)
+        ),
         backups=backups,
         backups_overdue=backups.overdue(now),
         install=_install(layout),
@@ -216,12 +220,22 @@ def status_report(
     )
 
 
+def _source_health(assessment: Assessment, spool: Path) -> SourceHealth:
+    agent, activitywatch = assessment.capture_agent, assessment.activitywatch
+    return SourceHealth(
+        spool,
+        agent_dead_since=agent.last_seen if agent.verdict is Verdict.PROBLEM else None,
+        activitywatch_down=activitywatch.verdict is Verdict.PROBLEM,
+    )
+
+
 def _classification(
     host: Host,
     profile: Profile,
     db_path: Path,
     conn: sqlite3.Connection | None,
     now: datetime,
+    health: SourceHealth,
 ) -> ClassificationDetails:
     service = API_KEY_SERVICES[profile]
     try:
@@ -242,7 +256,7 @@ def _classification(
         error,
         active,
         work_type_nudge(conn, active, now=now),
-        frontier_state(conn, now),
+        frontier_state(conn, now, health),
         streak,
         streak_error,
     )

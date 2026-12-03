@@ -4,7 +4,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 
-from computer_history.classify.windows import pending_windows, settled_range
+from computer_history.classify.windows import SourceHealth, pending_windows, settled_range
 from computer_history.store import FailedWindows, RunRecord, failed_windows, recent_runs
 
 
@@ -20,14 +20,14 @@ class FrontierState:
     failed: FailedWindows | None
 
 
-def frontier_state(conn: sqlite3.Connection, now: datetime) -> FrontierState:
+def frontier_state(conn: sqlite3.Connection, now: datetime, health: SourceHealth) -> FrontierState:
     """Read where classification stands, writing nothing."""
     newest = recent_runs(conn, 1)
     until, backlog = None, None
-    span = settled_range(conn, now)
+    span = settled_range(conn, now, health)
     if span is not None:
-        pending = pending_windows(conn, *span)
+        pending = pending_windows(conn, span.start, span.end)
         backlog = len(pending)
-        frontier = pending[0] if pending else span[1]
-        until = frontier if frontier > span[0] else None
+        frontier = pending[0] if pending else span.end
+        until = frontier if frontier > span.start else None
     return FrontierState(newest[0] if newest else None, until, backlog, failed_windows(conn))

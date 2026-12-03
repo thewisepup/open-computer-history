@@ -26,6 +26,7 @@ from computer_history.classify import (
     ModelReply,
     ModelRequest,
     RunBusy,
+    SourceHealth,
     classify_counted,
     classify_health_file,
     classify_streak,
@@ -275,7 +276,13 @@ def test_a_run_that_makes_no_call_neither_counts_nor_ends_the_streak(
     streak = classify_streak(db_path, alerts.append)
     for _ in range(FAILED_RUNS_BEFORE_ALERT - 1):
         with pytest.raises(ClassifyFailed):
-            classify_counted(conn, FakeModel(timed_out()), streak, now=NOW)
+            classify_counted(
+                conn,
+                FakeModel(timed_out()),
+                streak,
+                now=NOW,
+                health=SourceHealth(db_path.parent / "spool"),
+            )
     run_id = start_run(
         conn,
         started_at=NOW,
@@ -291,13 +298,24 @@ def test_a_run_that_makes_no_call_neither_counts_nor_ends_the_streak(
         now=NOW,
     )
 
-    assert classify_counted(conn, FakeModel(), streak, now=NOW) is not None
+    assert (
+        classify_counted(
+            conn, FakeModel(), streak, now=NOW, health=SourceHealth(db_path.parent / "spool")
+        )
+        is not None
+    )
     assert streak.failures == FAILED_RUNS_BEFORE_ALERT - 1
 
     morning.active(10, 15)
     morning.settle(15)
     with pytest.raises(ClassifyFailed):
-        classify_counted(conn, FakeModel(timed_out()), streak, now=NOW)
+        classify_counted(
+            conn,
+            FakeModel(timed_out()),
+            streak,
+            now=NOW,
+            health=SourceHealth(db_path.parent / "spool"),
+        )
     assert [alert.message for alert in alerts] == [FAILING]
 
 

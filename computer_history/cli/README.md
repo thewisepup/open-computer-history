@@ -734,7 +734,8 @@ classification is off and `status` says so.
 ## classify — label settled time
 
 ```bash
-computer-history classify --once   # one run over every settled window not yet decided
+computer-history classify --once                          # one run over every settled window not yet decided
+computer-history classify --spool-path /tmp/spool --once  # with another spool folder
 ```
 
 ```
@@ -746,6 +747,26 @@ Classified 5 windows from 2026-11-17 10:00 to 2026-11-17 10:25 (run 1): 3 labell
 $ computer-history classify --once
 Profile dev (branch 282-classify-tracer at 1a2b3c4)
 Nothing to classify: every settled window from 2026-11-17 10:00 to 2026-11-17 10:25 is decided.
+```
+
+When ActivityWatch has stopped reporting for two hours, or the capture agent
+is dead, a run labels the windows anyway and says which streams they were
+decided without; once that stream's late data arrives, the next run takes
+those windows again (real output from the tests, fake model):
+
+```
+$ computer-history classify --once
+Profile dev (branch 288-window-selection at 1a2b3c4)
+Classified 6 windows from 2026-11-18 03:30 to 2026-11-18 04:00 (run 1): 3 labelled, 3 unobserved
+  decided without aw-afk (4), aw-web (4), aw-window (4)
+  1 model call, 20000 input and 300 output tokens, $0.0004
+  1 block rebuilt
+$ computer-history classify --once
+Profile dev (branch 288-window-selection at 1a2b3c4)
+Classified 4 windows from 2026-11-18 03:30 to 2026-11-18 04:00 (run 2): 2 labelled, 2 afk
+  4 windows taken again for late data
+  1 model call, 20000 input and 300 output tokens, $0.0004
+  2 blocks rebuilt
 ```
 
 The model may propose a project (GLOSSARY: Proposal). The run prints how

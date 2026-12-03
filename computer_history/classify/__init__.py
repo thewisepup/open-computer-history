@@ -2,14 +2,13 @@
 the day's blocks read back.
 
     run.py       classify_once: refuse while signals are behind the projection version,
-      |          prune calls past the 30-day retention, then per local day, the windows
-      |          without a ledger row (capped ones taken again): decided without a call
-      |          (afk, empty, unobserved) or labelled in batches of up to six, each call's
-      |          row written with its exact prompt and raw reply, each batch's ledger rows
-      |          and rebuilt blocks written in one transaction; a batch that would cross
-      |          the spend cap ends the run as capped, the windows left marked capped,
-      |          with one notification per capped day or month; log records name the run
-      |          and the call, never their text
+      |          then per local day, the windows without a ledger row (capped ones taken
+      |          again): decided without a call (afk, empty, unobserved) or labelled in
+      |          batches of up to six, each call's row written to the call audit, each
+      |          batch's ledger rows and rebuilt blocks written in one transaction; a batch
+      |          that would cross the spend cap ends the run as capped, the windows left
+      |          marked capped, with one notification per capped day or month; log records
+      |          name the run and the call, never their text
       +-- spend.py    the spend cap: what runs started this local day and month spent, a
       |               call's estimate from the last week's cost per window, the limit a call
       |               would cross, and until when a capped run's limit lasts
@@ -38,8 +37,9 @@ timeline.py  one local day's blocks and its unlabelled stretches from the ledger
 settings.py  the classifier section of the agent's config file: spend cap, horizon, text
              budget and the confidence below which a window gets no project, a bad value
              replaced by its default and reported
-audit.py     a call's prompt as its row stores it; one classification window's ledger
-             row, deciding run and kept calls; the recent runs with their calls counted
+audit.py     the call audit: calls past retention pruned (by the command, before it needs
+             the key), a call's prompt as its row stores it; one classification window's
+             ledger row, deciding run and kept calls; the recent runs with their calls counted
 
 work_types.py  the user's vocabulary: new work types checked (1-3 word names unique on the
                match key, one-line definitions, "not" naming known types, a prompt line of
@@ -66,6 +66,7 @@ from computer_history.classify.audit import (
     WindowAudit,
     inspect_window,
     prompt_messages,
+    prune_expired_calls,
     recent_run_audits,
 )
 from computer_history.classify.client import (
@@ -145,6 +146,7 @@ __all__ = [
     "inspect_window",
     "post_json",
     "prompt_messages",
+    "prune_expired_calls",
     "read_api_key",
     "read_settings",
     "recent_run_audits",

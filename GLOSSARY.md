@@ -227,8 +227,12 @@ An outcome time goes toward, never a kind of activity. The AI may propose one; t
 _Avoid_: Category, activity, client, workstream
 
 **Proposed project**:
-A project the AI named that the user has not yet confirmed. Proposed projects are the approval queue.
+A project the AI named that the user has not yet confirmed. Proposed projects are the approval queue. The model sees one only by its handle (`#12`), with its name and description inside the data fence.
 _Avoid_: Draft, suggested project
+
+**Proposal**:
+The model naming a new project for a window, with a one-line description. It labels the project sharing its match key (a merged one's survivor; an archived one, which stays archived), or else becomes a proposed project. A name outside the rules (1 to 48 letters, digits, spaces and `-.&+'`), a fourth new project in one run, or a window under confidence 0.5 leaves the window Unassigned.
+_Avoid_: Suggestion (that is the weekly review's), new project
 
 **Match key**:
 The form of a project or work-type name that uniqueness is checked on: lowercased, trimmed, with runs of spaces, `-` and `_` collapsed to one space, so "Computer-History" and "computer history" are one project. The name itself is shown as first written.

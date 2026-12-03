@@ -4,7 +4,7 @@ import logging
 import sqlite3
 import time
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -12,7 +12,7 @@ from computer_history.classify.audit import stored_prompt
 from computer_history.classify.client import MODEL, ModelCallFailed, ModelClient, Usage
 from computer_history.classify.digest import DIGEST_VERSION, window_key
 from computer_history.classify.labels import NO_PROJECT, NO_WORK_TYPE, InvalidReply, parse_labels
-from computer_history.classify.prompt import Hint, build_request
+from computer_history.classify.prompt import Hint, build_request, project_choices
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN, Attribution, attribute
 from computer_history.classify.text_budget import DEFAULT_TEXT_BUDGET
 from computer_history.classify.windows import (
@@ -173,8 +173,8 @@ def _label_batch(
     now: datetime,
     text_budget: int,
 ) -> list[DecidedWindow]:
-    listed, types = listed_projects(conn), active_work_types(conn)
-    projects = {p.name: p.id for p in listed}
+    choices, types = project_choices(listed_projects(conn)), active_work_types(conn)
+    projects = {choice: p.id for choice, p in choices.items()}
     work_types = {w.name: w.id for w in types}
     captures = captured_text(conn, batch)
     if captures.unmatched:
@@ -187,10 +187,10 @@ def _label_batch(
     request = build_request(
         batch,
         captures.by_window,
-        listed,
+        choices,
         types,
         text_budget=text_budget,
-        hint=_previous_label(conn, batch[0].start, listed, types),
+        hint=_previous_label(conn, batch[0].start, choices, types),
     )
     if report.run_id is None:
         raise RuntimeError("a model call outside a run")
@@ -258,7 +258,7 @@ def _label_batch(
 def _previous_label(
     conn: sqlite3.Connection,
     start: datetime,
-    projects: Sequence[ListedProject],
+    projects: Mapping[str, ListedProject],
     work_types: Sequence[ActiveWorkType],
 ) -> Hint | None:
     """The project and work type of the last window labelled in the half hour before the start,
@@ -267,7 +267,9 @@ def _previous_label(
     label = next((row.label for row in reversed(rows) if row.label is not None), None)
     if label is None:
         return None
-    project_names = {p.id: p.name for p in projects if p.status is ProjectStatus.CONFIRMED}
+    project_names = {
+        p.id: choice for choice, p in projects.items() if p.status is ProjectStatus.CONFIRMED
+    }
     type_names = {w.id: w.name for w in work_types}
     hint = Hint(
         NO_PROJECT if label.project_id is None else project_names.get(label.project_id),

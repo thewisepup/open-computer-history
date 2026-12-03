@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from shared_datasets import SharedDatasetLoader
 from store_answers import expected_blocks, expected_outcomes, stored_blocks, stored_outcomes
 
 from computer_history.classify.labels import NEW_PROJECT
@@ -172,8 +173,10 @@ def test_each_run_the_faults_call_for_is_recorded_with_the_calls_it_made(
         run_id: CallCounts(n, 0, n)
         for run_id, n in Counter(call.call.run_id for call in calls).items()
     }
-    assert sum(len(call.call.window_starts) for call in calls) == messy.classify_runs.answered
-    assert messy.manifest.classification.answered_from_key == messy.classify_runs.answered
+    replayed, answered = messy.classify_runs.replayed, messy.classify_runs.answered_from_key
+    assert sum(len(call.call.window_starts) for call in calls) == replayed + answered
+    assert messy.manifest.classification.answered_from_key == answered
+    assert messy.manifest.classification.replayed == replayed
     for at, outcome in expected_outcomes(messy.manifest).items():
         record = window_record(conn, at)
         assert record is not None
@@ -311,8 +314,10 @@ def test_pruning_calls_keeps_only_the_calls_made_since(
     assert run_call_counts(scratch, messy.manifest.start) == {final.id: counts[final.id]}
 
 
-def test_a_dataset_with_no_faults_is_classified_by_the_final_run_alone(tmp_path: Path) -> None:
-    dataset = build_dataset(TYPICAL_DAY, tmp_path / "typical")
+def test_a_dataset_with_no_faults_is_classified_by_the_final_run_alone(
+    shared_dataset: SharedDatasetLoader,
+) -> None:
+    dataset = shared_dataset(TYPICAL_DAY)
     conn = connect_immutable(dataset.db_path)
     try:
         runs = _runs(conn)

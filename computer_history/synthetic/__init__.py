@@ -25,10 +25,16 @@ generate.py         the inputs (persona, scenario, tier, heavy, seed) -> one tim
       |             outage, the end of an unread spool, a tiny spend cap) and the final one
       |             answer_key.py: the fake model, labelling each window from the timeline's
       |             truth and naming a project from the request's list or proposing it
+      |             replay.py: each window answered from the dataset's recorded model reply,
+      |             whatever the prompt says, else from the answer key; scripted failures
+      |             recordings.py: a real model's labels for one dataset by window start, as
+      |             the committed file beside this package (recordings/) holds them
+      |             record.py: the dataset built with a real model answering, its labels saved
+      |             as the recording and scored against the answer key
   manifest.py       the true answers, from the timeline and never the database
       |             gaps.py: the stretches each source leaves unobserved, and explained gaps
       |             expected_classification.py: each window's outcome from what the sources
-      |             report, the answer key's labels, the blocks they make, and the runs
+      |             report, its recorded or answer-key label, the blocks they make, and the runs
       |
   cache.py          built datasets per user, keyed by inputs and code, renamed into place
   devdb.py          a cached dataset copied out for local use, never over the live database
@@ -73,6 +79,8 @@ from computer_history.synthetic.manifest import (
     Manifest,
     Totals,
 )
+from computer_history.synthetic.record import NothingRecorded, RecordedRun, record_replies
+from computer_history.synthetic.recordings import RecordingUnreadable
 from computer_history.synthetic.scenarios import SCENARIOS
 from computer_history.synthetic.timeline import Fault, FaultKind, Stretch, StretchKind, Timeline
 
@@ -95,8 +103,11 @@ __all__ = [
     "FaultKind",
     "InvalidDatasetInputs",
     "Manifest",
+    "NothingRecorded",
     "OutputExists",
     "OutputNotAFolder",
+    "RecordedRun",
+    "RecordingUnreadable",
     "Stretch",
     "StretchKind",
     "Timeline",
@@ -112,4 +123,5 @@ __all__ = [
     "make_dev_database",
     "open_cached",
     "poll_feeds",
+    "record_replies",
 ]

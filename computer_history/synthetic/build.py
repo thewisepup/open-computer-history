@@ -6,11 +6,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Protocol
 
 from computer_history.classify import (
     DAILY_CAP,
     DEFAULT_TEXT_BUDGET,
     MONTHLY_CAP,
+    ModelClient,
     SourceHealth,
     SpendCap,
     add_new_work_types,
@@ -26,10 +28,11 @@ from computer_history.store import (
     sidecars,
 )
 from computer_history.synthetic.activitywatch import ActivityWatchRenderer
-from computer_history.synthetic.answer_key import AnswerKeyModel
 from computer_history.synthetic.generate import DatasetInputs, generate_timeline
 from computer_history.synthetic.manifest import Manifest, true_answers
+from computer_history.synthetic.recordings import RecordedLabel, dataset_recording
 from computer_history.synthetic.renderer import Feed, RenderedSource, Renderer
+from computer_history.synthetic.replay import ReplayModel
 from computer_history.synthetic.runs import RunReason, finished_at, scheduled_runs, work_types
 from computer_history.synthetic.seeds import part_random
 from computer_history.synthetic.spool import INGEST_FOLDER, SpoolRenderer
@@ -43,6 +46,20 @@ MANIFEST_NAME = "manifest.json"
 
 class BuildFailed(CommandFailed, RuntimeError):
     pass
+
+
+class DatasetModel(ModelClient, Protocol):
+    """The model a build classifies through, saying how it answered once the runs are done."""
+
+    @property
+    def replayed(self) -> int: ...
+
+    @property
+    def answered_from_key(self) -> int: ...
+
+    def labels(self) -> Mapping[datetime, RecordedLabel]:
+        """The recorded label of each window it answered from a recording."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -59,13 +76,20 @@ class Dataset:
 
 def build_dataset(inputs: DatasetInputs, folder: Path) -> Dataset:
     """Generate, render and ingest the dataset into a new database in the folder, with its
-    manifest.
+    manifest, replaying the dataset's recorded model replies.
     """
-    return build_timeline(generate_timeline(inputs), folder, seed=inputs.seed, inputs=inputs)
+    timeline = generate_timeline(inputs)
+    model = ReplayModel(timeline, dataset_recording(inputs))
+    return build_timeline(timeline, folder, seed=inputs.seed, inputs=inputs, model=model)
 
 
 def build_timeline(
-    timeline: Timeline, folder: Path, *, seed: int, inputs: DatasetInputs | None = None
+    timeline: Timeline,
+    folder: Path,
+    *,
+    seed: int,
+    inputs: DatasetInputs | None = None,
+    model: DatasetModel | None = None,
 ) -> Dataset:
     folder.mkdir(parents=True, exist_ok=True)
     db_path, manifest_path = folder / DATABASE_NAME, folder / MANIFEST_NAME
@@ -74,10 +98,13 @@ def build_timeline(
     rendered = render_sources(timeline, seed)
     feeds = {name: source.feed(folder) for name, source in rendered.items()}
     now = finished_at(timeline)
+    model = ReplayModel(timeline, None) if model is None else model
     try:
         conn = connect(db_path)
         try:
-            classify_runs = _ingest_and_classify(conn, timeline, feeds, folder / INGEST_FOLDER, now)
+            classify_runs = _ingest_and_classify(
+                conn, timeline, feeds, folder / INGEST_FOLDER, now, model
+            )
             digest = content_digest(conn)
         finally:
             conn.close()
@@ -86,7 +113,9 @@ def build_timeline(
             timeline,
             rendered.values(),
             digest,
-            answered_from_key=classify_runs.answered,
+            recorded=model.labels(),
+            replayed=classify_runs.replayed,
+            answered_from_key=classify_runs.answered_from_key,
         )
         manifest_path.write_text(manifest.to_json(), encoding="utf-8")
     except BaseException:
@@ -109,10 +138,11 @@ def build_timeline(
 
 @dataclass(frozen=True)
 class ClassifyRuns:
-    """How many windows the answer key labelled in the dataset's classification runs, and the
-    notifications the runs showed."""
+    """How many windows the dataset's classification runs replayed from a recording and how many
+    the answer key labelled, and the notifications the runs showed."""
 
-    answered: int
+    replayed: int
+    answered_from_key: int
     notifications: tuple[str, ...]
 
 
@@ -130,13 +160,14 @@ def _ingest_and_classify(
     feeds: Mapping[str, Feed],
     spool: Path,
     now: datetime,
+    model: DatasetModel,
 ) -> ClassifyRuns:
     """Add the timeline's work types, then ingest each source as far as each scheduled run had
     read it and run it, with a horizon reaching back over the whole timeline."""
     added = work_types(timeline)
     if added:
         add_new_work_types(conn, added, now=timeline.start)
-    model, notifier = AnswerKeyModel(timeline), _Notifications()
+    notifier = _Notifications()
     read: dict[str, datetime] = {}
     horizon = now - timeline.start + CLASSIFICATION_WINDOW
     for run in scheduled_runs(timeline):
@@ -166,7 +197,7 @@ def _ingest_and_classify(
             cap=cap,
             text_budget=DEFAULT_TEXT_BUDGET,
         )
-    return ClassifyRuns(model.answered, tuple(notifier.shown))
+    return ClassifyRuns(model.replayed, model.answered_from_key, tuple(notifier.shown))
 
 
 def render_sources(timeline: Timeline, seed: int) -> dict[str, RenderedSource]:

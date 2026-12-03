@@ -665,14 +665,16 @@ Dataset persona=developer, scenario=typical, tier=day, seed=1, start=2026-01-05,
   database   /tmp/dev/history.db
   manifest   /tmp/dev/manifest.json
   rendered-spool/ /tmp/dev/rendered-spool
-  94 windows answered from the answer key, not a recording
+  0 windows replayed from a recording, 94 answered from the answer key
 ```
 
 Builds a synthetic dataset through the real backfill and poll, or reuses the
 one in the dataset cache (`reused from the cache`), and copies it into
 `--out`: the database, the manifest of true answers and the rendered source
 files. The build also classifies the dataset through a fake model that
-answers each window from the dataset's answer key. `--persona`, `--scenario`,
+replays each window's reply from the dataset's recording (`dev
+record-replies`), whatever the prompt says, and answers the windows it lacks
+from the dataset's answer key. `--persona`, `--scenario`,
 `--tier` and `--seed` are required; `--start`, `--timezone` and `--heavy` (a
 heavier user, `--heavy 3` for another factor) are optional. The same inputs
 always give the same observations, signals, window outcomes and blocks; run
@@ -685,8 +687,39 @@ them`). The cache is `$COMPUTER_HISTORY_DATASET_CACHE`, else
 `~/Library/Caches/ComputerHistory/datasets/` on macOS (`$XDG_CACHE_HOME`, or
 `~/.cache`, then `computer-history/datasets/` elsewhere), shared by every
 worktree and
-keyed by the inputs and the code, so any change to ingest rebuilds it. Delete
-it at any time.
+keyed by the inputs, the code and the dataset's recording, so any change to
+ingest rebuilds it. Delete it at any time.
+
+## dev record-replies — a real model's labels for a dataset
+
+```bash
+computer-history dev eval set-key   # once: the eval's own OpenRouter key pays for it
+computer-history dev record-replies --persona developer --scenario typical --tier day --seed 1
+computer-history dev record-replies --persona developer --scenario typical --tier day --seed 1 --model openai/gpt-5.4-mini
+```
+
+Illustrative output:
+
+```
+Recorded 92 of 94 windows of developer-typical-day-seed1 from openai/gpt-oss-120b ($0.0214)
+  recording  computer_history/synthetic/recordings/developer-typical-day-seed1.json
+  project    87% (80 of 92) match the answer key
+  work type  78% (72 of 92) match the answer key
+  2 windows got no valid label and stay on the answer key
+```
+
+Builds the dataset in a scratch folder with the model answering every
+classification call (a few cents, paid from the eval's key, never the
+classifier's), and writes every valid label it gave to
+`computer_history/synthetic/recordings/<dataset>.json`, keyed by window start
+and replacing any earlier recording; commit that file. `--model` defaults to
+the classifier's model. From then on `dev build-db` and the tests replay the
+recording, and a test fails once too many of the dataset's windows have no
+recorded reply, naming this command to rerun.
+
+With no eval key it fails before any call, says to run `dev eval set-key`
+and exits 1. When no reply holds a
+valid label it writes nothing and fails with `... nothing was recorded`.
 
 ## dev snapshot — the live database, copied into dev
 

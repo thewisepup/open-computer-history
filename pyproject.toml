@@ -28,6 +28,7 @@ include = ["computer_history*"]
 "computer_history.scrub" = ["gitleaks.toml", "gitleaks-LICENSE.txt"]
 "computer_history.model_eval" = ["synthetic_windows.json"]
 "computer_history.review_page" = ["review.js"]
+"computer_history.synthetic" = ["recordings/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

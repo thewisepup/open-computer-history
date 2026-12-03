@@ -8,6 +8,7 @@ from statistics import mean
 from zoneinfo import ZoneInfo
 
 import pytest
+from shared_datasets import SharedDatasetLoader
 from store_answers import (
     expected_blocks,
     expected_outcomes,
@@ -21,7 +22,7 @@ from store_answers import (
 
 from computer_history.sources.activitywatch import AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE
 from computer_history.sources.capture_spool import SCREENSHOT_SOURCE, WINDOW_TEXT_SOURCE, RecordKind
-from computer_history.store import connect, source_summary
+from computer_history.store import connect, connect_immutable, source_summary
 from computer_history.synthetic import (
     HEAVY,
     PERSONAS,
@@ -180,10 +181,12 @@ def test_a_whole_number_heavy_factor_is_recorded_as_the_same_float() -> None:
 CONTENT_CREATOR_WEEK = DatasetInputs("content-creator", "typical", "week", seed=1, start=MONDAY)
 
 
-def test_the_content_creator_week_reports_what_its_manifest_says(tmp_path: Path) -> None:
-    dataset = build_dataset(CONTENT_CREATOR_WEEK, tmp_path / "week")
+def test_the_content_creator_week_reports_what_its_manifest_says(
+    shared_dataset: SharedDatasetLoader,
+) -> None:
+    dataset = shared_dataset(CONTENT_CREATOR_WEEK)
     manifest = dataset.manifest
-    conn = connect(dataset.db_path)
+    conn = connect_immutable(dataset.db_path)
     try:
         total = stored_totals(conn, manifest.start, manifest.end)
         days = stored_days(conn, manifest)

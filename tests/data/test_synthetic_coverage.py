@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from enum import Enum
 
 import pytest
+from shared_datasets import SharedDatasetLoader
 
 from computer_history import store
 from computer_history.sources import KNOWN_SOURCES
@@ -23,7 +24,6 @@ from computer_history.synthetic import (
     Stretch,
     StretchKind,
     Timeline,
-    cached_dataset,
     open_cached,
 )
 from computer_history.synthetic.build import render_sources
@@ -99,8 +99,8 @@ DAY = DatasetInputs("developer", "messy", "day", 1)
 
 
 @pytest.fixture(scope="module")
-def day(tmp_path_factory: pytest.TempPathFactory) -> CachedDataset:
-    return cached_dataset(DAY, tmp_path_factory.mktemp("cache"))
+def day(shared_dataset: SharedDatasetLoader) -> CachedDataset:
+    return shared_dataset(DAY).entry
 
 
 def test_every_stream_a_source_projects_has_a_renderer(day: CachedDataset) -> None:
@@ -207,7 +207,13 @@ def _probe(cls: type, name: str) -> Timeline:
 def _outputs(timeline: Timeline) -> tuple[Mapping[str, object], object]:
     rendered = render_sources(timeline, seed=1)
     return rendered, true_answers(
-        None, timeline, rendered.values(), content_digest="", answered_from_key=0
+        None,
+        timeline,
+        rendered.values(),
+        content_digest="",
+        recorded={},
+        replayed=0,
+        answered_from_key=0,
     )
 
 

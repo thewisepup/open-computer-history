@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -17,6 +17,7 @@ from computer_history.store.ledger import (
     DecidedWindow,
     LedgerRow,
     WindowLabel,
+    delete_windows,
     insert_windows,
     ledger_rows,
 )
@@ -57,15 +58,22 @@ class StoredBlock:
 
 
 def record_windows(
-    conn: sqlite3.Connection, run_id: int, windows: Sequence[DecidedWindow], *, now: datetime
+    conn: sqlite3.Connection,
+    run_id: int,
+    windows: Sequence[DecidedWindow],
+    *,
+    now: datetime,
+    replacing: Collection[datetime] = (),
 ) -> int:
-    """Write the windows' ledger rows and rebuild the uncorrected blocks around them in one
-    transaction, returning how many blocks were written."""
+    """Write the windows' ledger rows, first deleting the rows of those being replaced, and
+    rebuild the uncorrected blocks around them in one transaction, returning how many blocks were
+    written."""
     if not windows:
         return 0
     start = min(window.start for window in windows)
     end = max(window.start for window in windows) + CLASSIFICATION_WINDOW
     with transaction(conn):
+        delete_windows(conn, [window.start for window in windows if window.start in replacing])
         insert_windows(conn, run_id, windows)
         return _rebuild_blocks(conn, start, end, now)
 

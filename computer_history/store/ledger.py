@@ -43,11 +43,13 @@ class WindowLabel:
 
 @dataclass(frozen=True)
 class DecidedWindow:
-    """A classification window's outcome, with its label when it was labelled."""
+    """A classification window's outcome, with its label when it was labelled and its missing
+    streams."""
 
     start: datetime
     outcome: WindowOutcome
     label: WindowLabel | None = None
+    missing_streams: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if (self.label is None) == (self.outcome is WindowOutcome.LABELLED):
@@ -66,8 +68,9 @@ _COUNT_COLUMNS = {outcome: f"{outcome.value}_windows" for outcome in WindowOutco
 
 _INSERT_WINDOW = """
 INSERT INTO classification_windows
-  (window_start, run_id, outcome, attempts, project_id, work_type_id, confidence, summary, tags)
-VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)
+  (window_start, run_id, outcome, missing_sources, attempts, project_id, work_type_id, confidence,
+   summary, tags)
+VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
 """
 
 
@@ -155,6 +158,7 @@ def insert_windows(conn: sqlite3.Connection, run_id: int, windows: Iterable[Deci
                 utc_iso(window.start),
                 run_id,
                 window.outcome.value,
+                _missing_text(window.missing_streams),
                 *(
                     (None,) * 5
                     if window.label is None
@@ -169,6 +173,41 @@ def insert_windows(conn: sqlite3.Connection, run_id: int, windows: Iterable[Deci
             )
             for window in windows
         ),
+    )
+
+
+def _missing_text(streams: tuple[str, ...]) -> str | None:
+    return json.dumps(sorted(streams)) if streams else None
+
+
+_LATE_WINDOWS = f"""
+SELECT w.window_start FROM classification_windows AS w
+JOIN classification_runs AS r ON r.id = w.run_id
+WHERE w.window_start >= ? AND w.window_start < ? AND w.missing_sources IS NOT NULL
+AND EXISTS (
+  SELECT 1 FROM json_each(w.missing_sources) AS m
+  JOIN observations AS o ON o.source = m.value
+  WHERE o.started_at >= COALESCE((
+      SELECT strftime('%Y-%m-%dT%H:%M:%S', w.window_start, '-' || l.longest_seconds || ' seconds')
+      FROM observation_lengths AS l WHERE l.source = m.value), '')
+    AND o.started_at < strftime('%Y-%m-%dT%H:%M:%S', w.window_start,
+      '+{int(CLASSIFICATION_WINDOW.total_seconds())} seconds') || '.000000Z'
+    AND (o.ended_at > w.window_start OR o.started_at = w.window_start)
+    AND o.ingested_at > r.started_at)
+ORDER BY w.window_start
+"""
+
+
+def late_windows(conn: sqlite3.Connection, start: datetime, end: datetime) -> list[datetime]:
+    """The windows in the span that late data has reached, oldest first."""
+    rows = conn.execute(_LATE_WINDOWS, (utc_iso(start), utc_iso(end)))
+    return [to_utc(row[0]) for row in rows]
+
+
+def delete_windows(conn: sqlite3.Connection, starts: Iterable[datetime]) -> None:
+    conn.executemany(
+        "DELETE FROM classification_windows WHERE window_start = ?",
+        ((utc_iso(start),) for start in starts),
     )
 
 
@@ -221,7 +260,7 @@ class WindowRecord:
     run_id: int
     outcome: WindowOutcome
     attempts: int
-    missing_sources: str | None
+    missing_streams: tuple[str, ...]
     label: WindowLabel | None
     project: str | None
     work_type: str | None
@@ -243,7 +282,14 @@ def window_record(conn: sqlite3.Connection, start: datetime) -> WindowRecord | N
     ledger = _ledger_row(*row[:7])
     run_id, attempts, missing, project, work_type = row[7:]
     return WindowRecord(
-        ledger.start, run_id, ledger.outcome, attempts, missing, ledger.label, project, work_type
+        ledger.start,
+        run_id,
+        ledger.outcome,
+        attempts,
+        tuple(json.loads(missing)) if missing else (),
+        ledger.label,
+        project,
+        work_type,
     )
 
 

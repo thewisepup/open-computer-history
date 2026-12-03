@@ -730,7 +730,7 @@ classification is off and `status` says so.
 
 ```bash
 computer-history classify --once                          # one run over every settled window not yet decided
-computer-history classify --spool-path /tmp/spool --once  # judge the backlog of another spool folder
+computer-history classify --spool-path /tmp/spool --once  # with another spool folder
 ```
 
 ```
@@ -744,51 +744,25 @@ Profile dev (branch 282-classify-tracer at 1a2b3c4)
 Nothing to classify: every settled window from 2026-11-17 10:00 to 2026-11-17 10:25 is decided.
 ```
 
-Which windows a run takes:
-
-- A window is taken once its whole five minutes lie before every working
-  ActivityWatch stream's settled-until, no further back than 14 days. A
-  stream whose settled-until has not moved for 2 hours is stalled: it holds
-  nothing back, and the windows after it are decided without it.
-- The capture agent's streams are not waited on, but while finished spool
-  files wait to be ingested no window past its newest stored record is
-  taken. When the watchdog says the agent is dead, the windows after its last
-  record are decided without it.
-- A stream that has never reported is not set up, and counts for neither.
-- A window with no AFK verdict is classified when the capture agent recorded
-  something in it, its captures standing in for attendance (and for window
-  focus when there is none); with only window focus it is `unobserved`.
-- The newest local day runs first, each day oldest to newest.
-- Before taking anything, a run deletes the rows of windows decided without a
-  stream that has since stored data inside them, and takes them again.
-  Nothing else is reopened.
-
-A run that went without a stream says so, and so does one that took windows
-again. Real output from two test scenarios, ActivityWatch stalled for two
-hours:
+When ActivityWatch has stopped reporting for two hours, or the capture agent
+is dead, a run labels the windows anyway and says which streams they were
+decided without; once that stream's late data arrives, the next run takes
+those windows again (real output from the tests, fake model):
 
 ```
 $ computer-history classify --once
 Profile dev (branch 288-window-selection at 1a2b3c4)
-Classified 6 windows from 2026-11-18 03:30 to 2026-11-18 04:00 (run 1): 4 labelled, 2 unobserved
+Classified 6 windows from 2026-11-18 03:30 to 2026-11-18 04:00 (run 1): 3 labelled, 3 unobserved
   decided without aw-afk (4), aw-web (4), aw-window (4)
   1 model call, 20000 input and 300 output tokens, $0.0004
   1 block rebuilt
-```
-
-and the run after ActivityWatch caught up:
-
-```
 $ computer-history classify --once
 Profile dev (branch 288-window-selection at 1a2b3c4)
 Classified 4 windows from 2026-11-18 03:30 to 2026-11-18 04:00 (run 2): 2 labelled, 2 afk
-  4 windows taken again: late data for a source they were decided without
+  4 windows taken again for late data
   1 model call, 20000 input and 300 output tokens, $0.0004
   2 blocks rebuilt
 ```
-
-`classify inspect` shows the streams a window was decided without as
-`decided without: aw-afk, aw-web, aw-window`.
 
 The model picks a listed project, says `none`, or proposes a new one with a
 name and a one-line description. A proposal whose name shares a project's

@@ -5,10 +5,10 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 
 from computer_history.classify import (
-    CaptureAgent,
     OpenRouterClient,
     RunAudit,
     RunReport,
+    SourceHealth,
     WindowAudit,
     classify_once,
     inspect_window,
@@ -29,7 +29,7 @@ from computer_history.store import (
     WindowOutcome,
     WindowRecord,
 )
-from computer_history.watchdog import Check, Verdict, WatchdogFile, WatchdogState, stopped
+from computer_history.watchdog import Check, Finding, Verdict, WatchdogFile, WatchdogState, stopped
 
 DEFAULT_RUNS_SHOWN = 20
 
@@ -96,30 +96,27 @@ def cmd_classify(args: argparse.Namespace) -> int:
 def cmd_classify_once(args: argparse.Namespace) -> int:
     now = formatting.utc_now()
     watchdog, _ = WatchdogFile.beside(args.database).read()
-    agent = CaptureAgent(
+    problems = _problems(watchdog, now)
+    agent = problems.get(Check.CAPTURE_AGENT)
+    health = SourceHealth(
         resolve_spool_path(args.spool_path, args.database, args.profile),
-        _agent_dead_since(watchdog, now),
+        agent_dead_since=None if agent is None else agent.last_seen,
+        activitywatch_down=Check.ACTIVITYWATCH in problems,
     )
     with opened_store(args.database, Purpose.WRITE_EXISTING) as conn:
         prune_expired_calls(conn, now)
         client = OpenRouterClient(require_api_key(args.host, args.profile))
-        report = classify_once(conn, client, now=now, agent=agent)
+        report = classify_once(conn, client, now=now, health=health)
     for line in report_lines(report):
         print(line)
     return 0
 
 
-def _agent_dead_since(watchdog: WatchdogState, now: datetime) -> datetime | None:
+def _problems(watchdog: WatchdogState, now: datetime) -> dict[Check, Finding]:
+    """The running watchdog's findings of a problem, by check."""
     if stopped(watchdog, now):
-        return None
-    return next(
-        (
-            found.last_seen
-            for found in watchdog.findings
-            if found.check is Check.CAPTURE_AGENT and found.verdict is Verdict.PROBLEM
-        ),
-        None,
-    )
+        return {}
+    return {found.check: found for found in watchdog.findings if found.verdict is Verdict.PROBLEM}
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:
@@ -156,11 +153,9 @@ def report_lines(report: RunReport | None) -> list[str]:
         f"Classified {windows} {formatting.plural('window', windows)} from {span}"
         f" (run {report.run_id}): {_counts(report.windows)}",
     ]
-    if report.reopened:
-        lines.append(
-            f"  {report.reopened} {formatting.plural('window', report.reopened)} taken again:"
-            " late data for a source they were decided without"
-        )
+    if report.taken_again:
+        again = len(report.taken_again)
+        lines.append(f"  {again} {formatting.plural('window', again)} taken again for late data")
     if report.without:
         lines.append(
             "  decided without "
@@ -206,8 +201,8 @@ def _ledger_lines(record: WindowRecord | None) -> list[str]:
     if record is None:
         return ["Ledger: no row, so the window is still to do"]
     lines = [f"Ledger: {record.outcome.value} by run {record.run_id}, attempt {record.attempts}"]
-    if record.missing_sources:
-        lines.append(f"  decided without: {', '.join(record.missing_sources)}")
+    if record.missing_streams:
+        lines.append(f"  decided without: {', '.join(record.missing_streams)}")
     label = record.label
     if label is None:
         return lines

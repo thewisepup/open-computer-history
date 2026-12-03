@@ -2,18 +2,20 @@
 the day's blocks read back.
 
     run.py       classify_once: refuse while signals are behind the projection version,
-      |          delete the ledger rows late data has reached, then per local day (newest
-      |          first, each oldest first) the windows without a ledger row, each marked
-      |          with the streams it went without: decided without a call (afk, empty,
-      |          unobserved) or labelled in batches of up to six, each call's row written
-      |          to the call audit, each batch's ledger rows and rebuilt blocks written in
-      |          one transaction; log records name the run and the call, never their text
+      |          then per local day (newest first, each oldest first) the windows without
+      |          a ledger row, then those late data has reached (their old rows kept until
+      |          replaced), each marked with its missing streams: decided without a call
+      |          (afk, empty, unobserved) or labelled in batches of up to six, each call's
+      |          row written to the call audit, each batch's ledger rows and rebuilt blocks
+      |          written in one transaction; log records name the run and the call, never
+      |          their text
       +-- windows.py  the settled span on the 5-minute grid (each working ActivityWatch
-      |               stream's settled-until, the finished spool files, the 14-day horizon)
-      |               and the streams missing in it (a stalled ActivityWatch stream, a dead
-      |               capture agent), the windows still to do, and what each holds:
-      |               attended, AFK and unobserved time (captures standing in for a missing
-      |               AFK verdict and window focus), apps ranked by attended time
+      |               stream's settled-until, finished spool files waiting, the 14-day
+      |               horizon) and its missing streams (stalled streams, a dead capture
+      |               agent, records still in the spool), the windows still to do, and what
+      |               each holds: attended, AFK and unobserved time (captures standing in
+      |               where there is no AFK verdict or window focus), apps ranked by
+      |               attended time
       +-- digest.py   one window as text: its coverage header and apps with titles and domains
       +-- prompt.py   one call's request: the rules, the confirmed projects and work types
       |               (each type's line from work_types.py), then fenced under a tag new
@@ -91,7 +93,7 @@ from computer_history.classify.client import (
 from computer_history.classify.digest import window_key
 from computer_history.classify.run import RunReport, classify_once
 from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_timeline
-from computer_history.classify.windows import CaptureAgent
+from computer_history.classify.windows import SourceHealth
 from computer_history.classify.work_types import (
     MAX_PROMPT_LINE_LENGTH,
     WorkTypeNudge,
@@ -110,7 +112,6 @@ __all__ = [
     "OPENROUTER_URL",
     "PROVIDER_ROUTING",
     "ApiKeyNotStored",
-    "CaptureAgent",
     "DayTimeline",
     "HttpAnswer",
     "Message",
@@ -124,6 +125,7 @@ __all__ = [
     "Role",
     "RunAudit",
     "RunReport",
+    "SourceHealth",
     "TimelineEntry",
     "Usage",
     "WindowAudit",

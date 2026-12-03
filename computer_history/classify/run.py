@@ -15,8 +15,8 @@ from computer_history.classify.labels import InvalidReply, parse_labels
 from computer_history.classify.prompt import build_request
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN, Attribution, attribute
 from computer_history.classify.windows import (
-    CaptureAgent,
     SettledSpan,
+    SourceHealth,
     WindowActivity,
     observe_windows,
     pending_windows,
@@ -36,9 +36,9 @@ from computer_history.store import (
     active_work_types,
     finish_run,
     insert_call,
+    late_windows,
     listed_projects,
     record_windows,
-    reopen_late_windows,
     start_run,
 )
 
@@ -59,13 +59,12 @@ class ClassifyFailed(CommandFailed):
 
 @dataclass
 class RunReport:
-    """What one run took and decided, the windows it took again for late data and those it
-    decided without a stream, and what it cost."""
+    """What one run took, decided and cost."""
 
     span: SettledSpan
     run_id: int | None = None
     windows: Counter[WindowOutcome] = field(default_factory=Counter[WindowOutcome])
-    reopened: int = 0
+    taken_again: frozenset[datetime] = frozenset()
     without: Counter[str] = field(default_factory=Counter[str])
     calls: int = 0
     input_tokens: int = 0
@@ -95,11 +94,10 @@ class RunReport:
 
 
 def classify_once(
-    conn: sqlite3.Connection, client: ModelClient, *, now: datetime, agent: CaptureAgent
+    conn: sqlite3.Connection, client: ModelClient, *, now: datetime, health: SourceHealth
 ) -> RunReport | None:
-    """Label every settled classification window without a ledger row, newest local day first
-    and each day oldest first, after deleting the rows late data has reached; return the run's
-    report, or None when nothing has settled."""
+    """Label the settled windows still to do, then those late data has reached, and return the
+    run's report, or None when nothing has settled."""
     projection = projection_state(conn)
     if not projection.current:
         raise SignalsOutdated(
@@ -107,13 +105,13 @@ def classify_once(
             f" v{projection.code}, and may still hold secrets; run `computer-history"
             " rebuild-signals` first"
         )
-    span = settled_range(conn, now, agent)
+    span = settled_range(conn, now, health)
     if span is None:
         return None
-    report = RunReport(span)
-    report.reopened = reopen_late_windows(conn, span.start, span.end, now=now)
-    pending = pending_windows(conn, span.start, span.end)
-    if not pending:
+    fresh = pending_windows(conn, span.start, span.end)
+    late = late_windows(conn, span.start, span.end)
+    report = RunReport(span, taken_again=frozenset(late))
+    if not fresh and not late:
         return report
     report.run_id = start_run(
         conn,
@@ -127,8 +125,9 @@ def classify_once(
     status, error = RunStatus.FAILED, None
     with unit(log, "classification run finished", failed=(ClassifyFailed,)) as summary:
         try:
-            for day in reversed(list(_local_days(pending))):
-                _classify_day(conn, client, report, day, now)
+            for work in (fresh, late):
+                for day in reversed(list(_local_days(work))):
+                    _classify_day(conn, client, report, day, now)
             status = RunStatus.COMPLETED
         except ModelCallFailed as exc:
             report.add_usage(exc.usage)
@@ -148,8 +147,8 @@ def classify_once(
             summary.add(**_run_summary(report, error))
         if status is not RunStatus.COMPLETED:
             raise ClassifyFailed(
-                f"a model call failed ({error}); {report.windows.total()} of {len(pending)}"
-                " windows decided, the rest left for the next run"
+                f"a model call failed ({error}); {report.windows.total()} of"
+                f" {len(fresh) + len(late)} windows decided, the rest left for the next run"
             )
     return report
 
@@ -336,12 +335,14 @@ def _record(
     if report.run_id is None:
         raise RuntimeError("windows recorded outside a run")
     windows = [
-        replace(window, missing_sources=report.span.missing_sources(window.start))
+        replace(window, missing_streams=report.span.missing_streams(window.start))
         for window in windows
     ]
-    report.blocks += record_windows(conn, report.run_id, windows, now=now)
+    report.blocks += record_windows(
+        conn, report.run_id, windows, now=now, replacing=report.taken_again
+    )
     report.windows.update(window.outcome for window in windows)
-    report.without.update(stream for window in windows for stream in window.missing_sources)
+    report.without.update(stream for window in windows for stream in window.missing_streams)
 
 
 def _local_days(starts: Sequence[datetime]) -> Iterator[list[datetime]]:
@@ -377,7 +378,7 @@ def _run_summary(report: RunReport, error: str | None) -> Fields:
         "empty": report.windows[WindowOutcome.EMPTY],
         "unobserved": report.windows[WindowOutcome.UNOBSERVED],
         "failed": report.windows[WindowOutcome.FAILED],
-        "reopened": report.reopened,
+        "taken_again": len(report.taken_again),
         "blocks": report.blocks,
         "calls": report.calls,
         "proposed": report.proposed,

@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -19,7 +19,6 @@ from computer_history.store.ledger import (
     WindowLabel,
     delete_windows,
     insert_windows,
-    late_windows,
     ledger_rows,
 )
 from computer_history.store.timefmt import to_utc, utc_iso
@@ -59,31 +58,24 @@ class StoredBlock:
 
 
 def record_windows(
-    conn: sqlite3.Connection, run_id: int, windows: Sequence[DecidedWindow], *, now: datetime
+    conn: sqlite3.Connection,
+    run_id: int,
+    windows: Sequence[DecidedWindow],
+    *,
+    now: datetime,
+    replacing: Collection[datetime] = (),
 ) -> int:
-    """Write the windows' ledger rows and rebuild the uncorrected blocks around them in one
-    transaction, returning how many blocks were written."""
+    """Write the windows' ledger rows, first deleting the rows of those being replaced, and
+    rebuild the uncorrected blocks around them in one transaction, returning how many blocks were
+    written."""
     if not windows:
         return 0
     start = min(window.start for window in windows)
     end = max(window.start for window in windows) + CLASSIFICATION_WINDOW
     with transaction(conn):
+        delete_windows(conn, [window.start for window in windows if window.start in replacing])
         insert_windows(conn, run_id, windows)
         return _rebuild_blocks(conn, start, end, now)
-
-
-def reopen_late_windows(
-    conn: sqlite3.Connection, start: datetime, end: datetime, *, now: datetime
-) -> int:
-    """Delete the ledger rows of the windows in the span that late data for a stream they were
-    decided without has reached, and rebuild the uncorrected blocks around them, in one
-    transaction; return how many."""
-    with transaction(conn):
-        late = late_windows(conn, start, end)
-        if late:
-            delete_windows(conn, late)
-            _rebuild_blocks(conn, min(late), max(late) + CLASSIFICATION_WINDOW, now)
-    return len(late)
 
 
 def _rebuild_blocks(conn: sqlite3.Connection, start: datetime, end: datetime, now: datetime) -> int:

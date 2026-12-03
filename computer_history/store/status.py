@@ -103,21 +103,6 @@ EARLIEST_START = (
 )
 
 
-def stored_after(
-    conn: sqlite3.Connection, source: str, start: datetime, end: datetime, after: datetime
-) -> bool:
-    """Whether an observation of the source inside the span, or starting at its start, was stored
-    after the instant."""
-    start_text = utc_iso(start)
-    row = conn.execute(
-        "SELECT 1 FROM observations"
-        f" WHERE source = ? AND started_at >= {EARLIEST_START} AND started_at < ?"
-        " AND (ended_at > ? OR started_at = ?) AND ingested_at > ? LIMIT 1",
-        (source, start_text, source, utc_iso(end), start_text, start_text, utc_iso(after)),
-    ).fetchone()
-    return row is not None
-
-
 def find_gaps(
     conn: sqlite3.Connection,
     source: str,

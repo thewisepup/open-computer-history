@@ -7,32 +7,32 @@ from pathlib import Path
 from typing import Protocol
 
 import pytest
-from classify_history import History
+from classify_history import (
+    KEYED_HOST,
+    NOW,
+    OTHER,
+    PROJECT,
+    ZONE,
+    History,
+    add_project,
+    outcomes,
+)
 from cli_output import PinNow, RunCli
 from fake_host import FakeHost
-from fake_model import LabellingModel, batch_windows, label
+from fake_model import FakeModel, LabellingModel, batch_windows, label, timed_out
+from spool_records import spool_line
 
-from computer_history.classify import API_KEY_ACCOUNT, API_KEY_SERVICES, ModelClient
+from computer_history.classify import ModelClient
+from computer_history.classify.windows import observe_windows
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
 from computer_history.sources.activitywatch import AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE
-from computer_history.sources.capture_spool import WINDOW_TEXT_SOURCE
-from computer_history.store import (
-    Profile,
-    ProjectStatus,
-    WindowOutcome,
-    blocks_between,
-    ledger_rows,
-    window_record,
-)
+from computer_history.sources.capture_spool import SCREENSHOT_SOURCE, WINDOW_TEXT_SOURCE
+from computer_history.store import WindowOutcome, blocks_between, window_record
 from computer_history.watchdog import Check, Finding, Reason, Verdict, WatchdogFile, WatchdogState
 
-ZONE = "America/Los_Angeles"
-NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
-KEY = "sk-or-v1-" + "0123456789abcdef" * 4
-PROJECT = "Computer History"
-OTHER = "Wedding"
-ACTIVITYWATCH = ("aw-afk", "aw-web", "aw-window")
+ACTIVITYWATCH = tuple(sorted((AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE)))
+STALE = NOW - timedelta(hours=2)
 
 
 class Classify(Protocol):
@@ -57,7 +57,6 @@ def classify(
 ) -> Classify:
     local_zone(ZONE)
     pin_now(NOW)
-    host = FakeHost(keychain={(API_KEY_SERVICES[Profile.DEV], API_KEY_ACCOUNT): KEY})
 
     def go(model: ModelClient) -> tuple[int, list[str], str]:
         monkeypatch.setattr(cli_classify, "OpenRouterClient", lambda key: model)
@@ -69,7 +68,7 @@ def classify(
             "--once",
             "--db-path",
             str(db_path),
-            host=host,
+            host=FakeHost(keychain=dict(KEYED_HOST)),
         )
 
     return go
@@ -83,23 +82,33 @@ def recent(conn: sqlite3.Connection) -> History:
     return history
 
 
-def outcomes(conn: sqlite3.Connection, history: History) -> dict[float, WindowOutcome]:
-    rows = ledger_rows(conn, history.at(-60), history.at(24 * 60))
-    return {(row.start - history.start).total_seconds() / 60: row.outcome for row in rows}
-
-
 def missing(conn: sqlite3.Connection, history: History, minute: float) -> tuple[str, ...]:
     record = window_record(conn, history.at(minute))
     assert record is not None
-    return record.missing_sources
+    return record.missing_streams
 
 
-def add_project(conn: sqlite3.Connection, name: str) -> None:
-    conn.execute(
-        "INSERT INTO projects (name, match_key, status, created_at)"
-        " VALUES (?, ?, ?, '2026-11-01T00:00:00.000000Z')",
-        (name, name.lower(), ProjectStatus.CONFIRMED.value),
+def watchdog_says(
+    db_path: Path, *problems: tuple[Check, datetime | None], ran_at: datetime = NOW
+) -> None:
+    """The watchdog ran at the instant and found each check a problem, last seen working then."""
+    findings = tuple(
+        Finding(check, Verdict.PROBLEM, Reason.SILENT, last_seen) for check, last_seen in problems
     )
+    WatchdogFile.beside(db_path).write(
+        WatchdogState(ran_at=ran_at, watching_since=ran_at, findings=findings)
+    )
+
+
+def stalled_activitywatch(history: History, db_path: Path, *, settled: float) -> None:
+    """ActivityWatch active until the minute and settled to it two hours ago, and the watchdog
+    saying it stopped reporting."""
+    stored = history.ingested
+    history.ingested = STALE
+    history.active(0, settled)
+    history.settle(settled)
+    history.ingested = stored
+    watchdog_says(db_path, (Check.ACTIVITYWATCH, history.at(settled)))
 
 
 def test_a_window_ending_after_any_working_streams_settled_until_is_not_taken(
@@ -122,10 +131,7 @@ def test_a_window_ending_after_any_working_streams_settled_until_is_not_taken(
 def test_a_stalled_activitywatch_is_not_waited_on_and_windows_after_it_are_marked_missing_it(
     classify: Classify, run: RunCli, db_path: Path, conn: sqlite3.Connection, recent: History
 ) -> None:
-    recent.ingested = NOW - timedelta(hours=2)
-    recent.active(0, 10)
-    recent.settle(10)
-    recent.ingested = NOW - timedelta(minutes=1)
+    stalled_activitywatch(recent, db_path, settled=10)
     recent.window_text(12, app="Notes")
     recent.window_text(17, app="Notes")
     model = LabellingModel()
@@ -147,12 +153,9 @@ def test_a_stalled_activitywatch_is_not_waited_on_and_windows_after_it_are_marke
     assert [missing(conn, recent, minute) for minute in range(0, 30, 5)] == [
         (),
         (),
-        ACTIVITYWATCH,
-        ACTIVITYWATCH,
-        ACTIVITYWATCH,
-        ACTIVITYWATCH,
+        *[ACTIVITYWATCH] * 4,
     ]
-    assert out[2] == "  decided without aw-afk (4), aw-web (4), aw-window (4)"
+    assert out[2] == "  decided without " + ", ".join(f"{s} (4)" for s in ACTIVITYWATCH)
     code, out, err = run(
         cli_app.CODE_LOCATION,
         "classify",
@@ -165,17 +168,34 @@ def test_a_stalled_activitywatch_is_not_waited_on_and_windows_after_it_are_marke
     assert code == 0, err
     assert out[2:4] == [
         "Ledger: unobserved by run 1, attempt 1",
-        "  decided without: aw-afk, aw-web, aw-window",
+        f"  decided without: {', '.join(ACTIVITYWATCH)}",
     ]
 
 
-def test_activitywatch_not_moving_for_less_than_two_hours_still_holds_windows_back(
-    classify: Classify, conn: sqlite3.Connection, recent: History
+@pytest.mark.parametrize(
+    ("verdict", "moved_at", "ran_at"),
+    [
+        (Verdict.OK, NOW - timedelta(hours=2, minutes=30), NOW),
+        (Verdict.PROBLEM, STALE + timedelta(seconds=1), NOW),
+        (Verdict.PROBLEM, STALE, NOW - timedelta(minutes=10)),
+    ],
+    ids=["one-long-event", "down-under-two-hours", "watchdog-stopped"],
+)
+def test_activitywatch_still_holds_windows_back_unless_down_and_unmoved_for_two_hours(
+    classify: Classify,
+    conn: sqlite3.Connection,
+    db_path: Path,
+    recent: History,
+    verdict: Verdict,
+    moved_at: datetime,
+    ran_at: datetime,
 ) -> None:
-    recent.ingested = NOW - timedelta(hours=2) + timedelta(seconds=1)
+    recent.ingested = moved_at
     recent.active(0, 10)
     recent.settle(10)
     recent.window_text(12)
+    finding = Finding(Check.ACTIVITYWATCH, verdict, Reason.RECORDING, NOW)
+    WatchdogFile.beside(db_path).write(WatchdogState(ran_at=ran_at, findings=(finding,)))
 
     code, _, err = classify(LabellingModel())
 
@@ -183,22 +203,12 @@ def test_activitywatch_not_moving_for_less_than_two_hours_still_holds_windows_ba
     assert outcomes(conn, recent) == {0: WindowOutcome.LABELLED, 5: WindowOutcome.LABELLED}
 
 
-def watchdog_says(
-    db_path: Path, verdict: Verdict, *, last_seen: datetime, ran_at: datetime
-) -> None:
-    reason = Reason.SILENT if verdict is Verdict.PROBLEM else Reason.RECORDING
-    finding = Finding(Check.CAPTURE_AGENT, verdict, reason, last_seen)
-    WatchdogFile.beside(db_path).write(
-        WatchdogState(ran_at=ran_at, watching_since=ran_at, findings=(finding,))
-    )
-
-
 @pytest.mark.parametrize(
-    ("verdict", "ran_at", "marked"),
+    ("problems", "ran_at", "marked"),
     [
-        (Verdict.PROBLEM, NOW, ("ax-text",)),
-        (Verdict.OK, NOW, ()),
-        (Verdict.PROBLEM, NOW - timedelta(minutes=10), ()),
+        ([Check.CAPTURE_AGENT], NOW, (WINDOW_TEXT_SOURCE,)),
+        ([], NOW, ()),
+        ([Check.CAPTURE_AGENT], NOW - timedelta(minutes=10), ()),
     ],
     ids=["dead", "alive", "watchdog-stopped"],
 )
@@ -207,7 +217,7 @@ def test_windows_after_a_dead_capture_agent_last_recorded_are_labelled_and_marke
     conn: sqlite3.Connection,
     db_path: Path,
     recent: History,
-    verdict: Verdict,
+    problems: list[Check],
     ran_at: datetime,
     marked: tuple[str, ...],
 ) -> None:
@@ -215,7 +225,7 @@ def test_windows_after_a_dead_capture_agent_last_recorded_are_labelled_and_marke
     recent.window_text(3)
     recent.settle(15)
     recent.settle(3, WINDOW_TEXT_SOURCE)
-    watchdog_says(db_path, verdict, last_seen=recent.at(5), ran_at=ran_at)
+    watchdog_says(db_path, *((check, recent.at(5)) for check in problems), ran_at=ran_at)
 
     code, _, err = classify(LabellingModel())
 
@@ -229,13 +239,19 @@ def test_a_stream_that_never_reported_neither_holds_windows_back_nor_marks_them(
 ) -> None:
     recent.active(0, 10)
     recent.settle(10, WINDOW_SOURCE, AFK_SOURCE)
-    watchdog_says(db_path, Verdict.PROBLEM, last_seen=recent.at(0), ran_at=NOW)
+    watchdog_says(db_path, (Check.CAPTURE_AGENT, recent.at(0)))
 
     code, _, err = classify(LabellingModel())
 
     assert code == 0, err
     assert outcomes(conn, recent) == {0: WindowOutcome.LABELLED, 5: WindowOutcome.LABELLED}
     assert [missing(conn, recent, minute) for minute in (0, 5)] == [(), ()]
+
+
+def finished_file(spool: Path, at: datetime) -> Path:
+    path = spool / f"{at:%Y%m%dT%H%M%S.%f}Z.jsonl"
+    path.write_text("")
+    return path
 
 
 def test_finished_spool_files_hold_windows_back_to_the_newest_stored_capture(
@@ -245,8 +261,8 @@ def test_finished_spool_files_hold_windows_back_to_the_newest_stored_capture(
     recent.window_text(8)
     recent.settle(20)
     recent.settle(8, WINDOW_TEXT_SOURCE)
-    waiting = spool / "20261118T114500.000000Z.jsonl"
-    waiting.write_text("")
+    recent.settle(-7 * 24 * 60, SCREENSHOT_SOURCE)
+    waiting = finished_file(spool, NOW - timedelta(minutes=1))
 
     code, _, err = classify(LabellingModel())
 
@@ -261,6 +277,60 @@ def test_finished_spool_files_hold_windows_back_to_the_newest_stored_capture(
     assert [batch_windows(request) for request in model.requests] == [
         [recent.key(5), recent.key(10), recent.key(15)]
     ]
+
+
+@pytest.mark.parametrize("spool_fault", ["stuck", "unreadable"])
+def test_a_stuck_or_unreadable_spool_holds_nothing_back_and_marks_windows_after_the_newest_capture(
+    classify: Classify,
+    conn: sqlite3.Connection,
+    spool: Path,
+    recent: History,
+    spool_fault: str,
+) -> None:
+    recent.active(0, 20)
+    recent.window_text(8)
+    recent.settle(20)
+    recent.settle(8, WINDOW_TEXT_SOURCE)
+    if spool_fault == "stuck":
+        finished_file(spool, STALE)
+    else:
+        spool.rmdir()
+        spool.write_text("")
+
+    code, _, err = classify(LabellingModel())
+
+    assert code == 0, err
+    assert set(outcomes(conn, recent)) == {0, 5, 10, 15}
+    assert [missing(conn, recent, minute) for minute in (0, 5, 10, 15)] == [
+        (),
+        *[(WINDOW_TEXT_SOURCE,)] * 3,
+    ]
+
+
+def test_windows_after_the_newest_capture_while_the_open_spool_file_holds_records_are_marked(
+    classify: Classify, conn: sqlite3.Connection, db_path: Path, spool: Path, recent: History
+) -> None:
+    stalled_activitywatch(recent, db_path, settled=0)
+    recent.window_text(6)
+    recent.settle(6, WINDOW_TEXT_SOURCE)
+    (spool / "open.part").write_text(spool_line(None, recent.at(12)) + "\n")
+    assert classify(LabellingModel())[0] == 0
+    assert missing(conn, recent, 0) == ACTIVITYWATCH
+    assert missing(conn, recent, 5) == tuple(sorted((*ACTIVITYWATCH, WINDOW_TEXT_SOURCE)))
+    assert missing(conn, recent, 10) == tuple(sorted((*ACTIVITYWATCH, WINDOW_TEXT_SOURCE)))
+    assert outcomes(conn, recent)[10] == WindowOutcome.UNOBSERVED
+    (spool / "open.part").write_text("")
+    recent.ingested = NOW + timedelta(minutes=1)
+    recent.window_text(12)
+    recent.settle(12, WINDOW_TEXT_SOURCE)
+    model = LabellingModel()
+
+    code, out, err = classify(model)
+
+    assert code == 0, err
+    assert [batch_windows(request) for request in model.requests] == [[recent.key(10)]]
+    assert outcomes(conn, recent)[10] == WindowOutcome.LABELLED
+    assert out[2] == "  1 window taken again for late data"
 
 
 def test_a_window_without_an_afk_verdict_is_classified_with_captures_and_unobserved_without(
@@ -278,28 +348,54 @@ def test_a_window_without_an_afk_verdict_is_classified_with_captures_and_unobser
     assert outcomes(conn, recent) == {0: WindowOutcome.LABELLED, 5: WindowOutcome.UNOBSERVED}
 
 
-def test_late_data_for_a_missing_stream_redoes_exactly_the_windows_marked_missing_it(
-    classify: Classify,
-    conn: sqlite3.Connection,
-    pin_now: PinNow,
-    recent: History,
+def test_captures_stand_in_for_attendance_and_focus_only_where_activitywatch_has_none(
+    conn: sqlite3.Connection, recent: History
 ) -> None:
+    recent.active(0, 7)
+    recent.window_text(6)
+    recent.window_text(8, app="Notes")
+
+    [window] = observe_windows(conn, [recent.at(5)])
+
+    assert (window.attended_seconds, window.unobserved_seconds) == (240, 60)
+    assert {app.app: app.seconds for app in window.apps} == {"Cursor": 120, "Notes": 120}
+
+
+def late_data_run(
+    classify: Classify, conn: sqlite3.Connection, db_path: Path, history: History
+) -> None:
+    """A run labelling everything Computer History while ActivityWatch is stalled at minute 10,
+    then ActivityWatch catching up: active to minute 20, AFK to 30, and a late tab at minute 0."""
     add_project(conn, PROJECT)
     add_project(conn, OTHER)
-    recent.ingested = NOW - timedelta(hours=3)
-    recent.active(0, 10)
-    recent.settle(10)
-    recent.ingested = NOW - timedelta(minutes=1)
-    recent.window_text(12)
+    stalled_activitywatch(history, db_path, settled=10)
+    history.ingested = NOW - timedelta(minutes=1)
+    history.window_text(12)
     assert classify(LabellingModel(lambda window: label(window, PROJECT)))[0] == 0
-    assert [
-        (b.started_at, b.ended_at) for b in blocks_between(conn, NOW - timedelta(hours=1), NOW)
-    ] == [(recent.at(0), recent.at(15))]
-    recent.ingested = NOW + timedelta(minutes=5)
-    recent.active(10, 20)
-    recent.afk(20, 30, afk=True)
-    recent.tab(0, 5, "https://example.com/late")
-    recent.settle(30)
+    history.ingested = NOW + timedelta(minutes=5)
+    history.active(10, 20)
+    history.afk(20, 30, afk=True)
+    history.tab(0, 5, "https://example.com/late")
+    history.settle(30)
+    WatchdogFile.beside(db_path).write(WatchdogState(ran_at=NOW + timedelta(minutes=10)))
+
+
+def blocks(conn: sqlite3.Connection, history: History) -> list[tuple[float, float, str | None]]:
+    return [
+        (
+            (block.started_at - history.start).total_seconds() / 60,
+            (block.ended_at - history.start).total_seconds() / 60,
+            block.project,
+        )
+        for block in blocks_between(conn, history.at(-60), history.at(60))
+    ]
+
+
+def test_late_data_for_a_missing_stream_redoes_exactly_the_windows_marked_missing_it(
+    classify: Classify, conn: sqlite3.Connection, db_path: Path, pin_now: PinNow, recent: History
+) -> None:
+    late_data_run(classify, conn, db_path, recent)
+    assert blocks(conn, recent) == [(0, 15, PROJECT)]
     pin_now(NOW + timedelta(minutes=10))
     model = LabellingModel(lambda window: label(window, OTHER))
 
@@ -318,11 +414,29 @@ def test_late_data_for_a_missing_stream_redoes_exactly_the_windows_marked_missin
         25: WindowOutcome.AFK,
     }
     assert [missing(conn, recent, minute) for minute in range(0, 30, 5)] == [()] * 6
-    assert [
-        (b.started_at, b.ended_at, b.project)
-        for b in blocks_between(conn, NOW - timedelta(hours=1), NOW)
-    ] == [(recent.at(0), recent.at(10), PROJECT), (recent.at(10), recent.at(20), OTHER)]
-    assert out[2] == "  4 windows taken again: late data for a source they were decided without"
+    assert blocks(conn, recent) == [(0, 10, PROJECT), (10, 20, OTHER)]
+    assert out[2] == "  4 windows taken again for late data"
+
+
+def test_a_window_taken_again_keeps_its_label_until_the_new_one_is_written(
+    classify: Classify, conn: sqlite3.Connection, db_path: Path, pin_now: PinNow, recent: History
+) -> None:
+    late_data_run(classify, conn, db_path, recent)
+    pin_now(NOW + timedelta(minutes=10))
+
+    code, _, _ = classify(FakeModel(timed_out()))
+
+    assert code == 1
+    assert outcomes(conn, recent) == {
+        0: WindowOutcome.LABELLED,
+        5: WindowOutcome.LABELLED,
+        10: WindowOutcome.LABELLED,
+        15: WindowOutcome.UNOBSERVED,
+        20: WindowOutcome.AFK,
+        25: WindowOutcome.AFK,
+    }
+    assert missing(conn, recent, 10) == ACTIVITYWATCH
+    assert blocks(conn, recent) == [(0, 15, PROJECT)]
 
 
 def test_the_newest_day_runs_first_and_each_day_oldest_first(

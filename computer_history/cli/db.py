@@ -1,9 +1,32 @@
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
-from computer_history.store import OpenedStore, StoreState
+from computer_history.store import (
+    DATABASE_NAME,
+    DB_ENV_VAR,
+    DEV_FOLDER_NAME,
+    LIVE_FOLDER_NAME,
+    OpenedStore,
+    StoreState,
+)
+
+DB_PATH_HELP = (
+    f"SQLite database path (default: ${DB_ENV_VAR}, else {DATABASE_NAME} in the profile's"
+    f" data folder: ~/Library/Application Support/{DEV_FOLDER_NAME}/ for dev,"
+    f" {LIVE_FOLDER_NAME}/ for stable). For dev snapshot it is where the copy goes, always"
+    " dev's database whichever profile runs"
+)
+
+
+def db_path_after_command() -> argparse.ArgumentParser:
+    """A parent parser taking --db-path after a command's name, without overriding one given
+    before it."""
+    parent = argparse.ArgumentParser(add_help=False)
+    parent.add_argument("--db-path", default=argparse.SUPPRESS, help=DB_PATH_HELP)
+    return parent
 
 
 def store_unavailable(store: OpenedStore) -> int:

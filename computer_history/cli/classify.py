@@ -29,7 +29,7 @@ from computer_history.store import (
     WindowOutcome,
     WindowRecord,
 )
-from computer_history.watchdog import Check, WatchdogFile, dead_since
+from computer_history.watchdog import Check, Verdict, WatchdogFile, WatchdogState, stopped
 
 DEFAULT_RUNS_SHOWN = 20
 
@@ -98,7 +98,7 @@ def cmd_classify_once(args: argparse.Namespace) -> int:
     watchdog, _ = WatchdogFile.beside(args.database).read()
     agent = CaptureAgent(
         resolve_spool_path(args.spool_path, args.database, args.profile),
-        dead_since(watchdog, Check.CAPTURE_AGENT, now),
+        _agent_dead_since(watchdog, now),
     )
     with opened_store(args.database, Purpose.WRITE_EXISTING) as conn:
         prune_expired_calls(conn, now)
@@ -107,6 +107,19 @@ def cmd_classify_once(args: argparse.Namespace) -> int:
     for line in report_lines(report):
         print(line)
     return 0
+
+
+def _agent_dead_since(watchdog: WatchdogState, now: datetime) -> datetime | None:
+    if stopped(watchdog, now):
+        return None
+    return next(
+        (
+            found.last_seen
+            for found in watchdog.findings
+            if found.check is Check.CAPTURE_AGENT and found.verdict is Verdict.PROBLEM
+        ),
+        None,
+    )
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:

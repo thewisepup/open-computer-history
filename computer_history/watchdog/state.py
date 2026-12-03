@@ -39,17 +39,6 @@ def running_since(state: WatchdogState, now: datetime) -> datetime | None:
     return None if stopped(state, now) else state.watching_since
 
 
-def dead_since(state: WatchdogState, check: Check, now: datetime) -> datetime | None:
-    """When the subject was last seen working, if the running watchdog's last verdict on it is a
-    problem."""
-    if stopped(state, now):
-        return None
-    found = next((f for f in state.findings if f.check is check), None)
-    if found is None or found.verdict is not Verdict.PROBLEM:
-        return None
-    return found.last_seen
-
-
 @dataclass(frozen=True)
 class WatchdogFile:
     """The watchdog's state file beside a database, and the lock a run holds while it writes it."""

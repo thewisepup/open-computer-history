@@ -12,6 +12,7 @@ from computer_history.classify import (
     API_KEY_SERVICES,
     Capped,
     FrontierState,
+    NeedsYou,
     SourceHealth,
     Spend,
     SpendCap,
@@ -20,6 +21,7 @@ from computer_history.classify import (
     classify_health_file,
     current_cap,
     frontier_state,
+    needs_you,
     read_settings,
     spend,
     work_type_nudge,
@@ -148,7 +150,8 @@ class ApiKeyState(Enum):
 class ClassificationDetails:
     """What status shows about classification: its API key, what it spent against its spend cap,
     what was wrong in its config, its runs' failure streak, and from the store where it stands and
-    how many work types are active (None when the store can't be read), with the nudge."""
+    how many work types are active (None when the store can't be read), with the nudge, and what
+    it needs Brandon for."""
 
     keychain_service: str
     api_key: ApiKeyState
@@ -162,6 +165,7 @@ class ClassificationDetails:
     frontier: FrontierState | None = None
     streak: IngestHealth | None = None
     streak_error: str | None = None
+    needs_you: tuple[NeedsYou, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -282,6 +286,7 @@ def _classification(
         frontier_state(conn, now, health, settings.horizon),
         streak,
         streak_error,
+        needs_you(conn, db_path, profile, now=now, horizon=settings.horizon, cap=settings.cap),
     )
 
 

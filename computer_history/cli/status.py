@@ -14,6 +14,7 @@ from computer_history.classify import (
     FrontierState,
     Unsettled,
     WorkTypeNudge,
+    needs_you_text,
 )
 from computer_history.cli import formatting
 from computer_history.cli.db import outdated_note, store_unavailable
@@ -72,7 +73,6 @@ from computer_history.status import (
     status_report,
 )
 from computer_history.store import (
-    CLASSIFICATION_WINDOW,
     MAX_WINDOW_ATTEMPTS,
     MIN_GAP_SECONDS,
     STATUS_WINDOW,
@@ -207,6 +207,8 @@ def _print_classification(details: ClassificationDetails, now: datetime) -> None
     if details.frontier is not None:
         for line in _frontier_lines(details.frontier, now):
             print(f"  {line}")
+    for item in details.needs_you or ():
+        print(f"  Needs you     {needs_you_text(item)}")
     if details.streak_error is not None:
         print(f"  failing       cannot read the failure streak: {details.streak_error}")
     elif details.streak is not None and details.streak.consecutive_failures:
@@ -266,12 +268,7 @@ def _classified(frontier: FrontierState) -> str:
         case None:
             pass
     backlog = frontier.backlog or 0
-    left = (
-        f"{backlog:,} {plural('window', backlog)}"
-        f" ({duration(backlog * CLASSIFICATION_WINDOW.total_seconds())}) still to do"
-        if backlog
-        else "nothing left to do"
-    )
+    left = f"{formatting.windows(backlog)} still to do" if backlog else "nothing left to do"
     if frontier.classified_until is None:
         return f"nothing yet, {left}"
     return f"up to {when(frontier.classified_until)}, {left}"

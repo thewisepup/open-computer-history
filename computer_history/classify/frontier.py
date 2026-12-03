@@ -46,7 +46,8 @@ def frontier_state(
     """Read where classification stands, writing nothing."""
     newest = recent_runs(conn, 1, RunKind.CLASSIFY)
     until, backlog, unsettled = None, None, None
-    span = settled_range(conn, now, health, startup_gate(conn, now, health).since, horizon)
+    since = startup_gate(conn, now, health).since
+    span = settled_range(conn, now, health, since, now - horizon)
     if span is None:
         unsettled = _unsettled(conn, now, horizon)
     else:

@@ -4,6 +4,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 if TYPE_CHECKING:
+    from computer_history.classify import NeedsYouKind
     from computer_history.logs.units import Outcome
 
 
@@ -72,6 +73,7 @@ class Fields(TypedDict, total=False):
     unmet: list[str]
     waits_for_spool: bool
     waits_for_activitywatch: bool
+    needs_you: NeedsYouKind
     failures: list[dict[str, object]]
     error: str
     title: str | None

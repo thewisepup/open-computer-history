@@ -17,6 +17,10 @@ from computer_history.cli.backfill import cmd_backfill
 from computer_history.cli.backup import backup_arg, cmd_backup, cmd_restore
 from computer_history.cli.classifier import add_classifier_commands, cmd_classifier
 from computer_history.cli.classify import classify_arguments, cmd_classify
+from computer_history.cli.classify_backfill import (
+    classify_backfill_arguments,
+    cmd_classify_backfill,
+)
 from computer_history.cli.db import (
     DB_PATH_HELP,
     StoreUnavailable,
@@ -162,6 +166,11 @@ def _status_arguments(sub: argparse.ArgumentParser) -> None:
 def _classify_arguments(sub: argparse.ArgumentParser) -> None:
     _spool_path_argument(sub)
     classify_arguments(sub)
+
+
+def _classify_backfill_arguments(sub: argparse.ArgumentParser) -> None:
+    _spool_path_argument(sub)
+    classify_backfill_arguments(sub)
 
 
 def _ingest_arguments(sub: argparse.ArgumentParser) -> None:
@@ -400,6 +409,15 @@ COMMANDS: dict[str, Command] = {
             " runs.",
             cmd_classify,
             _classify_arguments,
+            needs_db=True,
+        ),
+        Command(
+            "classify-backfill",
+            "Label a range older than the classification horizon: prints its windows still to do"
+            " and what they cost at most, and asks first; --retry-failed clears failed windows"
+            " so the next run tries them again.",
+            cmd_classify_backfill,
+            _classify_backfill_arguments,
             needs_db=True,
         ),
         Command(

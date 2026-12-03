@@ -80,6 +80,7 @@ from computer_history.store.ledger import (
     cost_per_sent_window,
     cost_per_token,
     decided_window_starts,
+    failed_window_count,
     failed_windows,
     finish_run,
     grid_floor,
@@ -88,10 +89,12 @@ from computer_history.store.ledger import (
     recent_runs,
     record_run_totals,
     reopen_capped_windows,
+    reopen_failed_windows,
     run_cost_since,
     run_record,
     start_run,
     window_record,
+    windows_to_do,
 )
 from computer_history.store.observations import (
     InsertResult,
@@ -249,6 +252,7 @@ __all__ = [
     "decided_window_starts",
     "default_db_path",
     "existing_database_files",
+    "failed_window_count",
     "failed_windows",
     "find_gaps",
     "finish_run",
@@ -280,6 +284,7 @@ __all__ = [
     "refuse_live",
     "refuse_live_in_dev",
     "reopen_capped_windows",
+    "reopen_failed_windows",
     "replace_atomically",
     "resolve_db_path",
     "resolve_dev_db_path",
@@ -306,5 +311,6 @@ __all__ = [
     "utc_iso",
     "window_calls",
     "window_record",
+    "windows_to_do",
     "work_type_names",
 ]

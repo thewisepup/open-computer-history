@@ -159,10 +159,8 @@ def classify_once(
             ),
         )
         return gate
-    capped = current_cap(conn, cap, now)
-    if capped is None:
-        reopen_capped_windows(conn)
-    span = settled_range(conn, now, health, gate.since, horizon)
+    capped = _reopen_unless_capped(conn, cap, now)
+    span = settled_range(conn, now, health, gate.since, now - horizon)
     if span is None:
         return None
     fresh = pending_windows(conn, span.start, span.end)
@@ -171,6 +169,82 @@ def classify_once(
     report = RunReport(span, taken_again=frozenset(late), capped=capped)
     if not fresh and not late:
         return report
+    return _run(
+        conn,
+        client,
+        host,
+        report,
+        (fresh, late),
+        now=now,
+        cap=cap,
+        text_budget=text_budget,
+        just_started=gate.just_started(now),
+        left="the rest left for the next run",
+    )
+
+
+def classify_range(
+    conn: sqlite3.Connection,
+    client: ModelClient,
+    host: Notifier,
+    *,
+    start: datetime,
+    end: datetime,
+    now: datetime,
+    health: SourceHealth,
+    cap: SpendCap,
+    text_budget: int,
+) -> RunReport | None:
+    """Label the settled windows still to do from start to end, or None when none has settled."""
+    require_current_signals(conn)
+    capped = _reopen_unless_capped(conn, cap, now)
+    since = startup_gate(conn, now, health).since
+    settled = settled_range(conn, now, health, since, start)
+    if settled is None or min(end, settled.end) <= settled.start:
+        return None
+    span = SettledSpan(settled.start, min(end, settled.end), settled.missing_since)
+    fresh = pending_windows(conn, span.start, span.end)
+    report = RunReport(span, capped=capped)
+    if not fresh:
+        return report
+    return _run(
+        conn,
+        client,
+        host,
+        report,
+        (fresh,),
+        now=now,
+        cap=cap,
+        text_budget=text_budget,
+        just_started=False,
+        left="the rest still to do, for classify-backfill again",
+    )
+
+
+def _reopen_unless_capped(conn: sqlite3.Connection, cap: SpendCap, now: datetime) -> Capped | None:
+    """The cap holding now, or None after reopening the capped windows."""
+    capped = current_cap(conn, cap, now)
+    if capped is None:
+        reopen_capped_windows(conn)
+    return capped
+
+
+def _run(
+    conn: sqlite3.Connection,
+    client: ModelClient,
+    host: Notifier,
+    report: RunReport,
+    work: Sequence[Sequence[datetime]],
+    *,
+    now: datetime,
+    cap: SpendCap,
+    text_budget: int,
+    just_started: bool,
+    left: str,
+) -> RunReport:
+    """Record a run deciding each list of windows in turn, newest day first, each day oldest
+    first."""
+    span = report.span
     report.run_id = start_run(
         conn,
         started_at=now,
@@ -185,8 +259,8 @@ def classify_once(
     failure: ModelCallFailed | None = None
     with unit(log, "classification run finished", failed=(ClassifyFailed,)) as summary:
         try:
-            for work in (fresh, late):
-                for day in reversed(list(_local_days(work))):
+            for windows in work:
+                for day in reversed(list(_local_days(windows))):
                     _classify_day(conn, client, report, day, now, cap, text_budget)
             status = RunStatus.COMPLETED
             if report.capped is not None:
@@ -211,9 +285,9 @@ def classify_once(
         if status is RunStatus.FAILED:
             message = (
                 f"a model call failed ({error}); {report.windows.total()} of"
-                f" {len(fresh) + len(late)} windows decided, the rest left for the next run"
+                f" {sum(map(len, work))} windows decided, {left}"
             )
-            if gate.just_started(now) and isinstance(failure, FAILURES_AFTER_START):
+            if just_started and isinstance(failure, FAILURES_AFTER_START):
                 minutes = STARTUP_GRACE.seconds // 60
                 raise FailedAfterStart(
                     f"{message} (in the first {minutes} minutes after a start or wake)"

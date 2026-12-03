@@ -176,7 +176,7 @@ _Avoid_: Import, sync
 
 **Backfill**:
 A one-time ingest of history that existed before this install was set up.
-_Avoid_: Import, catch-up
+_Avoid_: Import, catch-up, classification backfill (that labels stored time)
 
 **Progress**:
 How far ingest has stored a stream, and up to when that stream is complete.
@@ -300,7 +300,7 @@ _Avoid_: Missing source, gap, unobserved (that is a window's outcome)
 
 **Late data**:
 Observations of a missing stream inside a classification window, stored after the run that decided it. The next run takes that window again, keeping its old label until the new one is written; nothing else is reopened.
-_Avoid_: Backfill, re-label (that is for a changed project set)
+_Avoid_: Backfill, classification backfill, re-label (that is for a changed project set)
 
 **Call audit**:
 One row per model call, kept for 30 days: the exact prompt, the raw reply, the validation errors, tokens, cost and latency. `classify inspect` reads it back for a classification window; the log names a call only by its id.
@@ -352,7 +352,7 @@ _Avoid_: Reclassify, refresh
 
 **Bootstrap re-label**:
 The one-time re-label of every uncorrected block, over all history, queued when the user adds their first work type and started at the next classification run.
-_Avoid_: Backfill
+_Avoid_: Backfill, classification backfill
 
 **Spend cap**:
 The most the classifier may spend on the model: $20 a local calendar month, with a $2 limit on any one local day, both set in the agent's config file. Before each call, what runs started that day and month spent plus an estimate of the call is checked against both limits. At either limit classification stops until the next day or month; nothing already labelled is lost.
@@ -366,8 +366,12 @@ _Avoid_: Throttled, paused run
 A classification window a capped run left without a label because it needed a call. Once the cap no longer holds, the next run takes it again, or leaves it unlabelled past the horizon.
 _Avoid_: Skipped window, deferred window
 
+**Classification backfill**:
+Labelling, on purpose, the classification windows older than the horizon that are still to do, with `classify-backfill`: it shows the range's windows and the most they cost, asks first, and runs under the same spend cap and run lock as the hourly run, newest day first.
+_Avoid_: Backfill (that is the one-time ingest), catch-up, re-label
+
 **Needs-you item**:
-Something classification can't settle without the user: unlabelled time past the 14-day horizon (with the backfill command and its cost), or the spend cap hit in 2 of the last 3 months. Each notifies once and shows in `status` until it clears.
+Something classification can't settle without the user: unlabelled time past the 14-day horizon (with the classification backfill command and its cost), or the spend cap hit in 2 of the last 3 months. Each notifies once and shows in `status` until it clears.
 _Avoid_: Alert, warning, todo
 
 **Labelled window**:

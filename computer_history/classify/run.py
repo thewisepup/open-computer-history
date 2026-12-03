@@ -59,7 +59,7 @@ from computer_history.classify.windows import (
     settled_range,
 )
 from computer_history.failures import CommandFailed
-from computer_history.host import Host, HostError
+from computer_history.host import HostError, Notifier
 from computer_history.logs import Fields, Outcome, fields, unit
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
@@ -150,7 +150,7 @@ class RunReport:
 def classify_once(
     conn: sqlite3.Connection,
     client: ModelClient,
-    host: Host,
+    host: Notifier,
     *,
     now: datetime,
     health: SourceHealth,
@@ -696,7 +696,7 @@ def _record(
     record_run_totals(conn, report.run_id, report.totals)
 
 
-def _notify_capped(host: Host, capped: Capped, cap: SpendCap) -> None:
+def _notify_capped(host: Notifier, capped: Capped, cap: SpendCap) -> None:
     limit = cap.daily_usd if capped.limit is CapLimit.DAILY else cap.monthly_usd
     message = (
         f"Classification paused: the ${limit:.2f} {capped.limit.value} spend cap is reached."

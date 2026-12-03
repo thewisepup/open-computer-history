@@ -38,6 +38,7 @@ from computer_history.store.backup import (
     snapshot_database,
 )
 from computer_history.store.blocks import (
+    MAX_BLOCK_TAGS,
     StoredBlock,
     blocks_between,
     record_correction,
@@ -195,6 +196,7 @@ __all__ = [
     "DEV_FOLDER_NAME",
     "INSTALL_MARKER_NAME",
     "LIVE_FOLDER_NAME",
+    "MAX_BLOCK_TAGS",
     "MAX_WINDOW_ATTEMPTS",
     "MIN_GAP_SECONDS",
     "SCREENSHOT_STATUS_INDEX",

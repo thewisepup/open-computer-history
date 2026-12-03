@@ -661,18 +661,22 @@ computer-history status --db-path /tmp/dev/history.db   # its spool, /tmp/dev/sp
 
 ```
 Dataset persona=developer, scenario=typical, tier=day, seed=1, start=2026-01-05, timezone=America/Los_Angeles, heavy=1.0
-  built: ~/Library/Caches/ComputerHistory/datasets/69b4a3a750a56e1dd6c2543276a92ee8
+  built: ~/Library/Caches/ComputerHistory/datasets/10bce6bc128a58ec4edeae79cdaa3244
   database   /tmp/dev/history.db
   manifest   /tmp/dev/manifest.json
   rendered-spool/ /tmp/dev/rendered-spool
+  94 windows answered from the answer key, not a recording
 ```
 
 Builds a synthetic dataset through the real backfill and poll, or reuses the
 one in the dataset cache (`reused from the cache`), and copies it into
 `--out`: the database, the manifest of true answers and the rendered source
-files. `--persona`, `--scenario`, `--tier` and `--seed` are required; `--start`,
-`--timezone` and `--heavy` (a heavier user, `--heavy 3` for another factor) are
-optional. The same inputs always give the same database contents.
+files. The build also classifies the dataset through a fake model that
+answers each window from the dataset's answer key. `--persona`, `--scenario`,
+`--tier` and `--seed` are required; `--start`, `--timezone` and `--heavy` (a
+heavier user, `--heavy 3` for another factor) are optional. The same inputs
+always give the same observations, signals, window outcomes and blocks; run
+and call timings differ between builds.
 
 It refuses, with exit code 1, to write into a live folder (after resolving
 symlinks and ignoring case), and an `--out` that already holds a file it would

@@ -30,69 +30,21 @@ from computer_history.synthetic.build import render_sources
 from computer_history.synthetic.manifest import true_answers
 
 TABLE_EXEMPTIONS: Mapping[str, str] = {
-    "projects": "classify --once writes proposed projects, and the synthetic datasets run no"
-    " classification until synthetic coverage for classification (#296)",
-    "work_types": "only work-types add fills it (insert_work_types, checked against"
-    " work_type_names), and the synthetic datasets add no work types until synthetic coverage"
-    " for classification (#296)",
-    "blocks": "classification (M5) assembles blocks; nothing fills it until M5",
-    "block_tags": "classification (M5) tags blocks; nothing fills it until M5",
-    "classification_runs": "classification (M5) records its runs; nothing fills it until M5",
-    "classification_windows": "the classification ledger, read back by ledger_rows:"
-    " synthetic coverage for classification (#296) fills it",
-    "classification_calls": "classify --once writes one row per model call, and the synthetic"
-    " datasets run no classification until synthetic coverage for classification (#296)",
     "bootstrap_relabel": "only the first work-types add queues the bootstrap re-label, and the"
-    " synthetic datasets add no work types until synthetic coverage for classification (#296);"
-    " checked in tests/unit/test_bootstrap_relabel.py",
+    " synthetic datasets add no work types through it; checked in"
+    " tests/unit/test_bootstrap_relabel.py",
     "reviews": "the weekly review (M7) stores reviews; nothing fills it until M7",
     "suggestions": "the weekly review (M7) stores suggestions; nothing fills it until M7",
 }
 STORE_FUNCTION_EXEMPTIONS: Mapping[str, tuple[str, str]] = {
-    "insert_call": (
-        "classification_calls",
-        "writes the call audit; its rows and each call's fields are checked in"
-        " tests/unit/test_classify_audit.py until synthetic classification (#296) makes calls",
-    ),
-    "prune_calls": (
-        "classification_calls",
-        "deletes calls by age, which a synthetic dataset's fixed history never reaches; the"
-        " age boundary is checked in tests/unit/test_classify_audit.py",
-    ),
-    "window_calls": (
-        "classification_calls",
-        "reads the call audit, empty in every synthetic dataset until #296; classify inspect's"
-        " output is checked in tests/unit/test_classify_audit.py",
-    ),
-    "run_call_counts": (
-        "classification_calls",
-        "counts the call audit, empty in every synthetic dataset until #296; classify runs'"
-        " output is checked in tests/unit/test_classify_audit.py",
-    ),
-    "window_record": (
-        "classification_windows",
-        "reads the classification ledger, empty in every synthetic dataset until #296",
-    ),
-    "failed_windows": (
-        "classification_windows",
-        "counts the ledger's failed windows with no attempts left, empty in every synthetic"
-        " dataset until #296; status's line for them is checked in"
-        " tests/unit/test_classify_unattended.py",
-    ),
-    "late_windows": (
-        "classification_windows",
-        "reads the classification ledger's missing streams against late observations, both"
-        " empty in every synthetic dataset until #296 (whose messy scenario has ActivityWatch"
-        " down and late spool files); checked in tests/unit/test_classify_windows.py",
-    ),
     "queue_bootstrap": (
         "bootstrap_relabel",
         "queues the bootstrap re-label from work-types add; checked in"
-        " tests/unit/test_bootstrap_relabel.py until #296 adds work types",
+        " tests/unit/test_bootstrap_relabel.py",
     ),
     "bootstrap_relabel": (
         "bootstrap_relabel",
-        "reads the bootstrap re-label, empty in every synthetic dataset until #296",
+        "reads the bootstrap re-label, empty in every synthetic dataset",
     ),
     "start_bootstrap": (
         "bootstrap_relabel",
@@ -105,37 +57,21 @@ STORE_FUNCTION_EXEMPTIONS: Mapping[str, tuple[str, str]] = {
     ),
     "relabel_extent": (
         "classification_windows",
-        "counts the classification ledger's labelled windows outside corrected blocks, empty in"
-        " every synthetic dataset until #296; checked in tests/unit/test_bootstrap_relabel.py",
+        "counts the classification ledger's labelled windows outside corrected blocks; checked"
+        " in tests/unit/test_bootstrap_relabel.py",
     ),
     "sent_windows_since": (
         "classification_windows",
-        "counts the classification ledger's windows sent in the last week, empty in every"
-        " synthetic dataset until #296; the re-label reserve it feeds is checked in"
-        " tests/unit/test_bootstrap_relabel.py",
+        "counts the classification ledger's windows sent in the last week; the re-label"
+        " reserve it feeds is checked in tests/unit/test_bootstrap_relabel.py",
     ),
     "relabel_windows": (
         "classification_windows",
-        "reads the classification ledger's labelled windows outside corrected blocks, empty in"
-        " every synthetic dataset until #296; checked in tests/unit/test_bootstrap_relabel.py",
-    ),
-    "record_correction": (
-        "blocks",
-        "writes a corrected block, which only corrections (M6) make; checked in"
-        " tests/unit/test_corrected_blocks.py",
-    ),
-    "run_record": (
-        "classification_runs",
-        "reads classification runs, empty in every synthetic dataset until #296",
-    ),
-    "recent_runs": (
-        "classification_runs",
-        "reads classification runs, empty in every synthetic dataset until #296",
+        "reads the classification ledger's labelled windows outside corrected blocks; checked"
+        " in tests/unit/test_bootstrap_relabel.py",
     ),
 }
-FIELD_EXEMPTIONS: Mapping[tuple[type, str], str] = {
-    (Stretch, "work_type"): "a classifier-eval label the manifest records once M5 needs it",
-}
+FIELD_EXEMPTIONS: Mapping[tuple[type, str], str] = {}
 PROBES: Mapping[tuple[type, str], object] = {
     (Fault, "sources"): (WINDOW_SOURCE,),
 }
@@ -285,7 +221,9 @@ def _probe(cls: type, name: str) -> Timeline:
 
 def _outputs(timeline: Timeline) -> tuple[Mapping[str, object], object]:
     rendered = render_sources(timeline, seed=1)
-    return rendered, true_answers(None, timeline, rendered.values(), content_digest="")
+    return rendered, true_answers(
+        None, timeline, rendered.values(), content_digest="", answered_from_key=0
+    )
 
 
 def _outputs_change(before: Timeline, after: Timeline) -> bool:

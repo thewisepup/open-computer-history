@@ -23,8 +23,12 @@ Scenario = Callable[[Timeline, Rhythm, random.Random], Timeline]
 EXCLUDED_APP = "1Password"
 AT_THE_MAC_AFTER_START = timedelta(minutes=30)
 AT_THE_MAC_BEFORE_END = timedelta(minutes=30)
-OUTAGE_AFTER_START = timedelta(minutes=45)
-OUTAGE_LENGTH = timedelta(hours=2)
+OUTAGE_AFTER_START = timedelta(minutes=30)
+OUTAGE_LENGTH = timedelta(hours=3)
+SPOOL_UNREAD_BEFORE_END = timedelta(hours=3)
+SPOOL_UNREAD_LENGTH = timedelta(minutes=150)
+SPEND_CAPPED_BEFORE_END = timedelta(minutes=15)
+SPEND_CAPPED_LENGTH = timedelta(minutes=5)
 NAP_AFTER_LUNCH_STARTS = timedelta(minutes=15)
 NAP_LENGTH = timedelta(minutes=20)
 AGENT_DOWN_AFTER_LUNCH = timedelta(minutes=40)
@@ -44,7 +48,8 @@ def typical(timeline: Timeline, rhythm: Rhythm, rng: random.Random) -> Timeline:
 
 
 def messy(timeline: Timeline, rhythm: Rhythm, rng: random.Random) -> Timeline:
-    """Every fault kind, a midday sleep and an overnight AFK span, each on a fixed workday."""
+    """Every fault kind, a midday sleep and an overnight AFK span, each on a fixed workday, with
+    ActivityWatch down long enough to stall and the spool unread long enough to stall."""
     zone = ZoneInfo(timeline.timezone)
     stretches = list(timeline.stretches)
     start, end, lunch = rhythm.workday_start, rhythm.workday_end, rhythm.lunch_start
@@ -66,6 +71,8 @@ def messy(timeline: Timeline, rhythm: Rhythm, rng: random.Random) -> Timeline:
         stretches, Stretch(nap_from, nap_from + NAP_LENGTH, kind=StretchKind.ASLEEP)
     )
     outage = _next_present(stretches, on(0, _after(start, OUTAGE_AFTER_START)))
+    unread = _next_present(stretches, on(2, _after(end, -SPOOL_UNREAD_BEFORE_END)))
+    capped = on(3, _after(end, -SPEND_CAPPED_BEFORE_END))
     agent_down = on(1, _after(back, AGENT_DOWN_AFTER_LUNCH))
     permission_lost = on(2, _after(back, PERMISSION_LOST_AFTER_LUNCH))
     pause = _next_present(stretches, on(2, _after(back, PAUSE_AFTER_LUNCH)))
@@ -80,6 +87,8 @@ def messy(timeline: Timeline, rhythm: Rhythm, rng: random.Random) -> Timeline:
         Fault(permission_lost, permission_lost + PERMISSION_LOST_LENGTH, FaultKind.PERMISSION_LOST),
         Fault(pause, resume, FaultKind.PAUSED),
         Fault(excluded_from, excluded_to, FaultKind.EXCLUDED),
+        Fault(unread, unread + SPOOL_UNREAD_LENGTH, FaultKind.SPOOL_UNREAD),
+        Fault(capped, capped + SPEND_CAPPED_LENGTH, FaultKind.SPEND_CAPPED),
     )
     return replace(timeline, stretches=tuple(stretches), faults=timeline.faults + faults)
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 from bisect import bisect_left, bisect_right
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -40,6 +40,27 @@ class ServedAW:
             if any(a.end > b.start for a, b in zip(found, found[1:], strict=False)):
                 raise ValueError(f"events in {bucket} overlap or are out of order")
         self.buckets = buckets
+        self.recorded = events
+        self._serve(events)
+
+    def show(self, until: datetime | None) -> None:
+        """Serve the events as aw-server held them at the instant, the one still growing cut off
+        there, or every event for None."""
+        if until is None:
+            self._serve(self.recorded)
+            return
+        self._serve(
+            {
+                bucket: tuple(
+                    event if event.end <= until else replace(event, end=until)
+                    for event in found
+                    if event.start < until
+                )
+                for bucket, found in self.recorded.items()
+            }
+        )
+
+    def _serve(self, events: Mapping[str, tuple[AWEvent, ...]]) -> None:
         self.events = events
         self.starts = {bucket: [e.start for e in found] for bucket, found in events.items()}
         self.ends = {bucket: [e.end for e in found] for bucket, found in events.items()}

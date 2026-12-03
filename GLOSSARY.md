@@ -382,6 +382,14 @@ _Avoid_: Gold, golden set, ground truth (the manifest is a synthetic dataset's t
 A deliberately wrong suggested label hidden among labelled windows under review, to measure whether the reviewer is catching mistakes or only accepting.
 _Avoid_: Honeypot, trap, canary
 
+**Re-shown window**:
+A labelled window shown again to label in a later sitting, at least a day on, to measure whether the reviewer labels it the same way twice.
+_Avoid_: Repeat, duplicate
+
+**Sitting**:
+One run of the review page, from starting it to stopping it; planted checks are counted per sitting.
+_Avoid_: Session (the saved state of a queue)
+
 **Hidden project**:
 A real project left out of the list a model is given during an eval, so its windows test whether the model says no listed project fits.
 _Avoid_: Held-out project, unknown project

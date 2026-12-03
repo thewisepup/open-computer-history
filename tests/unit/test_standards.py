@@ -234,6 +234,7 @@ FORBIDDEN_IMPORTS = {
         "computer_history.watchdog",
         "computer_history.status",
         "computer_history.cli",
+        "computer_history.review_page",
     ),
     "store": (
         "computer_history.model_eval",
@@ -244,6 +245,7 @@ FORBIDDEN_IMPORTS = {
         "computer_history.watchdog",
         "computer_history.status",
         "computer_history.cli",
+        "computer_history.review_page",
     ),
     "sources": (
         "computer_history.model_eval",
@@ -253,12 +255,14 @@ FORBIDDEN_IMPORTS = {
         "computer_history.watchdog",
         "computer_history.status",
         "computer_history.cli",
+        "computer_history.review_page",
     ),
     "synthetic": (
         "computer_history.stable",
         "computer_history.watchdog",
         "computer_history.status",
         "computer_history.cli",
+        "computer_history.review_page",
     ),
     "stable": (
         "computer_history.sources",
@@ -266,12 +270,14 @@ FORBIDDEN_IMPORTS = {
         "computer_history.watchdog",
         "computer_history.status",
         "computer_history.cli",
+        "computer_history.review_page",
     ),
     "watchdog": (
         "computer_history.synthetic",
         "computer_history.stable",
         "computer_history.status",
         "computer_history.cli",
+        "computer_history.review_page",
     ),
     "status": ("computer_history.synthetic", "computer_history.cli"),
     "scrub": (
@@ -285,6 +291,7 @@ FORBIDDEN_IMPORTS = {
         "computer_history.watchdog",
         "computer_history.status",
         "computer_history.cli",
+        "computer_history.review_page",
     ),
     "classify": (
         "computer_history.model_eval",
@@ -293,8 +300,19 @@ FORBIDDEN_IMPORTS = {
         "computer_history.watchdog",
         "computer_history.status",
         "computer_history.cli",
+        "computer_history.review_page",
     ),
     "model_eval": (
+        "computer_history.synthetic",
+        "computer_history.stable",
+        "computer_history.watchdog",
+        "computer_history.status",
+        "computer_history.cli",
+        "computer_history.review_page",
+    ),
+    "review_page": (
+        "computer_history.store",
+        "computer_history.sources",
         "computer_history.synthetic",
         "computer_history.stable",
         "computer_history.watchdog",

@@ -153,7 +153,7 @@ from computer_history.classify.client import (
     Usage,
     post_json,
 )
-from computer_history.classify.digest import window_key
+from computer_history.classify.digest import digest, window_key
 from computer_history.classify.frontier import FrontierState, Unsettled, frontier_state
 from computer_history.classify.labels import (
     MIN_CONFIDENCE,
@@ -229,6 +229,8 @@ from computer_history.classify.windows import (
     SourceHealth,
     TextKind,
     WindowActivity,
+    captured_text,
+    observe_windows,
 )
 from computer_history.classify.work_types import (
     MAX_PROMPT_LINE_LENGTH,
@@ -318,6 +320,7 @@ __all__ = [
     "add_new_work_types",
     "api_key_set",
     "build_request",
+    "captured_text",
     "classification_batches",
     "classify_counted",
     "classify_health_file",
@@ -326,6 +329,7 @@ __all__ = [
     "classify_streak",
     "current_cap",
     "day_timeline",
+    "digest",
     "failed_to_retry",
     "frontier_state",
     "holding_run_lock",
@@ -333,6 +337,7 @@ __all__ = [
     "needs_you",
     "needs_you_text",
     "notify_needs_you",
+    "observe_windows",
     "parse_labels",
     "plan_past_horizon",
     "post_json",

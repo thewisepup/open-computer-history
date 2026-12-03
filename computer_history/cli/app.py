@@ -527,6 +527,8 @@ def _database(args: argparse.Namespace, command: Command) -> Path | None:
         return resolve_db_path(args.db_path, args.profile)
     if args.command == "dev" and args.dev_command == "snapshot":
         return resolve_dev_db_path(args.db_path)
+    if args.command == "dev" and args.dev_command == "eval" and args.eval_command == "draw":
+        return resolve_dev_db_path(args.db_path)
     return None
 
 

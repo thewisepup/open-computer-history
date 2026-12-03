@@ -22,6 +22,7 @@ from computer_history.store import (
     Profile,
     ProjectStatus,
     data_folder,
+    replace_atomically,
 )
 
 FILE_KIND = "labelled-windows"
@@ -145,6 +146,70 @@ def read_window_file(path: Path) -> WindowFile:
     except _Invalid as exc:
         raise WindowFileRefused(f"{path}: {exc}") from None
     return WindowFile(path, source, sets)
+
+
+def window_sets(found: object) -> tuple[WindowSet, ...]:
+    """The window sets of a labelled-window document already in memory, refusing a malformed
+    one."""
+    try:
+        document = _object(found, "the document")
+        return tuple(
+            _window_set(_object(item, f"sets[{i}]"), f"sets[{i}]")
+            for i, item in enumerate(_list(document, "sets", "the document"))
+        )
+    except _Invalid as exc:
+        raise WindowFileRefused(str(exc)) from None
+
+
+def window_document(source: WindowSource, sets: Sequence[WindowSet]) -> dict[str, object]:
+    """The labelled-window file's JSON document for the sets, in the shape it is read back from."""
+    return {
+        "kind": FILE_KIND,
+        "format": FILE_FORMAT,
+        "source": source.value,
+        "sets": [_set_document(window_set) for window_set in sets],
+    }
+
+
+def write_window_file(path: Path, source: WindowSource, sets: Sequence[WindowSet]) -> None:
+    """Replace the file with a labelled-window file holding the sets."""
+    text = json.dumps(window_document(source, sets), indent=1, ensure_ascii=False) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    replace_atomically(path, lambda staged: staged.write_text(text, encoding="utf-8"))
+
+
+def _set_document(window_set: WindowSet) -> dict[str, object]:
+    return {
+        "domain": window_set.domain,
+        "brief": window_set.brief,
+        "projects": [{"name": p.name, "description": p.description} for p in window_set.projects],
+        "hidden_projects": sorted(window_set.hidden),
+        "work_types": [
+            {"name": w.name, "definition": w.definition, "includes": w.includes, "not": w.excludes}
+            for w in window_set.work_types
+        ],
+        "windows": [_window_document(window) for window in window_set.windows],
+    }
+
+
+def _window_document(window: LabelledWindow) -> dict[str, object]:
+    activity = window.activity
+    return {
+        "start": activity.start.isoformat(),
+        "attended_seconds": activity.attended_seconds,
+        "afk_seconds": activity.afk_seconds,
+        "unobserved_seconds": activity.unobserved_seconds,
+        "apps": [
+            {"app": a.app, "seconds": a.seconds, "titles": a.titles, "urls": a.urls}
+            for a in activity.apps
+        ],
+        "texts": [
+            {"at": c.at.isoformat(), "app": c.app, "kind": c.kind.value, "text": c.text}
+            for c in window.captures
+        ],
+        "label": {"project": window.label.project, "work_type": window.label.work_type},
+        "note": window.note,
+    }
 
 
 def _source(value: object) -> WindowSource:

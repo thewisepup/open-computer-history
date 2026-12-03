@@ -128,7 +128,7 @@ per keep-after limit while its text is read. All on Brandon's Mac.
       100 audited synthetic windows (research, sales, design, operations) set
       a floor, and hidden projects test "none fits"
       ([#158](https://github.com/thewisepup/computer-history/issues/158)).
-- [ ] `dev eval review`: a local, keyboard-driven page for labelling, auditing
+- [x] `dev eval review`: a local, keyboard-driven page for labelling, auditing
       and comparing finalists, Space to accept, with planted checks and
       repeated windows measuring the labels' reliability.
 - [ ] Spend cap: $20 a calendar month plus $2 a day, from the cost OpenRouter

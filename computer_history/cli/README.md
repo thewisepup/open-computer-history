@@ -724,6 +724,8 @@ computer-history dev eval run --model openai/gpt-oss-120b --model anthropic/clau
 computer-history dev eval run --model openai/gpt-oss-120b \
   --windows ~/Library/Application\ Support/ComputerHistory-dev/eval/real.json --windows synthetic \
   --text-budget 4000 --reasoning medium
+computer-history dev eval draw --day 2026-11-24 --day 2026-11-25 --day 2026-11-26 --hide Garden
+computer-history dev eval review         # the labelling page on http://127.0.0.1:8742/
 ```
 
 ```
@@ -804,6 +806,55 @@ Calls are paid from the eval's own key (`ComputerHistory-dev eval OpenRouter
 API key` in the Keychain, set by `set-key`), never the classifier's, and
 outside the classifier's spend cap; give that key its own small limit on
 OpenRouter. Without it, `run` fails before any call, saying `no eval API key`.
+
+### draw and review: labelling real windows
+
+`draw` picks `--windows` (default 100) of the given local days' windows that
+need a model call, at random from the dev database (`--db-path`, never one in
+the live folder), with its projects and work types. Opus 5.5 pre-labels them
+over the eval's key, about one in twenty pre-labels is swapped for a wrong one
+on purpose (a planted check), and they are saved as the label queue.
+`--hide` names a project every model in the eval is not shown.
+
+```
+$ computer-history dev eval draw --day 2026-11-17
+Profile dev (branch 298-eval-review-page at 1a2b3c4), database ~/Library/Application Support/ComputerHistory-dev/history.db
+Drew 6 windows from 1 day; anthropic/claude-opus-5.5 pre-labelled 6 in 1 call for $0.0010
+Planted 1 wrong pre-labels. Label queue: ~/Library/Application Support/ComputerHistory-dev/eval/review/label.json
+Label them with: computer-history dev eval review
+```
+
+(illustrative: made with a fake model)
+
+`review` serves a page on 127.0.0.1 only, for dev's eval folder only (the
+stable install refuses it). Its three queues are the drawn real windows to
+label, the synthetic windows to audit (ok, wrong label, unrealistic, gives it
+away) and, from the newest eval run, the windows its finalists (up to three
+that passed every gate, or each `--finalist`) answered differently. Every key
+is saved to `eval/review/`, a restart resumes where it stopped, and every
+accepted real label is rewritten into `eval/real_windows.json`, the file
+`run --windows` reads. Each sitting at least a day after the last mixes up to
+ten labelled windows back in to label again.
+
+```
+$ computer-history dev eval review
+Profile dev (branch 298-eval-review-page at 1a2b3c4)
+compare queue: no eval run yet: run computer-history dev eval run
+Mixed 10 labelled windows back into the label queue to re-check
+Labels are saved to ~/Library/Application Support/ComputerHistory-dev/eval/real_windows.json
+Review page: http://127.0.0.1:8742/ (Ctrl-C stops it)
+```
+
+Keys (`computer_history/review_page/keymap.py`): Space accepts and goes on,
+Shift+Space accepts the run of same-looking windows, W/S move between the
+project and work type, A/D step the value, E searches projects or types a new
+one, Q copies the previous window's value, R undoes, F flags unsure, 1–4 mark
+an audit or pick a finalist, T writes a note, holding Tab shows progress and
+the time left, Esc goes back to the queue list. Every button works with the
+mouse too. When a queue ends, its report gives each sitting's planted checks
+caught (more than one missed asks for that sitting's windows to be checked
+again) and how often re-shown windows got a different label (over 10% says
+the definitions are fuzzy).
 
 ## classifier set-key — the OpenRouter API key
 

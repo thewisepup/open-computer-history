@@ -79,18 +79,20 @@ def start_run(
     range_end: datetime,
     model: str,
     digest_version: int,
+    text_budget: int,
 ) -> int:
     """Record a run as running and return its id."""
     cursor = conn.execute(
         "INSERT INTO classification_runs"
-        " (started_at, range_start, range_end, model, digest_version, status)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
+        " (started_at, range_start, range_end, model, digest_version, text_budget, status)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
         (
             utc_iso(started_at),
             utc_iso(range_start),
             utc_iso(range_end),
             model,
             digest_version,
+            text_budget,
             RunStatus.RUNNING.value,
         ),
     )

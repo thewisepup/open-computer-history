@@ -7,9 +7,16 @@ the day's blocks read back.
       |          batch's ledger rows and rebuilt blocks written in one transaction
       +-- windows.py  the settled span on the 5-minute grid (ActivityWatch's settled-until,
       |               the 14-day horizon), the windows still to do, and what each holds:
-      |               attended, AFK and unobserved time, apps ranked by attended time
-      +-- digest.py   one window as text: its coverage header and apps with titles and domains
-      +-- prompt.py   one call's request: the rules, the project and work-type lists, the digests
+      |               attended, AFK and unobserved time, apps ranked by attended time,
+      |               and the window and recognized text captured outside AFK time
+      +-- digest.py   one window as text: its coverage header and apps with titles, URLs
+      |               (domain and path) and captured text
+      |   +-- text_budget.py  only 8-word runs the window had not shown yet (window text
+      |                       first), cut to the window's token budget shared by attended
+      |                       time, each cut marked with the tokens it dropped
+      +-- prompt.py   one call's request: the rules, the project and work-type lists, a hint
+      |               with the previous window's label, and the digests inside a fence
+      |               whose random tag is new for every call
       +-- labels.py   the reply's strict schema, and its validation into window labels:
       |               rejected whole when a window is missing, repeated or unknown, or a
       |               project is not listed

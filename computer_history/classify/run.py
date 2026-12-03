@@ -11,9 +11,11 @@ from datetime import datetime, timedelta
 from computer_history.classify.client import MODEL, ModelCallFailed, ModelClient, Usage
 from computer_history.classify.digest import DIGEST_VERSION, window_key
 from computer_history.classify.labels import InvalidReply, parse_labels
-from computer_history.classify.prompt import build_request
+from computer_history.classify.prompt import Hint, build_request
+from computer_history.classify.text_budget import DEFAULT_TEXT_BUDGET
 from computer_history.classify.windows import (
     WindowActivity,
+    captured_text,
     observe_windows,
     pending_windows,
     settled_range,
@@ -23,13 +25,16 @@ from computer_history.logs import Fields, Outcome, fields
 from computer_history.sources import projection_state
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
+    ActiveWorkType,
     DecidedWindow,
+    ListedProject,
     RunStatus,
     RunTotals,
     WindowLabel,
     WindowOutcome,
     active_work_types,
     finish_run,
+    ledger_rows,
     listed_projects,
     record_windows,
     start_run,
@@ -76,7 +81,11 @@ class RunReport:
 
 
 def classify_once(
-    conn: sqlite3.Connection, client: ModelClient, *, now: datetime
+    conn: sqlite3.Connection,
+    client: ModelClient,
+    *,
+    now: datetime,
+    text_budget: int = DEFAULT_TEXT_BUDGET,
 ) -> RunReport | None:
     """Label every settled classification window without a ledger row, and return the run's
     report, or None when nothing has settled."""
@@ -101,12 +110,13 @@ def classify_once(
         range_end=span[1],
         model=MODEL,
         digest_version=DIGEST_VERSION,
+        text_budget=text_budget,
     )
     began = time.monotonic()
     status, error = RunStatus.FAILED, None
     try:
         for day in _local_days(pending):
-            _classify_day(conn, client, report, day, now)
+            _classify_day(conn, client, report, day, now, text_budget)
         status = RunStatus.COMPLETED
     except ModelCallFailed as exc:
         report.add_usage(exc.usage)
@@ -138,12 +148,13 @@ def _classify_day(
     report: RunReport,
     day: Sequence[datetime],
     now: datetime,
+    text_budget: int,
 ) -> None:
     activities = observe_windows(conn, day)
     without_call = [DecidedWindow(a.start, a.outcome) for a in activities if a.outcome]
     _record(conn, report, without_call, now)
     for batch in _batches([a for a in activities if a.outcome is None]):
-        _record(conn, report, _label_batch(conn, client, report, batch), now)
+        _record(conn, report, _label_batch(conn, client, report, batch, text_budget), now)
 
 
 def _label_batch(
@@ -151,11 +162,19 @@ def _label_batch(
     client: ModelClient,
     report: RunReport,
     batch: Sequence[WindowActivity],
+    text_budget: int,
 ) -> list[DecidedWindow]:
     listed, types = listed_projects(conn), active_work_types(conn)
     projects = {p.name: p.id for p in listed}
     work_types = {w.name: w.id for w in types}
-    request = build_request(batch, listed, types)
+    request = build_request(
+        batch,
+        captured_text(conn, batch),
+        listed,
+        types,
+        text_budget=text_budget,
+        hint=_previous_label(conn, batch[0].start, listed, types),
+    )
     report.calls += 1
     reply = client.complete(request)
     report.add_usage(reply.usage)
@@ -193,6 +212,26 @@ def _label_batch(
         )
         decided.append(DecidedWindow(activity.start, WindowOutcome.LABELLED, window_label))
     return decided
+
+
+def _previous_label(
+    conn: sqlite3.Connection,
+    start: datetime,
+    projects: Sequence[ListedProject],
+    work_types: Sequence[ActiveWorkType],
+) -> Hint | None:
+    """The project and work type of the last window labelled in the half hour before the start,
+    each named only while it is still listed."""
+    rows = ledger_rows(conn, start - MAX_BATCH_GAP, start)
+    label = next((row.label for row in reversed(rows) if row.label is not None), None)
+    if label is None:
+        return None
+    project_names = {p.id: p.name for p in projects}
+    type_names = {w.id: w.name for w in work_types}
+    return Hint(
+        None if label.project_id is None else project_names.get(label.project_id),
+        None if label.work_type_id is None else type_names.get(label.work_type_id),
+    )
 
 
 def _record(

@@ -50,25 +50,27 @@ class SignalSpan:
     ended_at: datetime
     app: str | None
     domain: str | None
+    url: str | None
     title: str | None
+    text: str | None
 
 
 def signals_between(
     conn: sqlite3.Connection, sources: Iterable[str], start: datetime, end: datetime
 ) -> list[SignalSpan]:
-    """The signals of the sources that overlap the span, oldest first."""
+    """The signals of the sources that overlap the span or start at its start, oldest first."""
     start_text, end_text = utc_iso(start), utc_iso(end)
     found: list[SignalSpan] = []
     for source in sources:
         rows = conn.execute(
-            "SELECT started_at, ended_at, app, domain, title FROM signals "
+            "SELECT started_at, ended_at, app, domain, url, title, text FROM signals "
             f"WHERE source = ? AND started_at >= {EARLIEST_START} AND started_at < ? "
-            "AND ended_at > ?",
-            (source, start_text, source, end_text, start_text),
+            "AND (ended_at > ? OR started_at = ?)",
+            (source, start_text, source, end_text, start_text, start_text),
         )
         found += [
-            SignalSpan(source, to_utc(a), to_utc(b), app, domain, title)
-            for a, b, app, domain, title in rows
+            SignalSpan(source, to_utc(a), to_utc(b), app, domain, url, title, text)
+            for a, b, app, domain, url, title, text in rows
         ]
     return sorted(found, key=lambda span: (span.started_at, span.source))
 

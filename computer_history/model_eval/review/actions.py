@@ -88,8 +88,8 @@ def run_of_alike(session: ReviewSession) -> list[int]:
     if session.queue is Queue.COMPARE:
         return [index]
     look = _look(session, index)
-    found: list[int] = []
-    for position in range(session.position, len(session.order)):
+    found = [index]
+    for position in range(session.position + 1, len(session.order)):
         candidate = session.order[position]
         answer = session.answers.get(candidate)
         if (answer and answer.accepted) or _look(session, candidate) != look:
@@ -107,9 +107,11 @@ def field_values(session: ReviewSession, index: int, field: Field) -> list[str |
 
 
 def _accept(session: ReviewSession, indexes: list[int], moment: Moment) -> None:
+    """Accept each window with the first one's project and work type."""
     _record(session, indexes)
+    first = session.draft(indexes[0])
     for index in indexes:
-        draft = session.draft(index)
+        draft = replace(session.draft(index), project=first.project, work_type=first.work_type)
         session.answers[index] = replace(
             draft,
             mark=_mark(session, index, draft),
@@ -141,9 +143,11 @@ def _edit(session: ReviewSession, index: int, key: Key) -> Answer:
         case Action.SET:
             field = _field(key)
             value = (key.value or "").strip() or None
-            if field is Field.WORK_TYPE and value not in field_values(session, index, field):
+            values = field_values(session, index, field)
+            known = [v for v in values if v and value and v.casefold() == value.casefold()]
+            if field is Field.WORK_TYPE and value is not None and not known:
                 raise KeyRefused(f"no work type named {value!r}")
-            return _with(draft, field, value)
+            return _with(draft, field, known[0] if known else value)
         case Action.PREVIOUS:
             field = _field(key)
             if session.position == 0:

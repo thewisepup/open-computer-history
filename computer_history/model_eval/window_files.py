@@ -233,7 +233,7 @@ def _window_set(found: Mapping[str, object], where: str) -> WindowSet:
         ActiveWorkType(
             id=i + 1,
             name=_text(item, "name", f"{where}.work_types[{i}]"),
-            definition=_text(item, "definition", f"{where}.work_types[{i}]"),
+            definition=_optional_text(item, "definition", f"{where}.work_types[{i}]") or "",
             includes=_texts(item, "includes", f"{where}.work_types[{i}]"),
             excludes=_texts(item, "not", f"{where}.work_types[{i}]"),
         )

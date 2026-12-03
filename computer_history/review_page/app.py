@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -18,6 +19,7 @@ from computer_history.model_eval.review import (
     Moment,
     Queue,
     ReviewSession,
+    SessionChanged,
     apply_key,
     write_real_windows,
     write_session,
@@ -27,6 +29,7 @@ from computer_history.review_page.page import index_page, item_fragment, queue_p
 REVIEW_HOST = "127.0.0.1"
 ALLOWED_HOSTS = ("127.0.0.1", "localhost")
 MAX_COUNTED_SECONDS = 120.0
+JSON_TYPE = "application/json"
 SCRIPT = Path(__file__).with_name("review.js")
 
 
@@ -50,6 +53,7 @@ def review_app(
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(ALLOWED_HOSTS))
     shown: dict[Queue, tuple[int | None, float]] = {}
+    one_key_at_a_time = threading.Lock()
 
     def opened(name: str) -> ReviewSession:
         for queue, session in sessions.items():
@@ -78,21 +82,25 @@ def review_app(
         return queue_page(session)
 
     @app.post("/{name}/key")
-    def key(name: str, body: KeyBody) -> JSONResponse:
+    def key(name: str, body: KeyBody, request: Request) -> JSONResponse:
+        if request.headers.get("content-type", "").split(";")[0].strip() != JSON_TYPE:
+            raise HTTPException(415, "send keys as JSON")
         session = opened(name)
-        now = timer()
-        since = shown[session.queue][1] if session.queue in shown else now
-        moment = Moment(clock(), min(now - since, MAX_COUNTED_SECONDS), sitting)
-        try:
-            apply_key(
-                session, Key(body.action, body.field, body.delta, body.value, body.number), moment
-            )
-        except KeyRefused as refused:
-            return JSONResponse({"error": str(refused)}, status_code=409)
-        write_session(session)
-        if session.queue is Queue.LABEL:
-            write_real_windows(session)
-        return JSONResponse({"html": fragment(session)})
+        with one_key_at_a_time:
+            now = timer()
+            since = shown[session.queue][1] if session.queue in shown else now
+            moment = Moment(clock(), min(now - since, MAX_COUNTED_SECONDS), sitting)
+            pressed = Key(body.action, body.field, body.delta, body.value, body.number)
+            try:
+                apply_key(session, pressed, moment)
+                write_session(session)
+            except KeyRefused as refused:
+                return JSONResponse({"error": str(refused)}, status_code=409)
+            except SessionChanged as changed:
+                return JSONResponse({"error": changed.message}, status_code=409)
+            if session.queue is Queue.LABEL:
+                write_real_windows(session)
+            return JSONResponse({"html": fragment(session)})
 
     return app
 

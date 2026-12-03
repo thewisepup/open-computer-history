@@ -44,6 +44,10 @@ class SessionUnreadable(CommandFailed):
     """A review session file that can't be read back."""
 
 
+class SessionChanged(CommandFailed):
+    """A review session file another process rewrote since this one read it."""
+
+
 @dataclass(frozen=True)
 class Option:
     """One finalist's answer for a window in the compare queue."""
@@ -107,6 +111,7 @@ class ReviewSession:
     position: int = 0
     undo: list[Change] = field(default_factory=list[Change])
     source: str = ""
+    saved_ns: int = 0
 
     def window(self, index: int) -> LabelledWindow:
         item = self.items[index]
@@ -167,25 +172,30 @@ def write_session(session: ReviewSession) -> None:
         ],
     }
     text = json.dumps(document, indent=1, ensure_ascii=False) + "\n"
-    session.path.parent.mkdir(parents=True, exist_ok=True)
-    replace_atomically(session.path, lambda staged: staged.write_text(text, encoding="utf-8"))
+    path = session.path
+    if session.saved_ns and path.exists() and path.stat().st_mtime_ns != session.saved_ns:
+        raise SessionChanged(f"{path} was rewritten by another command; restart the page")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    replace_atomically(path, lambda staged: staged.write_text(text, encoding="utf-8"))
+    session.saved_ns = path.stat().st_mtime_ns
 
 
 def write_real_windows(session: ReviewSession) -> None:
     """Replace the real labelled-window file with every window the reviewer accepted, labelled
-    as they left it, with the projects they typed added to its set."""
+    as they left it, leaving out planted labels accepted unchanged, with the projects they typed
+    added to its set."""
     sets: list[WindowSet] = []
     for set_index, window_set in enumerate(session.sets):
-        known = {p.name for p in window_set.projects}
-        new = [name for name in session.projects(set_index) if name not in known]
         windows: list[LabelledWindow] = []
         for index, item in enumerate(session.items):
             answer = session.answers.get(index)
             if item.set != set_index or item.reshow_of is not None or not answer:
                 continue
-            if answer.accepted:
-                label = WindowLabel(answer.project, answer.work_type)
+            label = WindowLabel(answer.project, answer.work_type)
+            if answer.accepted and not (item.planted and label == item.shown):
                 windows.append(replace(session.window(index), label=label))
+        new = list(dict.fromkeys(w.label.project for w in windows if w.label.project))
+        new = [name for name in new if name not in {p.name for p in window_set.projects}]
         projects = (*window_set.projects, *(_project(name, i) for i, name in enumerate(new)))
         sets.append(replace(window_set, projects=projects, windows=tuple(windows)))
     write_window_file(real_windows_path(), WindowSource.REAL, sets)
@@ -216,6 +226,7 @@ def read_session(path: Path) -> ReviewSession:
                 for change in document["undo"]
             ],
             source=str(document["source"]),
+            saved_ns=path.stat().st_mtime_ns,
         )
     except (OSError, ValueError, KeyError, TypeError, CommandFailed) as exc:
         raise SessionUnreadable(f"could not read the review session {path}: {exc}") from None

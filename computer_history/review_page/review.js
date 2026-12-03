@@ -20,15 +20,23 @@ function flash(text, kind) {
   flash.timer = setTimeout(() => { el.hidden = true; }, kind === "ok" ? 400 : 2500);
 }
 
-async function send(body, done) {
+let pending = Promise.resolve();
+
+function send(body, done) {
+  pending = pending.then(() => post(body, done)).catch((error) => flash(String(error), "refused"));
+  return pending;
+}
+
+async function post(body, done) {
   const response = await fetch(`/${queue}/key`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  const data = await response.json();
-  if (!response.ok) {
-    flash(data.error || data.detail || "refused", "refused");
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.html) {
+    const detail = Array.isArray(data.detail) ? data.detail.map((d) => d.msg).join("; ") : data.detail;
+    flash(data.error || detail || `refused (${response.status})`, "refused");
     return;
   }
   document.getElementById("item").innerHTML = data.html;
@@ -89,8 +97,11 @@ const commands = {
   "mark-4": () => send({ action: "mark", number: 4 }),
   "note": () => ask("Note (Enter to save, empty clears it)", [], (value) =>
     send({ action: "note", value }, "noted")),
-  "go-to": () => ask("Go to window number", [], (value) =>
-    send({ action: "go", number: Number(value) - 1 })),
+  "go-to": () => ask("Go to window number", [], (value) => {
+    const number = Number(value);
+    if (Number.isInteger(number) && number >= 1) send({ action: "go", number: number - 1 });
+    else flash(`not a window number: ${value}`, "refused");
+  }),
   "progress": () => { const el = document.getElementById("progress"); if (el) el.hidden = false; },
   "pause": () => { window.location.href = "/"; },
 };

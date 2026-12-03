@@ -148,4 +148,5 @@ def _day_windows(day: date) -> list[datetime]:
 
 
 def _unlabelled(activity: WindowActivity, captures: Sequence[CapturedText]) -> LabelledWindow:
-    return LabelledWindow(activity, tuple(captures), WindowLabel(None, None), "")
+    kept = tuple(capture for capture in captures if capture.text.strip())
+    return LabelledWindow(activity, kept, WindowLabel(None, None), "")

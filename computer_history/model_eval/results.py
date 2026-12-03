@@ -64,9 +64,9 @@ class SavedResults:
 
 
 def newest_results() -> Path | None:
-    """The newest results file in dev's eval folder, if any."""
-    found = sorted((eval_folder() / RUNS_FOLDER_NAME).glob("*.json"))
-    return found[-1] if found else None
+    """The results file in dev's eval folder written last, if any."""
+    found = list((eval_folder() / RUNS_FOLDER_NAME).glob("*.json"))
+    return max(found, key=lambda path: path.stat().st_mtime_ns) if found else None
 
 
 def read_results(path: Path) -> SavedResults:

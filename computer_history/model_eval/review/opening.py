@@ -8,6 +8,7 @@ from pathlib import Path
 from computer_history.failures import CommandFailed
 from computer_history.model_eval.results import newest_results, read_results
 from computer_history.model_eval.review.queues import (
+    CompareRefused,
     add_reshows,
     audit_session,
     compare_session,
@@ -70,17 +71,22 @@ def open_review(
     if results is None:
         missing[Queue.COMPARE] = "no eval run yet: run computer-history dev eval run"
         return OpenedReview(sessions, reshown, missing)
+    try:
+        sessions[Queue.COMPARE] = _compare(results, finalists)
+    except CommandFailed as failed:
+        missing[Queue.COMPARE] = failed.message
+    return OpenedReview(sessions, reshown, missing)
+
+
+def _compare(results: Path, finalists: list[str]) -> ReviewSession:
     compare_path = session_path(Queue.COMPARE, results.stem)
     if compare_path.exists():
-        sessions[Queue.COMPARE] = read_session(compare_path)
-        return OpenedReview(sessions, reshown, missing)
+        return read_session(compare_path)
     saved = read_results(results)
     picked = finalists or saved.finalists()
     if not finalists and len(picked) < 2:
-        missing[Queue.COMPARE] = f"fewer than two models passed every gate in {results}"
-    else:
-        sessions[Queue.COMPARE] = _saved(compare_session(saved, picked, seed=REVIEW_SEED))
-    return OpenedReview(sessions, reshown, missing)
+        raise CompareRefused(f"fewer than two models passed every gate in {results}")
+    return _saved(compare_session(saved, picked, seed=REVIEW_SEED))
 
 
 def _saved(session: ReviewSession) -> ReviewSession:

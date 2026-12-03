@@ -167,6 +167,7 @@ def history(conn: sqlite3.Connection, local_zone: Callable[[str], None], home: P
     history = History(conn, START)
     history.active(0, 30, "Code", "thesis.tex")
     history.window_text(1, "Chapter 3", "Code", "thesis.tex")
+    history.window_text(2, " \n", "Code", "thesis.tex")
     conn.commit()
     return history
 
@@ -190,6 +191,7 @@ def test_draw_pre_labels_real_windows_with_the_eval_key_and_plants_a_wrong_one(
         *[(False, "Thesis")] * 5,
         (True, "Wedding"),
     ]
+    assert [c.text for c in session.window(0).captures] == ["Chapter 3"]
     assert read_window_file(real_windows_path()).windows() == 0
 
 
@@ -357,13 +359,17 @@ def test_shift_space_accepts_the_run_of_alike_windows_and_stops_at_a_different_o
     client = page()
 
     html = client.get("/label").text
+    press(client, Queue.LABEL, "set", field="project", value="wedding")
     press(client, Queue.LABEL, "accept-run")
 
     after = saved(Queue.LABEL)
     assert "run of 2 alike" in html
     assert after.position == 2
-    assert [after.answers[i].accepted for i in range(2)] == [True, True]
-    assert [after.answers[i].seconds for i in range(2)] == [2.0, 2.0]
+    assert [(after.answers[i].accepted, after.answers[i].project) for i in range(2)] == [
+        (True, "Wedding"),
+        (True, "Wedding"),
+    ]
+    assert [after.answers[i].seconds for i in range(2)] == [4.0, 4.0]
     assert 2 not in after.answers
 
 
@@ -391,7 +397,7 @@ def test_planted_misses_and_reshown_disagreement_are_reported_when_the_queue_end
 
     assert f"Re-shown windows: {RESHOWN_WINDOWS} labelled again, 1 disagreed" in html
     assert "fuzzy" not in html
-    assert read_window_file(real_windows_path()).windows() == len(windows)
+    assert read_window_file(real_windows_path()).windows() == len(windows) - planted
 
 
 def test_audit_marks_default_to_ok_or_wrong_label_and_keys_pick_the_others(home: Path) -> None:
@@ -458,6 +464,33 @@ def test_compare_shows_the_finalists_answers_where_they_differ_and_tallies_picks
     assert [item.window for item in compared.items] == [keys[1]]
     assert "b/two says" in html
     assert "Picks: b/two: 1" in done
+
+
+def test_a_queue_rewritten_by_another_command_refuses_keys_instead_of_overwriting_it(
+    home: Path,
+) -> None:
+    saved_label_queue([window(0)])
+    client = page()
+    saved_label_queue([window(0), window(1)])
+
+    refused = client.post("/label/key", json={"action": "accept"})
+
+    assert refused.status_code == 409
+    assert "rewritten by another command" in refused.json()["error"]
+    assert len(saved(Queue.LABEL).items) == 2
+
+
+def test_a_broken_results_file_leaves_the_other_queues_open(home: Path) -> None:
+    saved_label_queue([window(0)])
+    runs = data_folder(Profile.DEV) / "eval" / "runs"
+    runs.mkdir(parents=True)
+    (runs / "20261118T120000Z.json").write_text("", encoding="utf-8")
+
+    index = page().get("/").text
+
+    assert "could not read the results file" in index
+    assert 'href="/label"' in index
+    assert 'href="/audit"' in index
 
 
 def test_the_page_lists_every_key_and_escapes_captured_text(home: Path) -> None:

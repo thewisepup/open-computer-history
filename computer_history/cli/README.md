@@ -833,7 +833,7 @@ away) and, from the newest eval run, the windows its finalists (up to three
 that passed every gate, or each `--finalist`) answered differently. Every key
 is saved to `eval/review/`, a restart resumes where it stopped, and every
 accepted real label is rewritten into `eval/real_windows.json`, the file
-`run --windows` reads. Each sitting at least a day after the last mixes up to
+`run --windows` reads (a planted suggestion accepted unchanged is left out). Each sitting at least a day after the last mixes up to
 ten labelled windows back in to label again.
 
 ```

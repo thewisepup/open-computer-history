@@ -9,6 +9,7 @@ from enum import Enum
 from pathlib import Path
 from typing import TypeVar
 
+from computer_history.classify.awake import awake_for
 from computer_history.sources.activitywatch import (
     AFK_SOURCE,
     WEB_SOURCE,
@@ -34,6 +35,8 @@ from computer_history.store import (
 )
 
 STALLED_AFTER = timedelta(hours=2)
+STARTUP_WAIT = timedelta(minutes=30)
+HORIZON = timedelta(days=14)
 SETTLED_STREAMS = (WINDOW_SOURCE, AFK_SOURCE, WEB_SOURCE)
 MAX_TITLES_PER_APP = 8
 MAX_DOMAINS_PER_APP = 8
@@ -68,11 +71,13 @@ class WindowActivity:
 
 @dataclass(frozen=True)
 class SourceHealth:
-    """Where the spool is and what the running watchdog last judged of the sources."""
+    """Where the spool is, and what the running watchdog last judged of the sources and since when
+    it has run without a break."""
 
     spool: Path
     agent_dead_since: datetime | None = None
     activitywatch_down: bool = False
+    watching_since: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -91,7 +96,11 @@ class SettledSpan:
 
 
 def settled_range(
-    conn: sqlite3.Connection, now: datetime, health: SourceHealth, horizon: timedelta
+    conn: sqlite3.Connection,
+    now: datetime,
+    health: SourceHealth,
+    started: datetime | None,
+    horizon: timedelta,
 ) -> SettledSpan | None:
     """The whole windows every working stream has settled, from where history begins but no
     earlier than the horizon, with the missing streams in them, or None when ActivityWatch has
@@ -108,7 +117,7 @@ def settled_range(
     missing_since: dict[str, datetime] = {}
     bounds = [now]
     for stream, until, moved_at in settled:
-        if health.activitywatch_down and now - moved_at >= STALLED_AFTER:
+        if health.activitywatch_down and _stalled(conn, moved_at, now, started, health):
             _miss(missing_since, [stream], until)
         else:
             bounds.append(until)
@@ -118,7 +127,7 @@ def settled_range(
         if (progress := get_progress(conn, stream)) is not None
     }
     newest = max((at for at in captured.values() if at is not None), default=first)
-    match _spool_state(health.spool, now):
+    match _spool_state(conn, now, health):
         case _Spool.WAITING:
             bounds.append(newest)
         case _Spool.STALLED | _Spool.OPEN:
@@ -132,6 +141,27 @@ def settled_range(
     return SettledSpan(start, end, missing_since) if start < end else None
 
 
+def _stalled(
+    conn: sqlite3.Connection,
+    moved_at: datetime,
+    now: datetime,
+    started: datetime | None,
+    health: SourceHealth,
+) -> bool:
+    """Whether a stream that last moved at the instant has stalled: two awake hours since, or
+    silent through the first half hour after the newest start or wake."""
+    if started is not None and moved_at < started and now - started >= STARTUP_WAIT:
+        return True
+    return _awake_two_hours(conn, moved_at, now, health)
+
+
+def _awake_two_hours(
+    conn: sqlite3.Connection, since: datetime, now: datetime, health: SourceHealth
+) -> bool:
+    since = max(since, now - HORIZON)
+    return awake_for(conn, since, now, STALLED_AFTER, health.watching_since)
+
+
 def _miss(missing_since: dict[str, datetime], streams: Iterable[str], since: datetime) -> None:
     for stream in streams:
         missing_since[stream] = min(since, missing_since.get(stream, since))
@@ -139,7 +169,7 @@ def _miss(missing_since: dict[str, datetime], streams: Iterable[str], since: dat
 
 class _Spool(Enum):
     """Unstored records: none, only in the agent's open file, in finished files waiting, or in
-    finished files waiting longer than STALLED_AFTER or a spool that cannot be read."""
+    finished files waiting two awake hours or a spool that cannot be read."""
 
     EMPTY = "empty"
     OPEN = "open"
@@ -147,14 +177,14 @@ class _Spool(Enum):
     STALLED = "stalled"
 
 
-def _spool_state(folder: Path, now: datetime) -> _Spool:
+def _spool_state(conn: sqlite3.Connection, now: datetime, health: SourceHealth) -> _Spool:
     try:
-        backlog = spool_backlog(folder)
+        backlog = spool_backlog(health.spool)
     except SpoolError:
         return _Spool.STALLED
     if backlog.waiting:
         finished = backlog.oldest_finished_at
-        stuck = finished is not None and now - finished >= STALLED_AFTER
+        stuck = finished is not None and _awake_two_hours(conn, finished, now, health)
         return _Spool.STALLED if stuck else _Spool.WAITING
     return _Spool.OPEN if backlog.unstored else _Spool.EMPTY
 

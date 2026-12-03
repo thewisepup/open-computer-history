@@ -24,6 +24,12 @@ from computer_history.classify.spend import (
     limit_reached,
     spend,
 )
+from computer_history.classify.startup import (
+    STARTUP_GRACE,
+    GateWait,
+    StartupGate,
+    startup_gate,
+)
 from computer_history.classify.windows import (
     SettledSpan,
     SourceHealth,
@@ -68,6 +74,11 @@ class SignalsOutdated(CommandFailed):
 
 class ClassifyFailed(CommandFailed):
     """A model call brought back no reply, which ended the run."""
+
+
+class FailedAfterStart(ClassifyFailed):
+    """A model call brought back no reply in the first minutes after a start or wake, which ends
+    the run without counting toward the failure streak."""
 
 
 @dataclass
@@ -116,10 +127,10 @@ def classify_once(
     health: SourceHealth,
     horizon: timedelta,
     cap: SpendCap,
-) -> RunReport | None:
+) -> RunReport | StartupGate | None:
     """Label the settled windows still to do (capped ones again unless the cap still holds), then
-    those late data has reached, and return the run's report, or None when nothing has
-    settled."""
+    those late data has reached, and return the run's report, the startup gate while it waits,
+    or None when nothing has settled."""
     projection = projection_state(conn)
     if not projection.current:
         raise SignalsOutdated(
@@ -127,10 +138,20 @@ def classify_once(
             f" v{projection.code}, and may still hold secrets; run `computer-history"
             " rebuild-signals` first"
         )
+    gate = startup_gate(conn, now, health)
+    if gate.waiting:
+        log.info(
+            "classification waiting for the startup gate",
+            extra=fields(
+                waits_for_spool=GateWait.SPOOL in gate.waits,
+                waits_for_activitywatch=GateWait.ACTIVITYWATCH in gate.waits,
+            ),
+        )
+        return gate
     capped = current_cap(conn, cap, now)
     if capped is None:
         reopen_capped_windows(conn)
-    span = settled_range(conn, now, health, horizon)
+    span = settled_range(conn, now, health, gate.since, horizon)
     if span is None:
         return None
     fresh = pending_windows(conn, span.start, span.end)
@@ -174,10 +195,16 @@ def classify_once(
             )
             summary.add(**_run_summary(report, status, error))
         if status is RunStatus.FAILED:
-            raise ClassifyFailed(
+            message = (
                 f"a model call failed ({error}); {report.windows.total()} of"
                 f" {len(fresh) + len(late)} windows decided, the rest left for the next run"
             )
+            if gate.just_started(now):
+                minutes = STARTUP_GRACE.seconds // 60
+                raise FailedAfterStart(
+                    f"{message} (in the first {minutes} minutes after a start or wake)"
+                )
+            raise ClassifyFailed(message)
     if report.capped is not None and notify:
         _notify_capped(host, report.capped, cap)
     return report

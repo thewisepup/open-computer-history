@@ -68,6 +68,8 @@ class Fields(TypedDict, total=False):
     commit: str
     keychain_service: str
     unmet: list[str]
+    waits_for_spool: bool
+    waits_for_activitywatch: bool
     failures: list[dict[str, object]]
     error: str
     title: str | None

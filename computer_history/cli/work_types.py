@@ -4,15 +4,25 @@ import argparse
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from computer_history.classify import MAX_PROMPT_LINE_LENGTH, add_new_work_types
+from computer_history.classify import (
+    ASK_ABOVE_USD,
+    MAX_PROMPT_LINE_LENGTH,
+    BootstrapEstimate,
+    add_new_work_types,
+    bootstrap_estimate,
+    read_settings,
+)
 from computer_history.cli import formatting
 from computer_history.cli.db import store_unavailable
+from computer_history.sources.capture_spool import agent_config_path
 from computer_history.store import (
     ActiveWorkType,
     NewWorkType,
     Purpose,
     active_work_types,
+    bootstrap_relabel,
     open_store,
+    queue_bootstrap,
 )
 
 ADD_HELP = (
@@ -114,6 +124,11 @@ def add_work_types_commands(work_types: argparse.ArgumentParser) -> None:
         help="work types this one must not be taken for, existing or added here,"
         " comma-separated (repeatable)",
     )
+    add.add_argument(
+        "--yes",
+        action="store_true",
+        help=f"queue the bootstrap re-label without asking, even above ${ASK_ABOVE_USD:.2f}",
+    )
     commands.add_parser("list", help=LIST_HELP, description=LIST_HELP)
     for sub in (add, commands.choices["list"]):
         sub.add_argument("--db-path", default=argparse.SUPPRESS, help="SQLite database path")
@@ -132,11 +147,46 @@ def cmd_add(args: argparse.Namespace) -> int:
     conn = store.conn
     if conn is None:
         return store_unavailable(store)
+    now = formatting.utc_now()
     with store:
-        added = add_new_work_types(conn, requested, now=formatting.utc_now())
-    names = ", ".join(formatting.printable(w.name) for w in added)
-    print(f"Added {len(added)} work {formatting.plural('type', len(added))}: {names}")
+        added = add_new_work_types(conn, requested, now=now)
+        names = ", ".join(formatting.printable(w.name) for w in added)
+        print(f"Added {len(added)} work {formatting.plural('type', len(added))}: {names}")
+        if bootstrap_relabel(conn) is not None:
+            return 0
+        cap = read_settings(agent_config_path(args.database)).cap
+        estimate = bootstrap_estimate(conn, cap, now)
+        print(estimate_line(estimate))
+        if estimate.cost_usd > ASK_ABOVE_USD and not args.yes and not _confirmed():
+            print("Not queued: the next work-types add offers it again.")
+            return 0
+        queue_bootstrap(conn, now=now)
+    print("Queued: it starts at the next classification run.")
     return 0
+
+
+def estimate_line(estimate: BootstrapEstimate) -> str:
+    windows = estimate.windows
+    tokens = (
+        ""
+        if estimate.input_tokens is None or estimate.output_tokens is None
+        else f" {estimate.input_tokens:,} input and {estimate.output_tokens:,} output tokens,"
+    )
+    days = estimate.days_at_cap
+    return (
+        f"Bootstrap re-label of all history: {windows:,} {formatting.plural('window', windows)},"
+        f"{tokens} about ${estimate.cost_usd:.2f}, {days} {formatting.plural('day', days)}"
+        " at the spend cap."
+    )
+
+
+def _confirmed() -> bool:
+    try:
+        answer = input("Queue it? [y/N] ")
+    except EOFError:
+        print()
+        return False
+    return answer.strip().lower() in ("y", "yes")
 
 
 def cmd_list(args: argparse.Namespace) -> int:

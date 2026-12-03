@@ -12,7 +12,10 @@ the day's blocks read back.
       |          ledger rows and rebuilt blocks written in one transaction; from the first
       |          batch that would cross the spend cap the run makes no call, marking
       |          windows that need one capped, with one notification per capped day or
-      |          month; capped windows are taken again once the cap no longer holds; log
+      |          month; capped windows are taken again once the cap no longer holds; then,
+      |          under what the cap leaves, the bootstrap re-label's windows a local day at
+      |          a time from the newest (started by the first run after it was queued),
+      |          keeping their old labels when capped or failed; log
       |          records name the run and the call, never their text; a failed call in the
       |          first minutes after a start or wake raises its own failure
       +-- spend.py    the spend cap: what runs started this local day and month spent, a
@@ -65,7 +68,11 @@ streak.py    each run counted on its own failure streak (a file beside the datab
              failed when no model call brought back a reply, ok once one did, neither
              when it made no call; the streak notifies after 3 failed runs in a row
 frontier.py  for status: the last run, where settled time stops being classified, the
-             windows still to do or why none are, and the failed windows no run tries again
+             windows still to do or why none are, the failed windows no run tries again, and
+             the bootstrap re-label's days done
+bootstrap.py the bootstrap re-label work-types add queues: its estimate (windows, tokens and
+             cost from the last week's mean per window sent, days spending at the cap) and
+             its progress in local days
 
 timeline.py  one local day's blocks and its unlabelled stretches from the ledger, each
              counted only for its part inside the day
@@ -102,6 +109,12 @@ from computer_history.classify.audit import (
     prompt_messages,
     prune_expired_calls,
     recent_run_audits,
+)
+from computer_history.classify.bootstrap import (
+    ASK_ABOVE_USD,
+    BootstrapEstimate,
+    BootstrapProgress,
+    bootstrap_estimate,
 )
 from computer_history.classify.client import (
     CALL_TIMEOUT_SECONDS,
@@ -153,6 +166,7 @@ from computer_history.classify.work_types import (
 __all__ = [
     "API_KEY_ACCOUNT",
     "API_KEY_SERVICES",
+    "ASK_ABOVE_USD",
     "CALL_RETENTION",
     "CALL_TIMEOUT_SECONDS",
     "FAILED_RUNS_BEFORE_ALERT",
@@ -163,6 +177,8 @@ __all__ = [
     "PROVIDER_ROUTING",
     "RUN_LOCK_NAME",
     "ApiKeyNotStored",
+    "BootstrapEstimate",
+    "BootstrapProgress",
     "CapLimit",
     "Capped",
     "DayTimeline",
@@ -191,6 +207,7 @@ __all__ = [
     "WorkTypeNudge",
     "add_new_work_types",
     "api_key_set",
+    "bootstrap_estimate",
     "classify_counted",
     "classify_health_file",
     "classify_once",

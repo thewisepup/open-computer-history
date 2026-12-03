@@ -25,6 +25,9 @@ class Fields(TypedDict, total=False):
     calls: int
     call: int
     taken_again: int
+    relabelled: int
+    through_run: int | None
+    finished: bool
     proposed: int
     proposals_refused: int
     refused: str

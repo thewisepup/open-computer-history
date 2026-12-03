@@ -198,6 +198,12 @@ def report_lines(report: RunReport | StartupGate | None) -> list[str]:
     if report.taken_again:
         again = len(report.taken_again)
         lines.append(f"  {again} {formatting.plural('window', again)} taken again for late data")
+    if report.relabelled:
+        relabelled = report.relabelled
+        lines.append(
+            f"  {relabelled} {formatting.plural('window', relabelled)} labelled again for the"
+            " bootstrap re-label"
+        )
     if report.without:
         lines.append(
             "  decided without "

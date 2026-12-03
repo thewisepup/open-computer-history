@@ -7,9 +7,10 @@ from datetime import date, datetime, time, timedelta
 from computer_history.classify.prompt import MAX_BATCH_WINDOWS
 from computer_history.store import (
     CapLimit,
+    SentWindowMeans,
     capped_runs_since,
-    cost_per_sent_window,
     run_cost_since,
+    sent_window_means,
 )
 
 ESTIMATE_LOOKBACK = timedelta(days=7)
@@ -43,13 +44,18 @@ def spend(conn: sqlite3.Connection, now: datetime) -> Spend:
     )
 
 
+def window_means(conn: sqlite3.Connection, now: datetime) -> SentWindowMeans | None:
+    """The mean cost and tokens of a window sent over the last week, else over all runs, or None
+    before any was sent."""
+    means = sent_window_means(conn, now - ESTIMATE_LOOKBACK)
+    return sent_window_means(conn, None) if means is None else means
+
+
 def call_estimate(conn: sqlite3.Connection, windows: int, now: datetime) -> float:
     """What a call sending the windows should cost: the mean cost per window sent over the last
     week, else over all runs, or a cautious guess before any was sent."""
-    per_window = cost_per_sent_window(conn, now - ESTIMATE_LOOKBACK)
-    if per_window is None:
-        per_window = cost_per_sent_window(conn, None)
-    return windows * (UNMEASURED_COST_PER_WINDOW_USD if per_window is None else per_window)
+    means = window_means(conn, now)
+    return windows * (UNMEASURED_COST_PER_WINDOW_USD if means is None else means.cost)
 
 
 def limit_reached(cap: SpendCap, spent: Spend, estimate: float) -> CapLimit | None:

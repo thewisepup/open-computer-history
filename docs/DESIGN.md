@@ -268,7 +268,10 @@ AI freedom per axis is inversely proportional to the damage a wrong AI does:
   list, runs under the spend cap behind fresh work, and shows progress in
   `status`. `add` prints its estimated windows, cost and days at the cap,
   from the average reported cost per window over the last 7 days, and asks
-  y/N only above $2.
+  y/N only above $2. A declined one is offered again by the next `add`. It
+  takes the labelled windows decided before its first run, a local day at a
+  time from the newest, and keeps each window's old label until the new one
+  replaces it, so a capped or failed window loses nothing.
 - The **nudge** in `status` and reviews is the entire onboarding mechanism;
   the empty table is the onboarding state. It shows while no types exist,
   and once more than 20% of the last 7 days' classified time fits none.

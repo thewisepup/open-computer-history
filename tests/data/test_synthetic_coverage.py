@@ -42,6 +42,9 @@ TABLE_EXEMPTIONS: Mapping[str, str] = {
     " labelled_time_since: synthetic coverage for classification (#296) fills it",
     "classification_calls": "classify --once writes one row per model call, and the synthetic"
     " datasets run no classification until synthetic coverage for classification (#296)",
+    "bootstrap_relabel": "only the first work-types add queues the bootstrap re-label, and the"
+    " synthetic datasets add no work types until synthetic coverage for classification (#296);"
+    " checked in tests/unit/test_bootstrap_relabel.py",
     "reviews": "the weekly review (M7) stores reviews; nothing fills it until M7",
     "suggestions": "the weekly review (M7) stores suggestions; nothing fills it until M7",
 }
@@ -81,6 +84,29 @@ STORE_FUNCTION_EXEMPTIONS: Mapping[str, tuple[str, str]] = {
         "reads the classification ledger's missing streams against late observations, both"
         " empty in every synthetic dataset until #296 (whose messy scenario has ActivityWatch"
         " down and late spool files); checked in tests/unit/test_classify_windows.py",
+    ),
+    "queue_bootstrap": (
+        "bootstrap_relabel",
+        "queues the bootstrap re-label from work-types add; checked in"
+        " tests/unit/test_bootstrap_relabel.py until #296 adds work types",
+    ),
+    "bootstrap_relabel": (
+        "bootstrap_relabel",
+        "reads the bootstrap re-label, empty in every synthetic dataset until #296",
+    ),
+    "start_bootstrap": (
+        "bootstrap_relabel",
+        "starts the queued bootstrap re-label in a classification run; checked in"
+        " tests/unit/test_bootstrap_relabel.py",
+    ),
+    "bootstrap_done_from": (
+        "bootstrap_relabel",
+        "moves the bootstrap re-label's progress; checked in tests/unit/test_bootstrap_relabel.py",
+    ),
+    "relabel_windows": (
+        "classification_windows",
+        "reads the classification ledger's labelled windows outside corrected blocks, empty in"
+        " every synthetic dataset until #296; checked in tests/unit/test_bootstrap_relabel.py",
     ),
     "record_correction": (
         "blocks",

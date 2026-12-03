@@ -7,7 +7,13 @@ from datetime import datetime
 from pathlib import Path
 from socket import gethostname
 
-from computer_history.classify import NO_API_KEY, FrontierState, Unsettled, WorkTypeNudge
+from computer_history.classify import (
+    NO_API_KEY,
+    BootstrapProgress,
+    FrontierState,
+    Unsettled,
+    WorkTypeNudge,
+)
 from computer_history.cli import formatting
 from computer_history.cli.db import outdated_note, store_unavailable
 from computer_history.cli.formatting import (
@@ -247,7 +253,16 @@ def _frontier_lines(frontier: FrontierState, now: datetime) -> list[str]:
             f" {MAX_WINDOW_ATTEMPTS} attempts (oldest {when(failed.oldest)}), see"
             " `computer-history classify inspect --window <time>`"
         )
+    bootstrap = frontier.bootstrap
+    if bootstrap is not None:
+        lines.append(f"bootstrap     {_bootstrap(bootstrap)}")
     return lines
+
+
+def _bootstrap(progress: BootstrapProgress) -> str:
+    if progress.days_done is None or progress.days_total is None:
+        return "re-label queued, starts at the next run"
+    return f"{progress.days_done} of {progress.days_total} days done"
 
 
 def _classified(frontier: FrontierState) -> str:

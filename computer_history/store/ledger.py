@@ -174,15 +174,27 @@ def run_cost_since(conn: sqlite3.Connection, since: datetime) -> float:
     ).fetchone()[0]
 
 
-def cost_per_sent_window(conn: sqlite3.Connection, since: datetime | None) -> float | None:
-    """The mean cost of a window sent to the model by runs started at or after the instant, or
-    by every run, or None when they sent none."""
-    cost, sent = conn.execute(
-        "SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(labelled_windows + failed_windows), 0)"
+@dataclass(frozen=True)
+class SentWindowMeans:
+    """The mean cost and tokens of one window sent to the model."""
+
+    cost: float
+    input_tokens: float
+    output_tokens: float
+
+
+def sent_window_means(conn: sqlite3.Connection, since: datetime | None) -> SentWindowMeans | None:
+    """The mean cost and tokens of a window sent to the model by runs started at or after the
+    instant, or by every run, or None when they sent none."""
+    cost, input_tokens, output_tokens, sent = conn.execute(
+        "SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(input_tokens), 0),"
+        " COALESCE(SUM(output_tokens), 0), COALESCE(SUM(labelled_windows + failed_windows), 0)"
         " FROM classification_runs WHERE ? IS NULL OR started_at >= ?",
         (None, None) if since is None else (utc_iso(since),) * 2,
     ).fetchone()
-    return cost / sent if sent else None
+    if not sent:
+        return None
+    return SentWindowMeans(cost / sent, input_tokens / sent, output_tokens / sent)
 
 
 def reopen_capped_windows(conn: sqlite3.Connection) -> int:

@@ -36,6 +36,7 @@ from computer_history.classify.spend import (
     current_cap,
     first_cap_of_period,
     limit_reached,
+    period_start,
     spend,
 )
 from computer_history.classify.startup import (
@@ -61,6 +62,7 @@ from computer_history.sources import projection_state
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
     ActiveWorkType,
+    BootstrapRelabel,
     CapLimit,
     ClassificationCall,
     DecidedWindow,
@@ -71,6 +73,8 @@ from computer_history.store import (
     WindowLabel,
     WindowOutcome,
     active_work_types,
+    bootstrap_done_from,
+    bootstrap_relabel,
     finish_run,
     insert_call,
     late_windows,
@@ -78,7 +82,9 @@ from computer_history.store import (
     listed_projects,
     record_run_totals,
     record_windows,
+    relabel_windows,
     reopen_capped_windows,
+    start_bootstrap,
     start_run,
 )
 
@@ -110,6 +116,10 @@ class RunReport:
     run_id: int | None = None
     windows: Counter[WindowOutcome] = field(default_factory=Counter[WindowOutcome])
     taken_again: frozenset[datetime] = frozenset()
+    relabelling: dict[datetime, tuple[str, ...]] = field(
+        default_factory=dict[datetime, tuple[str, ...]]
+    )
+    relabelled: int = 0
     without: Counter[str] = field(default_factory=Counter[str])
     calls: int = 0
     input_tokens: int = 0
@@ -151,8 +161,8 @@ def classify_once(
     text_budget: int = DEFAULT_TEXT_BUDGET,
 ) -> RunReport | StartupGate | None:
     """Label the settled windows still to do (capped ones again unless the cap still holds), then
-    those late data has reached, and return the run's report, the startup gate while it waits,
-    or None when nothing has settled."""
+    those late data has reached, then the bootstrap re-label's under what the cap leaves, and
+    return the run's report, the startup gate while it waits, or None when nothing has settled."""
     projection = projection_state(conn)
     if not projection.current:
         raise SignalsOutdated(
@@ -180,7 +190,8 @@ def classify_once(
     fresh_starts = set(fresh)
     late = [s for s in late_windows(conn, span.start, span.end) if s not in fresh_starts]
     report = RunReport(span, taken_again=frozenset(late), capped=capped)
-    if not fresh and not late:
+    bootstrap = _bootstrap(conn, now)
+    if not fresh and not late and (bootstrap is None or capped is not None):
         return report
     report.run_id = start_run(
         conn,
@@ -198,6 +209,8 @@ def classify_once(
             for work in (fresh, late):
                 for day in reversed(list(_local_days(work))):
                     _classify_day(conn, client, report, day, now, cap, text_budget)
+            if bootstrap is not None:
+                _relabel(conn, client, report, bootstrap, now, cap, text_budget)
             status = RunStatus.COMPLETED
             if report.capped is not None:
                 notify = first_cap_of_period(conn, report.capped.limit, now)
@@ -234,6 +247,53 @@ def classify_once(
     return report
 
 
+def _bootstrap(conn: sqlite3.Connection, now: datetime) -> BootstrapRelabel | None:
+    """The bootstrap re-label still to do, started by this run if it was only queued."""
+    bootstrap = bootstrap_relabel(conn)
+    if bootstrap is not None and bootstrap.started_at is None:
+        bootstrap = start_bootstrap(conn, now=now)
+        log.info(
+            "bootstrap re-label started",
+            extra=fields(
+                through_run=bootstrap.through_run, finished=bootstrap.finished_at is not None
+            ),
+        )
+    return None if bootstrap is None or bootstrap.finished_at is not None else bootstrap
+
+
+def _relabel(
+    conn: sqlite3.Connection,
+    client: ModelClient,
+    report: RunReport,
+    bootstrap: BootstrapRelabel,
+    now: datetime,
+    cap: SpendCap,
+    text_budget: int,
+) -> None:
+    """Label again the bootstrap's windows a local day at a time from the newest, each day marked
+    done once the cap let all of it through, until the cap stops it."""
+    start, end = bootstrap.range_start, bootstrap.done_from
+    if start is None or end is None:
+        return
+    while end > start and report.capped is None:
+        day_start = period_start(CapLimit.DAILY, end - timedelta(microseconds=1))
+        windows = [
+            w
+            for w in relabel_windows(
+                conn, through_run=bootstrap.through_run, start=day_start, end=end
+            )
+            if w.start not in report.taken_again
+        ]
+        report.relabelling.update((w.start, w.missing_streams) for w in windows)
+        _classify_day(conn, client, report, [w.start for w in windows], now, cap, text_budget)
+        if report.capped is not None:
+            return
+        bootstrap_done_from(conn, day_start, now=now)
+        end = day_start
+    if end <= start:
+        log.info("bootstrap re-label done", extra=fields(classification_run=report.run_id))
+
+
 def _classify_day(
     conn: sqlite3.Connection,
     client: ModelClient,
@@ -252,7 +312,11 @@ def _classify_day(
             limit = limit_reached(cap, spend(conn, now), estimate)
             report.capped = None if limit is None else Capped(limit, capped_until(limit, now))
         if report.capped is not None:
-            capped = [DecidedWindow(a.start, WindowOutcome.CAPPED) for a in batch]
+            capped = [
+                DecidedWindow(a.start, WindowOutcome.CAPPED)
+                for a in batch
+                if a.start not in report.relabelling
+            ]
             _record(conn, report, capped, now)
             continue
         _label_batch(conn, client, report, batch, now, text_budget)
@@ -591,11 +655,20 @@ def _record(
 ) -> None:
     if report.run_id is None:
         raise RuntimeError("windows recorded outside a run")
+    relabelling = report.relabelling
     windows = [
-        replace(window, missing_streams=report.span.missing_streams(window.start))
+        replace(
+            window,
+            missing_streams=relabelling[window.start]
+            if window.start in relabelling
+            else report.span.missing_streams(window.start),
+        )
         for window in windows
     ]
-    recorded = record_windows(conn, report.run_id, windows, now=now, replacing=report.taken_again)
+    recorded = record_windows(
+        conn, report.run_id, windows, now=now, replacing=report.taken_again.union(relabelling)
+    )
+    report.relabelled += sum(window.start in relabelling for window in recorded.written)
     report.blocks += recorded.blocks
     report.windows.update(window.outcome for window in recorded.written)
     report.without.update(
@@ -651,6 +724,7 @@ def _run_summary(report: RunReport, status: RunStatus, error: str | None) -> Fie
         "failed": report.windows[WindowOutcome.FAILED],
         "capped": report.windows[WindowOutcome.CAPPED],
         "taken_again": len(report.taken_again),
+        "relabelled": report.relabelled,
         "blocks": report.blocks,
         "calls": report.calls,
         "proposed": report.proposed,

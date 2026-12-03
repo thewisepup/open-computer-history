@@ -66,7 +66,11 @@ def test_add_takes_several_types_in_one_command_and_list_shows_them(
         "coding",
     )
     assert code == 0, err
-    assert out[1:] == ["Added 2 work types: coding, code review"]
+    assert out[1:] == [
+        "Added 2 work types: coding, code review",
+        "Bootstrap re-label of all history: 0 windows, about $0.00, 0 days at the spend cap.",
+        "Queued: it starts at the next classification run.",
+    ]
 
     code, out, err = work_types("list")
 
@@ -250,6 +254,7 @@ def test_status_counts_the_work_types_once_some_exist(
     assert classification_section(run, db_path)[1:] == [
         "  last run      never",
         NOTHING_SETTLED,
+        "  bootstrap     re-label queued, starts at the next run",
         "  work types    1 active (`computer-history work-types list`)",
         NOTHING_SPENT,
     ]

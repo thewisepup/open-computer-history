@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from socket import gethostname
 
-from computer_history.classify import NO_API_KEY
+from computer_history.classify import NO_API_KEY, WorkTypeNudge
 from computer_history.cli import formatting
 from computer_history.cli.db import outdated_note, store_unavailable
 from computer_history.cli.formatting import (
@@ -208,8 +208,23 @@ def _print_classification(details: ClassificationDetails, now: datetime) -> None
             f"  capped until  {when(capped.until)} (in {left}):"
             f" the {capped.limit.value} spend cap is reached"
         )
+    if details.work_types is not None:
+        print(f"  work types    {_work_types(details.work_types, details.nudge)}")
     for problem in details.config_problems:
         print(f"  config problem: {problem}")
+
+
+def _work_types(active: int, nudge: WorkTypeNudge | None) -> str:
+    match nudge:
+        case WorkTypeNudge.NONE_YET:
+            return "none yet, suggestions after a few hours of activity"
+        case WorkTypeNudge.SUGGEST:
+            return (
+                "none yet. Run `computer-history work-types suggest` to get candidates from"
+                " your activity."
+            )
+        case None:
+            return f"{active} active (`computer-history work-types list`)"
 
 
 def _print_install(install: InstallDetails, profile: Profile, now: datetime) -> None:

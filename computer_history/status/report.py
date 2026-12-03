@@ -13,10 +13,12 @@ from computer_history.classify import (
     Capped,
     Spend,
     SpendCap,
+    WorkTypeNudge,
     api_key_set,
     current_cap,
     read_settings,
     spend,
+    work_type_nudge,
 )
 from computer_history.host import Host, HostError
 from computer_history.sources import (
@@ -59,6 +61,7 @@ from computer_history.store import (
     SourceCoverage,
     SourceSummary,
     StoreState,
+    active_work_types,
     source_summary,
     status_reads,
 )
@@ -137,7 +140,8 @@ class ApiKeyState(Enum):
 @dataclass(frozen=True)
 class ClassificationDetails:
     """Whether this profile's Keychain entry holds the OpenRouter API key classification needs,
-    what classification spent against its spend cap, and what was wrong in its config."""
+    what classification spent against its spend cap, what was wrong in its config, and how
+    many work types are active (None when the store can't be read), with the nudge."""
 
     keychain_service: str
     api_key: ApiKeyState
@@ -146,6 +150,8 @@ class ClassificationDetails:
     capped: Capped | None = None
     api_key_error: str | None = None
     config_problems: tuple[str, ...] = ()
+    work_types: int | None = None
+    nudge: WorkTypeNudge | None = None
 
 
 @dataclass(frozen=True)
@@ -218,15 +224,25 @@ def _classification(
     service = API_KEY_SERVICES[profile]
     settings = read_settings(config)
     spent = capped = None
+    work_types = nudge = None
     if conn is not None:
         spent, capped = spend(conn, now), current_cap(conn, now)
+        work_types, nudge = len(active_work_types(conn)), work_type_nudge(conn, now=now)
     key_error = None
     try:
         key = ApiKeyState.SET if api_key_set(host, profile) else ApiKeyState.UNSET
     except HostError as exc:
         key, key_error = ApiKeyState.UNREADABLE, str(exc)
     return ClassificationDetails(
-        service, key, settings.cap, spent, capped, key_error, settings.problems
+        service,
+        key,
+        settings.cap,
+        spent,
+        capped,
+        key_error,
+        settings.problems,
+        work_types,
+        nudge,
     )
 
 

@@ -1,9 +1,10 @@
 # Watchdog
 
-`watchdog` checks whether the capture agent, ActivityWatch and the ingest
-backend have gone silent for 5 minutes while you are active, prints one line
-each, and notifies (or clears a notification) when that changes. It keeps its
-state in `watchdog.json` beside the database.
+`watchdog` checks whether the capture agent and the ingest backend have gone
+silent for 5 minutes while you are active, and whether ActivityWatch has
+(active or not), prints one line each, and notifies (or clears a
+notification) when that changes. It keeps its state in `watchdog.json` beside
+the database.
 
 ## Sub-features
 
@@ -57,3 +58,6 @@ Preconditions:
   run, `status` matches it.
 - Going `silent` and the `notified:` line need 5 minutes of silence; a short
   run does not reach them.
+- `backend        FAILING: ...` (the watch runs but its cycles fail; it
+  clears a notified problem and never notifies) needs a failing
+  `ingest --watch` cycle, which these recipes do not produce.

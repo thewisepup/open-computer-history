@@ -243,6 +243,7 @@ def test_status_shows_spend_today_and_this_month_and_until_when_classification_i
     assert section(out, "Classification:")[1:] == [
         "  spend         $1.50 today of $2.00, $1.50 this month of $20.00",
         "  capped until  2026-11-19 00:00 (in 20h): the daily spend cap is reached",
+        "  work types    none yet, suggestions after a few hours of activity",
     ]
 
 

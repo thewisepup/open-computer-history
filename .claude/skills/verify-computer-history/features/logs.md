@@ -35,5 +35,8 @@ Preconditions:
 
 - `chv` points `COMPUTER_HISTORY_LOG_DIR` at the run's evidence `logs/`, so
   this reads only the run's own log, never the live one.
-- `logs` writes its records to stdout and only the `Profile` line (and a
-  `no log records yet` notice) to stderr; the transcript keeps both.
+- `logs` writes its records to stdout and only the `Profile` line and its
+  notices (`no log records yet in <dir>` for an empty log, `skipped N log
+  line(s) ...` for unparseable lines) to stderr; the transcript keeps both.
+- Filters that match nothing in a non-empty log print no records and no
+  notice, exit `0`.

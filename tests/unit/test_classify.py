@@ -5,7 +5,7 @@ import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import pytest
 from classify_history import History
@@ -32,11 +32,13 @@ from computer_history.classify import (
     ModelReply,
     ModelRequest,
     ModelTimeout,
+    add_new_work_types,
 )
 from computer_history.classify.windows import observe_windows
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
 from computer_history.store import (
+    NewWorkType,
     Profile,
     ProjectStatus,
     WindowLabel,
@@ -109,16 +111,6 @@ def add_project(conn: sqlite3.Connection, name: str) -> int:
     return cursor.lastrowid
 
 
-def add_work_type(conn: sqlite3.Connection, name: str) -> int:
-    cursor = conn.execute(
-        "INSERT INTO work_types (name, match_key, definition, status, created_at)"
-        " VALUES (?, ?, 'a kind of labor', 'active', '2026-11-01T00:00:00.000000Z')",
-        (name, name.lower()),
-    )
-    assert cursor.lastrowid is not None
-    return cursor.lastrowid
-
-
 def attempts(conn: sqlite3.Connection, history: History) -> dict[float, tuple[str, int]]:
     rows = conn.execute("SELECT window_start, outcome, attempts FROM classification_windows")
     return {
@@ -180,6 +172,59 @@ def test_classify_once_labels_settled_windows_and_decides_afk_ones_without_a_cal
         "  1 model call, 20000 input and 300 output tokens, $0.0004",
         "  1 block rebuilt",
     ]
+
+
+def label_properties(request: ModelRequest) -> dict[str, Any]:
+    found: Any = request.schema
+    return found["properties"]["labels"]["items"]["properties"]
+
+
+def test_with_work_types_the_model_picks_an_active_one_or_none_and_anything_else_is_dropped(
+    classify: Classify, conn: sqlite3.Connection, morning: History
+) -> None:
+    add_new_work_types(
+        conn,
+        [
+            NewWorkType("coding", "writing code", includes=("debugging",)),
+            NewWorkType("code review", "reading a change", excludes=("coding",)),
+        ],
+        now=NOW,
+    )
+    [coding] = conn.execute("SELECT id FROM work_types WHERE name = 'coding'").fetchone()
+    morning.active(0, 15)
+    morning.settle(15)
+    answers = iter(["coding", "invented", "none"])
+    model = LabellingModel(lambda window: {**label(window), "work_type": next(answers)})
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    [request] = model.requests
+    assert label_properties(request)["work_type"]["enum"] == ["code review", "coding", "none"]
+    assert request.messages[0].content.splitlines()[-2:] == [
+        "- code review: reading a change (not: coding)",
+        "- coding: writing code (includes: debugging)",
+    ]
+    assert [row.work_type_id for row in filter(None, labels(conn, morning))] == [
+        coding,
+        None,
+        None,
+    ]
+
+
+def test_with_no_work_types_the_reply_has_no_work_type_field(
+    classify: Classify, morning: History
+) -> None:
+    morning.active(0, 5)
+    morning.settle(5)
+    model = LabellingModel()
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    [request] = model.requests
+    assert "work_type" not in label_properties(request)
+    assert "Work types:" not in request.messages[0].content
 
 
 def test_windows_with_no_afk_verdict_or_nothing_in_front_get_no_call(
@@ -404,25 +449,6 @@ def test_a_failed_window_labelled_on_a_later_run_joins_its_block(
     assert attempts(conn, morning) == {0: ("labelled", 1), 5: ("labelled", 2)}
     assert stored_blocks(conn, morning) == [(0, 10, None)]
     assert out[1].endswith("(run 2): 1 labelled")
-
-
-def test_an_unknown_work_type_is_stored_as_none(
-    classify: Classify, conn: sqlite3.Connection, morning: History
-) -> None:
-    coding = add_work_type(conn, "coding")
-    morning.active(0, 10)
-    morning.settle(10)
-    known = {**label(morning.key(0)), "work_type": "coding"}
-    unknown = {**label(morning.key(5)), "work_type": "juggling"}
-
-    code, _, err = classify(FakeModel(labels_reply(known, unknown)))
-
-    assert code == 0, err
-    assert outcomes(conn, morning) == {0: WindowOutcome.LABELLED, 5: WindowOutcome.LABELLED}
-    assert [label.work_type_id if label else "no label" for label in labels(conn, morning)] == [
-        coding,
-        None,
-    ]
 
 
 def test_a_model_call_that_fails_ends_the_run_and_leaves_its_windows_for_the_next(

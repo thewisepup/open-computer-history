@@ -152,6 +152,15 @@ def decided_window_starts(
     return {to_utc(row[0]) for row in rows}
 
 
+def labelled_time_since(conn: sqlite3.Connection, since: datetime) -> timedelta:
+    """How much time the labelled classification windows starting at or after since cover."""
+    [count] = conn.execute(
+        "SELECT COUNT(*) FROM classification_windows WHERE outcome = ? AND window_start >= ?",
+        (WindowOutcome.LABELLED.value, utc_iso(since)),
+    ).fetchone()
+    return CLASSIFICATION_WINDOW * count
+
+
 def insert_windows(conn: sqlite3.Connection, run_id: int, windows: Iterable[DecidedWindow]) -> None:
     """Write each window's ledger row, a failed window's row taking its new outcome and one
     more attempt; any other row already there is kept."""

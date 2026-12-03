@@ -14,7 +14,8 @@ the day's blocks read back.
       |               the 14-day horizon), the windows still to do, and what each holds:
       |               attended, AFK and unobserved time, apps ranked by attended time
       +-- digest.py   one window as text: its coverage header and apps with titles and domains
-      +-- prompt.py   one call's request: the rules, the project and work-type lists, the digests
+      +-- prompt.py   one call's request: the rules, the project and work-type lists (each
+      |               type's line from work_types.py), the digests
       +-- labels.py   the reply's strict schema, and its validation into window labels:
       |               malformed when cut off, not JSON, the wrong shape or naming a window
       |               outside the batch; otherwise a window missing, repeated or breaking
@@ -34,6 +35,11 @@ timeline.py  one local day's blocks and its unlabelled stretches from the ledger
              counted only for its part inside the day
 audit.py     a call's prompt as its row stores it; one classification window's ledger
              row, deciding run and kept calls; the recent runs with their calls counted
+
+work_types.py  the user's vocabulary: new work types checked (1-3 word names unique on the
+               match key, one-line definitions, "not" naming known types, a prompt line of
+               at most 300 characters) and stored together; each type's prompt line; the
+               status nudge while none exist
 
 Commands build an OpenRouterClient from the key and pass it down; tests pass the
 scripted fake model kept beside the fake host adapter.
@@ -78,12 +84,19 @@ from computer_history.classify.client import (
 from computer_history.classify.digest import window_key
 from computer_history.classify.run import RunReport, classify_once
 from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_timeline
+from computer_history.classify.work_types import (
+    MAX_PROMPT_LINE_LENGTH,
+    WorkTypeNudge,
+    add_new_work_types,
+    work_type_nudge,
+)
 
 __all__ = [
     "API_KEY_ACCOUNT",
     "API_KEY_SERVICES",
     "CALL_RETENTION",
     "CALL_TIMEOUT_SECONDS",
+    "MAX_PROMPT_LINE_LENGTH",
     "MODEL",
     "NO_API_KEY",
     "OPENROUTER_URL",
@@ -105,6 +118,8 @@ __all__ = [
     "TimelineEntry",
     "Usage",
     "WindowAudit",
+    "WorkTypeNudge",
+    "add_new_work_types",
     "api_key_set",
     "classify_once",
     "day_timeline",
@@ -116,4 +131,5 @@ __all__ = [
     "require_api_key",
     "store_api_key",
     "window_key",
+    "work_type_nudge",
 ]

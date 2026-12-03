@@ -28,6 +28,7 @@ from computer_history.cli.status import cmd_status
 from computer_history.cli.timeline import cmd_timeline, timeline_arguments
 from computer_history.cli.update import cmd_rollback, cmd_update
 from computer_history.cli.watchdog import cmd_watchdog
+from computer_history.cli.work_types import add_work_types_commands, cmd_work_types
 from computer_history.failures import CommandFailed
 from computer_history.host import Host, LiveHost
 from computer_history.logs import LEVEL_NAMES, configure, resolve_level, resolve_log_dir
@@ -398,6 +399,13 @@ COMMANDS: dict[str, Command] = {
             needs_db=True,
         ),
         Command(
+            "work-types",
+            "The work types the classifier chooses from: add adds one or several, list shows them.",
+            cmd_work_types,
+            add_work_types_commands,
+            needs_db=True,
+        ),
+        Command(
             "classifier",
             "Classifier settings: set-key stores the OpenRouter API key in this profile's"
             " Keychain entry.",
@@ -471,7 +479,7 @@ def main(
 
 
 def _command_name(args: argparse.Namespace) -> str:
-    subcommand = getattr(args, f"{args.command}_command", None)
+    subcommand = getattr(args, f"{args.command.replace('-', '_')}_command", None)
     return args.command if subcommand is None else f"{args.command} {subcommand}"
 
 

@@ -301,6 +301,24 @@ def delete_windows(conn: sqlite3.Connection, starts: Iterable[datetime]) -> None
 
 
 @dataclass(frozen=True)
+class FailedWindows:
+    """How many classification windows failed with no attempts left, and the oldest one's start."""
+
+    count: int
+    oldest: datetime
+
+
+def failed_windows(conn: sqlite3.Connection) -> FailedWindows | None:
+    """The failed classification windows no run tries again, or None when there are none."""
+    count, oldest = conn.execute(
+        "SELECT COUNT(*), MIN(window_start) FROM classification_windows"
+        " WHERE outcome = ? AND attempts >= ?",
+        (WindowOutcome.FAILED.value, MAX_WINDOW_ATTEMPTS),
+    ).fetchone()
+    return FailedWindows(count, to_utc(oldest)) if count else None
+
+
+@dataclass(frozen=True)
 class LedgerRow:
     start: datetime
     outcome: WindowOutcome

@@ -93,16 +93,18 @@ def window_calls(conn: sqlite3.Connection, window_start: datetime) -> list[Store
 class CallCounts:
     calls: int
     failed: int
+    answered: int
 
 
 def run_call_counts(conn: sqlite3.Connection, since: datetime) -> dict[int, CallCounts]:
-    """Each run's kept calls made at or after the instant, and how many of them failed."""
+    """Each run's kept calls made at or after the instant, how many of them failed, and how many
+    brought back a reply."""
     rows = conn.execute(
-        "SELECT run_id, COUNT(*), COUNT(validation_errors) FROM classification_calls"
-        " WHERE created_at >= ? GROUP BY run_id",
+        "SELECT run_id, COUNT(*), COUNT(validation_errors), COUNT(reply)"
+        " FROM classification_calls WHERE created_at >= ? GROUP BY run_id",
         (utc_iso(since),),
     )
-    return {run_id: CallCounts(calls, failed) for run_id, calls, failed in rows}
+    return {run_id: CallCounts(calls, failed, answered) for run_id, calls, failed, answered in rows}
 
 
 def _stored(

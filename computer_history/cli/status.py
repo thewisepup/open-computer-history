@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from socket import gethostname
 
-from computer_history.classify import NO_API_KEY, WorkTypeNudge
+from computer_history.classify import NO_API_KEY, FrontierState, Unsettled, WorkTypeNudge
 from computer_history.cli import formatting
 from computer_history.cli.db import outdated_note, store_unavailable
 from computer_history.cli.formatting import (
@@ -65,6 +65,8 @@ from computer_history.status import (
     status_report,
 )
 from computer_history.store import (
+    CLASSIFICATION_WINDOW,
+    MAX_WINDOW_ATTEMPTS,
     MIN_GAP_SECONDS,
     STATUS_WINDOW,
     Gap,
@@ -195,6 +197,18 @@ def _print_classification(details: ClassificationDetails, now: datetime) -> None
             print(f'  api key       set (Keychain entry "{details.keychain_service}")')
         case ApiKeyState.UNSET:
             print(f"  off: {NO_API_KEY}")
+    if details.frontier is not None:
+        for line in _frontier_lines(details.frontier, now):
+            print(f"  {line}")
+    if details.streak_error is not None:
+        print(f"  failing       cannot read the failure streak: {details.streak_error}")
+    elif details.streak is not None and details.streak.consecutive_failures:
+        streak = details.streak
+        runs = streak.consecutive_failures
+        print(
+            f"  FAILING       {runs:,} {plural('run', runs)} in a row since"
+            f" {when(streak.failing_since)}: {printable(streak.last_error or '')}"
+        )
     if details.work_types is not None:
         print(f"  work types    {_work_types(details.work_types, details.nudge)}")
     cap, spent = details.cap, details.spend
@@ -212,6 +226,48 @@ def _print_classification(details: ClassificationDetails, now: datetime) -> None
         )
     for problem in details.config_problems:
         print(f"  config problem: {problem}")
+
+
+def _frontier_lines(frontier: FrontierState, now: datetime) -> list[str]:
+    run = frontier.last_run
+    if run is None:
+        lines = ["last run      never"]
+    else:
+        windows = sum(run.totals.windows.values())
+        outcome = f"{run.status.value} ({run.error})" if run.error else run.status.value
+        lines = [
+            f"last run      {ago(run.started_at, now)}: {outcome}, {windows}"
+            f" {plural('window', windows)}, ${run.totals.cost:.4f}"
+        ]
+    lines.append(f"classified    {_classified(frontier)}")
+    failed = frontier.failed
+    if failed is not None:
+        lines.append(
+            f"failed        {failed.count:,} {plural('window', failed.count)} failed after"
+            f" {MAX_WINDOW_ATTEMPTS} attempts (oldest {when(failed.oldest)}), see"
+            " `computer-history classify inspect --window <time>`"
+        )
+    return lines
+
+
+def _classified(frontier: FrontierState) -> str:
+    match frontier.unsettled:
+        case Unsettled.NOTHING:
+            return "nothing yet: ActivityWatch has settled no whole window"
+        case Unsettled.BEFORE_HORIZON:
+            return "nothing to do: all settled time is older than the classification horizon"
+        case None:
+            pass
+    backlog = frontier.backlog or 0
+    left = (
+        f"{backlog:,} {plural('window', backlog)}"
+        f" ({duration(backlog * CLASSIFICATION_WINDOW.total_seconds())}) still to do"
+        if backlog
+        else "nothing left to do"
+    )
+    if frontier.classified_until is None:
+        return f"nothing yet, {left}"
+    return f"up to {when(frontier.classified_until)}, {left}"
 
 
 def _work_types(active: int, nudge: WorkTypeNudge | None) -> str:

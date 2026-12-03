@@ -17,10 +17,10 @@
         |                     folder carries (built when its source changed, else
         |                     copied), and the installed app kept in the old version
         |                     before a swap
-        +-- launch_agents.py  the plists (kept running, run every minute, run daily or
-        |                     once at login: the backend, the backup, the watchdog and
-        |                     ActivityWatch), loading, stopping, starting and removing
-        |                     them, and what
+        +-- launch_agents.py  the plists (kept running, run every minute, hourly, daily
+        |                     or once at login: the backend, the backup, the watchdog,
+        |                     classification and ActivityWatch), loading, stopping,
+        |                     starting and removing them, and what
         |                     launchd says about each agent for status
         +-- stopped_agents.py the agents update and restore stop for a step, and
         |                     starting or reloading them after it, even when it fails
@@ -82,7 +82,9 @@ from computer_history.stable.launch_agents import (
     ACTIVITYWATCH_AT_LOGIN,
     BACKEND,
     DAILY_BACKUP,
+    EVERY_HOUR_SECONDS,
     EVERY_MINUTE_SECONDS,
+    HOURLY_CLASSIFY,
     LOAD_ATTEMPTS,
     RESTART_THROTTLE_SECONDS,
     STABLE_AGENTS,
@@ -136,8 +138,10 @@ __all__ = [
     "DAILY_BACKUP",
     "DAILY_FOLDER_NAME",
     "DAILY_KEPT",
+    "EVERY_HOUR_SECONDS",
     "EVERY_MINUTE_SECONDS",
     "FIRST_CYCLE_WAIT_SECONDS",
+    "HOURLY_CLASSIFY",
     "LOAD_ATTEMPTS",
     "NOTHING_CHANGED",
     "PACKAGES_FILE_NAME",

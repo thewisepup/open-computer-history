@@ -13,6 +13,8 @@ from computer_history.cli.profile import NOT_A_CHECKOUT
 from computer_history.host import CheckOutcome, JobState
 from computer_history.stable import (
     BACKEND,
+    EVERY_HOUR_SECONDS,
+    HOURLY_CLASSIFY,
     LOAD_ATTEMPTS,
     STABLE_AGENTS,
     Layout,
@@ -74,6 +76,36 @@ def test_install_builds_the_newest_passing_commit_and_starts_the_backend_from_it
     assert host.jobs[BACKEND.label].pid is not None
     assert data_files(layout) == data
     assert f"Installed version {version_name(OLDER)} (commit {OLDER})" in out
+
+
+def test_install_loads_the_hourly_classification_run_and_uninstall_removes_it(
+    run: RunCli, layout: Layout, checkout: Path
+) -> None:
+    host = FakeHost(checks={OLDER: gate_runs()})
+
+    code, out, err = run(checkout, "install", host=host)
+
+    assert code == 0, err
+    plist = plistlib.loads(HOURLY_CLASSIFY.plist(layout).read_bytes())
+    assert plist["ProgramArguments"] == [
+        str(layout.command(layout.current)),
+        "classify",
+        "--once",
+    ]
+    assert plist["StartInterval"] == EVERY_HOUR_SECONDS == 3600
+    assert plist["RunAtLoad"] is True
+    assert "KeepAlive" not in plist
+    assert plist["StandardErrorPath"] == str(layout.logs / "classify.log")
+    assert host.jobs[HOURLY_CLASSIFY.label].pid not in (None, host.jobs[BACKEND.label].pid)
+    assert (
+        f"  LaunchAgent   {HOURLY_CLASSIFY.label} loaded: computer-history classify --once,"
+        " hourly and at login, a run missed asleep on wake"
+    ) in out
+
+    assert run(checkout, "uninstall", host=host)[0] == 0
+
+    assert HOURLY_CLASSIFY.label not in host.jobs
+    assert not HOURLY_CLASSIFY.plist(layout).exists()
 
 
 def test_the_installed_command_runs_as_stable_on_the_live_database(

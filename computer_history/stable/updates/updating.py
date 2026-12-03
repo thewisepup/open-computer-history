@@ -12,7 +12,7 @@ from types import FrameType
 
 from computer_history.host import Host, HostError
 from computer_history.stable.gate import GateVerdict, newest_passing, none_passed
-from computer_history.stable.launch_agents import BACKEND
+from computer_history.stable.launch_agents import BACKEND, outdated_agents
 from computer_history.stable.layout import NOTHING_CHANGED, Layout
 from computer_history.stable.update_log import (
     AgentOutcome,
@@ -125,7 +125,7 @@ def update(
         report = replace(report, problems=(*agent_notes, *report.problems))
         return replace(report, interrupted=True) if deferred else report
     with _signals_deferred() as deferred:
-        problems = agent_notes + _release_hold(prepared)
+        problems = agent_notes + _release_hold(prepared) + _start_agents(layout, prepared)
         swap = swap_agent(host, layout, prepared) if prepared.agent.changed else None
     interrupted = bool(deferred)
     if swap is None:
@@ -165,6 +165,20 @@ def _unreadable_agent_note(prepared: Prepared) -> list[str]:
     if unreadable is None:
         return []
     return [f"{unreadable}, so the capture agent's source was taken as changed"]
+
+
+def _start_agents(layout: Layout, prepared: Prepared) -> list[str]:
+    """Load the agents whose plist this version writes differently or not at all, then start the
+    rest of those the update stopped."""
+    problems: list[str] = []
+    for agent in outdated_agents(layout):
+        try:
+            prepared.stopped.load(agent)
+        except (HostError, OSError) as exc:
+            problems.append(f"the {agent.name} could not be loaded: {exc} (run install)")
+    for agent, exc in prepared.stopped.start_again().failed:
+        problems.append(f"the {agent.name} could not be started again: {exc} (run install)")
+    return problems
 
 
 def _release_hold(prepared: Prepared) -> list[str]:

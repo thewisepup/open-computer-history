@@ -208,12 +208,18 @@ def classification_section(run: RunCli, db_path: Path) -> list[str]:
 FOUR_HOURS = 4 * 12
 
 
+RAN_NOW = "  last run      2026-11-18 04:00 (0s ago): running, 0 windows, $0.0000"
+RAN_A_WEEK_AGO = "  last run      2026-11-11 03:55 (7d 5m ago): running, 0 windows, $0.0000"
+NOTHING_SETTLED = "  classified    nothing yet: ActivityWatch has settled no whole window"
+NOTHING_SPENT = "  spend         $0.00 today of $2.00, $0.00 this month of $20.00"
+
+
 @pytest.mark.parametrize(
-    ("windows", "end", "line"),
+    ("windows", "end", "ran", "line"),
     [
-        (FOUR_HOURS - 1, NOW, NO_TYPES_YET),
-        (FOUR_HOURS, NOW - timedelta(days=7, minutes=5), NO_TYPES_YET),
-        (FOUR_HOURS, NOW, RUN_SUGGEST),
+        (FOUR_HOURS - 1, NOW, RAN_NOW, NO_TYPES_YET),
+        (FOUR_HOURS, NOW - timedelta(days=7, minutes=5), RAN_A_WEEK_AGO, NO_TYPES_YET),
+        (FOUR_HOURS, NOW, RAN_NOW, RUN_SUGGEST),
     ],
     ids=["under-four-hours", "four-hours-over-a-week-ago", "four-hours-this-week"],
 )
@@ -222,14 +228,17 @@ def test_status_nudges_toward_work_types_while_none_exist(
     db_path: Path,
     conn: sqlite3.Connection,
     pin_now: PinNow,
+    local_zone: Callable[[str], None],
     windows: int,
     end: datetime,
+    ran: str,
     line: str,
 ) -> None:
+    local_zone("America/Los_Angeles")
     pin_now(NOW)
     label_windows(conn, windows, end=end)
 
-    assert classification_section(run, db_path)[1:2] == [line]
+    assert classification_section(run, db_path)[1:] == [ran, NOTHING_SETTLED, line, NOTHING_SPENT]
 
 
 def test_status_counts_the_work_types_once_some_exist(
@@ -238,6 +247,9 @@ def test_status_counts_the_work_types_once_some_exist(
     pin_now(NOW)
     assert work_types("add", "--type", "coding", "--definition", "writing code")[0] == 0
 
-    assert classification_section(run, db_path)[1:2] == [
-        "  work types    1 active (`computer-history work-types list`)"
+    assert classification_section(run, db_path)[1:] == [
+        "  last run      never",
+        NOTHING_SETTLED,
+        "  work types    1 active (`computer-history work-types list`)",
+        NOTHING_SPENT,
     ]

@@ -306,6 +306,14 @@ _Avoid_: Backfill, re-label (that is for a changed project set)
 One row per model call, kept for 30 days: the exact prompt, the raw reply, the validation errors, tokens, cost and latency. `classify inspect` reads it back for a classification window; the log names a call only by its id.
 _Avoid_: Call log, transcript, trace
 
+**Run lock**:
+The lock file beside the database that lets one classification run go at a time. A second run waits up to a minute for it, then gives up; the OS lets it go when the run holding it dies.
+_Avoid_: Mutex, run row, busy flag
+
+**Failed window**:
+A classification window whose ledger row has outcome failed because no valid label came back for it. Status lists those with no attempts left.
+_Avoid_: Error window, bad window, skipped
+
 **Startup gate**:
 The wait after a start or wake before any model call: until ActivityWatch has answered once and the spool holds no records from before it or the wake's own, for 30 minutes at most. After 30 minutes without ActivityWatch, windows are classified and marked as missing it.
 _Avoid_: Warm-up, cooldown, grace period

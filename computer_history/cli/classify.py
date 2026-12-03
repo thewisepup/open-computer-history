@@ -4,6 +4,7 @@ import argparse
 import logging
 from collections.abc import Callable, Mapping
 from datetime import datetime
+from functools import partial
 
 from computer_history.classify import (
     OpenRouterClient,
@@ -12,7 +13,9 @@ from computer_history.classify import (
     SourceHealth,
     StartupGate,
     WindowAudit,
-    classify_once,
+    classify_counted,
+    classify_streak,
+    holding_run_lock,
     inspect_window,
     prompt_messages,
     prune_expired_calls,
@@ -24,7 +27,7 @@ from computer_history.classify import (
 from computer_history.cli import formatting
 from computer_history.cli.db import db_path_after_command, opened_store
 from computer_history.logs import fields
-from computer_history.sources import resolve_spool_path
+from computer_history.sources import notify_streak, resolve_spool_path
 from computer_history.sources.capture_spool import agent_config_path
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
@@ -109,26 +112,31 @@ def cmd_classify(args: argparse.Namespace) -> int:
 
 
 def cmd_classify_once(args: argparse.Namespace) -> int:
-    now = formatting.utc_now()
     settings = read_settings(agent_config_path(args.database))
     for problem in settings.problems:
         log.warning("classifier config problem", extra=fields(error=problem))
-    watchdog, _ = WatchdogFile.beside(args.database).read()
-    problems = _problems(watchdog, now)
-    agent = problems.get(Check.CAPTURE_AGENT)
-    health = SourceHealth(
-        resolve_spool_path(args.spool_path, args.database, args.profile),
-        agent_dead_since=None if agent is None else agent.last_seen,
-        activitywatch_down=Check.ACTIVITYWATCH in problems,
-        watching_since=running_since(watchdog, now),
-    )
-    with opened_store(args.database, Purpose.WRITE_EXISTING) as conn:
+    with (
+        holding_run_lock(args.database),
+        opened_store(args.database, Purpose.WRITE_EXISTING) as conn,
+    ):
+        now = formatting.utc_now()
+        watchdog, _ = WatchdogFile.beside(args.database).read()
+        problems = _problems(watchdog, now)
+        agent = problems.get(Check.CAPTURE_AGENT)
+        health = SourceHealth(
+            resolve_spool_path(args.spool_path, args.database, args.profile),
+            agent_dead_since=None if agent is None else agent.last_seen,
+            activitywatch_down=Check.ACTIVITYWATCH in problems,
+            watching_since=running_since(watchdog, now),
+        )
         prune_expired_calls(conn, now)
         client = OpenRouterClient(require_api_key(args.host, args.profile))
-        report = classify_once(
+        streak = classify_streak(args.database, partial(notify_streak, args.host))
+        report = classify_counted(
             conn,
             client,
             args.host,
+            streak,
             now=now,
             health=health,
             horizon=settings.horizon,

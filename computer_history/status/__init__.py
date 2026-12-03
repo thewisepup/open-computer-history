@@ -6,8 +6,9 @@ store, spool, ActivityWatch, ingest health, watchdog state and thresholds
 watchdog's assess: the capture agent, ActivityWatch, the backend
     |
     |    store (sources, gaps, capture health, screenshots, counts, signals
-    |    projection version), the classifier's API key, backups, stable
-    |    install, LaunchAgents, stable watchdog state
+    |    projection version), the classifier's API key, where classification
+    |    stands and its runs' failure streak, backups, stable install,
+    |    LaunchAgents, stable watchdog state
     v        v
 report.py    builds StatusReport from both, writing nothing
     |

@@ -11,11 +11,15 @@ from typing import Any, TypeAlias
 from computer_history.classify import (
     API_KEY_SERVICES,
     Capped,
+    FrontierState,
+    SourceHealth,
     Spend,
     SpendCap,
     WorkTypeNudge,
     api_key_set,
+    classify_health_file,
     current_cap,
+    frontier_state,
     read_settings,
     spend,
     work_type_nudge,
@@ -24,6 +28,8 @@ from computer_history.host import Host, HostError
 from computer_history.sources import (
     CaptureHealth,
     HealthFile,
+    HealthUnreadable,
+    IngestHealth,
     ProjectionState,
     capture_health,
     projection_state,
@@ -67,6 +73,7 @@ from computer_history.store import (
 )
 from computer_history.watchdog import (
     Assessment,
+    Verdict,
     WatchdogFile,
     WatchdogState,
     assess,
@@ -139,9 +146,9 @@ class ApiKeyState(Enum):
 
 @dataclass(frozen=True)
 class ClassificationDetails:
-    """Whether this profile's Keychain entry holds the OpenRouter API key classification needs,
-    what classification spent against its spend cap, what was wrong in its config, and how
-    many work types are active (None when the store can't be read), with the nudge."""
+    """What status shows about classification: its API key, what it spent against its spend cap,
+    what was wrong in its config, its runs' failure streak, and from the store where it stands and
+    how many work types are active (None when the store can't be read), with the nudge."""
 
     keychain_service: str
     api_key: ApiKeyState
@@ -152,6 +159,9 @@ class ClassificationDetails:
     config_problems: tuple[str, ...] = ()
     work_types: int | None = None
     nudge: WorkTypeNudge | None = None
+    frontier: FrontierState | None = None
+    streak: IngestHealth | None = None
+    streak_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -208,7 +218,9 @@ def status_report(
     return StatusReport(
         assessment=assessment,
         store=details,
-        classification=_classification(host, profile, conn, agent_config_path(db_path), now),
+        classification=_classification(
+            host, profile, db_path, conn, now, _source_health(assessment, spool)
+        ),
         backups=backups,
         backups_overdue=backups.overdue(now),
         install=_install(layout),
@@ -218,19 +230,43 @@ def status_report(
     )
 
 
+def _source_health(assessment: Assessment, spool: Path) -> SourceHealth:
+    agent, activitywatch = assessment.capture_agent, assessment.activitywatch
+    return SourceHealth(
+        spool,
+        agent_dead_since=agent.last_seen if agent.verdict is Verdict.PROBLEM else None,
+        activitywatch_down=activitywatch.verdict is Verdict.PROBLEM,
+    )
+
+
 def _classification(
-    host: Host, profile: Profile, conn: sqlite3.Connection | None, config: Path, now: datetime
+    host: Host,
+    profile: Profile,
+    db_path: Path,
+    conn: sqlite3.Connection | None,
+    now: datetime,
+    health: SourceHealth,
 ) -> ClassificationDetails:
     service = API_KEY_SERVICES[profile]
-    settings = read_settings(config)
+    settings = read_settings(agent_config_path(db_path))
     try:
         key = ApiKeyState.SET if api_key_set(host, profile) else ApiKeyState.UNSET
         error = None
     except HostError as exc:
         key, error = ApiKeyState.UNREADABLE, str(exc)
+    try:
+        streak, streak_error = classify_health_file(db_path).read(), None
+    except HealthUnreadable as exc:
+        streak, streak_error = None, str(exc)
     if conn is None:
         return ClassificationDetails(
-            service, key, settings.cap, api_key_error=error, config_problems=settings.problems
+            service,
+            key,
+            settings.cap,
+            api_key_error=error,
+            config_problems=settings.problems,
+            streak=streak,
+            streak_error=streak_error,
         )
     active = len(active_work_types(conn))
     return ClassificationDetails(
@@ -243,6 +279,9 @@ def _classification(
         settings.problems,
         active,
         work_type_nudge(conn, active, now=now),
+        frontier_state(conn, now, health, settings.horizon),
+        streak,
+        streak_error,
     )
 
 

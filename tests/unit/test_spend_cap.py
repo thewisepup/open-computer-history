@@ -270,7 +270,7 @@ def test_status_shows_spend_today_and_this_month_and_until_when_classification_i
     code, out, err = run(cli_app.CODE_LOCATION, *STATUS, "--db-path", str(db_path), host=host)
 
     assert code == 0, err
-    assert section(out, "Classification:")[2:] == [
+    assert spend_lines(out) == [
         "  spend         $1.50 today of $2.00, $1.50 this month of $20.00",
         "  capped until  2026-11-19 00:00 (in 20h): the daily spend cap is reached",
     ]
@@ -285,8 +285,12 @@ def test_status_stops_saying_capped_once_the_cap_is_raised(
     code, out, err = run(cli_app.CODE_LOCATION, *STATUS, "--db-path", str(db_path), host=host)
 
     assert code == 0, err
-    assert section(out, "Classification:")[2:] == [
-        "  spend         $1.50 today of $5.00, $1.50 this month of $20.00"
+    assert spend_lines(out) == ["  spend         $1.50 today of $5.00, $1.50 this month of $20.00"]
+
+
+def spend_lines(out: list[str]) -> list[str]:
+    return [
+        line for line in section(out, "Classification:") if line.startswith(("  spend", "  capped"))
     ]
 
 

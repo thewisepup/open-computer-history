@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import logging
+import sqlite3
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from computer_history.classify.client import ModelClient
+from computer_history.classify.run import RunReport, classify_once
+from computer_history.classify.spend import SpendCap
+from computer_history.classify.startup import StartupGate
+from computer_history.classify.windows import SourceHealth
+from computer_history.failures import LIBRARY_FAILURES, named
+from computer_history.host import Host
+from computer_history.logs import fields
+from computer_history.sources import FailureStreak, HealthFile, StreakAlert, StreakSubject
+from computer_history.store import recent_runs, run_call_counts
+
+CLASSIFY_HEALTH_FILE_NAME = "classify-health.json"
+FAILED_RUNS_BEFORE_ALERT = 3
+CLASSIFY_STREAK = StreakSubject(
+    "classification", "runs", FAILED_RUNS_BEFORE_ALERT, repeat=timedelta(days=1)
+)
+NO_CALL_ANSWERED = "no model call brought back a reply"
+
+log = logging.getLogger(__name__)
+
+
+def classify_health_file(db_path: Path) -> HealthFile:
+    return HealthFile.beside(db_path, CLASSIFY_HEALTH_FILE_NAME)
+
+
+def classify_streak(db_path: Path, notify: Callable[[StreakAlert], None]) -> FailureStreak:
+    """The classification runs' failure streak, kept in its own file beside the database."""
+    return FailureStreak(classify_health_file(db_path), notify=notify, subject=CLASSIFY_STREAK)
+
+
+def classify_counted(
+    conn: sqlite3.Connection,
+    client: ModelClient,
+    host: Host,
+    streak: FailureStreak,
+    *,
+    now: datetime,
+    health: SourceHealth,
+    horizon: timedelta,
+    cap: SpendCap,
+) -> RunReport | StartupGate | None:
+    """Run classify_once and count it on the failure streak."""
+    newest = recent_runs(conn, 1)
+    before = newest[0].id if newest else 0
+    try:
+        report = classify_once(conn, client, host, now=now, health=health, horizon=horizon, cap=cap)
+    except Exception as exc:
+        _count_safely(conn, streak, before, now, named(exc))
+        raise
+    _count_safely(conn, streak, before, now, None)
+    return report
+
+
+def _count_safely(
+    conn: sqlite3.Connection,
+    streak: FailureStreak,
+    before: int,
+    now: datetime,
+    error: str | None,
+) -> None:
+    """Count the run, logging a run it could not count rather than raising over the run's own
+    outcome."""
+    try:
+        _count(conn, streak, before, now, error)
+    except LIBRARY_FAILURES as exc:
+        log.warning("classification run not counted", extra=fields(error=named(exc)))
+
+
+def _count(
+    conn: sqlite3.Connection,
+    streak: FailureStreak,
+    before: int,
+    now: datetime,
+    error: str | None,
+) -> None:
+    counts = [c for run_id, c in run_call_counts(conn, now).items() if run_id > before]
+    if any(c.answered for c in counts):
+        streak.succeeded(now)
+    elif error is not None or counts:
+        streak.failed(now, error or NO_CALL_ANSWERED)

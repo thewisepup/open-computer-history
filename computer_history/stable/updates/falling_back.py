@@ -53,6 +53,8 @@ def fall_back(
         prepared.stopped.load(BACKEND)
     except (HostError, OSError) as exc:
         problems.append(f"the backend could not be started again: {exc} (run install)")
+    for agent, exc in prepared.stopped.start_again_unless_loaded().failed:
+        problems.append(f"the {agent.name} could not be started again: {exc} (run install)")
     folder = layout.versions / new
     if prepared.built:
         if stopped and pointed_back:

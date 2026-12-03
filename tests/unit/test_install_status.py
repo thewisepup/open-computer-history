@@ -15,6 +15,7 @@ from computer_history.stable import (
     BACKEND,
     CAPTURE_AGENT_LABEL,
     DAILY_BACKUP,
+    HOURLY_CLASSIFY,
     STABLE_AGENTS,
     WATCHDOG,
     stable_layout,
@@ -102,6 +103,7 @@ def test_status_shows_the_install_and_its_launch_agents(
         f"  backend        loaded, running (pid {pids[BACKEND]})  {BACKEND.label}",
         f"  backup         loaded, running (pid {pids[DAILY_BACKUP]})  {DAILY_BACKUP.label}",
         f"  watchdog       loaded, running (pid {pids[WATCHDOG]})  {WATCHDOG.label}",
+        f"  classify       loaded, running (pid {pids[HOURLY_CLASSIFY]})  {HOURLY_CLASSIFY.label}",
         f"  activitywatch  loaded, running (pid {pids[ACTIVITYWATCH_AT_LOGIN]})"
         f"  {ACTIVITYWATCH_AT_LOGIN.label}",
         f"  capture agent  not installed  {CAPTURE_AGENT_LABEL}",

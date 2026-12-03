@@ -13,7 +13,13 @@ from pathlib import Path
 
 from computer_history.failures import CommandFailed
 from computer_history.host import Host
-from computer_history.stable.launch_agents import BACKEND, DAILY_BACKUP, WATCHDOG, LaunchAgent
+from computer_history.stable.launch_agents import (
+    BACKEND,
+    DAILY_BACKUP,
+    HOURLY_CLASSIFY,
+    WATCHDOG,
+    LaunchAgent,
+)
 from computer_history.stable.layout import NOTHING_CHANGED, Layout
 from computer_history.stable.stopped_agents import AgentNotStopped, Restart, StoppedAgents
 from computer_history.store import (
@@ -36,7 +42,7 @@ DAILY_NAME = re.compile(r"^history-(\d{4}-\d{2}-\d{2})\.db$")
 PRE_UPDATE_NAME = re.compile(r"^history-.+\.db$")
 SQLITE_HEADER = b"SQLite format 3\x00"
 COPY_FAILURES = (OSError, sqlite3.Error, RuntimeError)
-STOPPED_FOR_RESTORE = (DAILY_BACKUP, WATCHDOG, BACKEND)
+STOPPED_FOR_RESTORE = (DAILY_BACKUP, WATCHDOG, HOURLY_CLASSIFY, BACKEND)
 
 
 class BackupFailed(CommandFailed):

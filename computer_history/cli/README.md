@@ -441,6 +441,7 @@ Rows:
 Classification:
   off: no API key, run `classifier set-key`
   work types    none yet, suggestions after a few hours of activity
+  spend         $0.00 today of $2.00, $0.00 this month of $20.00
 
 Backups:
   latest        2026-11-20, taken 2026-11-20 08:14 (11h 13m ago), 18.8 MB
@@ -475,9 +476,9 @@ Stable watchdog:
 Read-only: it never creates, migrates or writes, never changes the spool, and
 never notifies. Everything down to `Backups:` is the given database's own, and
 `Classification:` checks this profile's Keychain entry for the OpenRouter key
-without reading the key, shows where classification stands (see `classify`
-below), and counts the active work types, or nudges toward adding some while
-there are none. The
+without reading the key, shows where classification stands and what it spent
+against its spend cap (see `classify` below), and counts the active work
+types, or nudges toward adding some while there are none. The
 three `Stable` sections describe the stable install whichever profile runs.
 `Watchdog checks` are the watchdog's findings, judged now by its thresholds,
 in the same words as `Stable watchdog`. Gaps are unobserved time, never assumed
@@ -866,6 +867,37 @@ do or no key. The log carries only counts, ids, timings and error types,
 never captured or reply text, and an answered or rejected call's records name
 the run and the call (`classification_run=2 call=2`), the ids `classify
 inspect` and `classify runs` show.
+
+A run stops making calls at the spend cap (`GLOSSARY.md`, Spend cap): it
+keeps what it labelled, marks the windows that still needed a call `capped`,
+and posts one notification per capped day or month. Real output through the
+CLI with the test suite's fake model at $1.50 a call and a typo in the config
+file, the second run an hour later:
+
+```
+$ computer-history classify --once
+Profile dev (branch 290-spend-cap at 1a2b3c4)
+Classified 16 windows from 2026-11-17 10:00 to 2026-11-17 11:20 (run 1): 6 labelled, 7 unobserved, 3 capped
+  1 model call, 20000 input and 300 output tokens, $1.5000
+  1 block rebuilt
+  capped: the daily spend cap is reached until 2026-11-19 00:00; 3 windows left for then
+  config problem: classifier.horizon_days must be a whole number from 1 to 365, using 14
+$ computer-history classify --once
+Profile dev (branch 290-spend-cap at 1a2b3c4)
+Nothing to classify: every settled window from 2026-11-17 10:00 to 2026-11-17 11:20 is decided.
+  capped: the daily spend cap is reached until 2026-11-19 00:00
+  config problem: classifier.horizon_days must be a whole number from 1 to 365, using 14
+```
+
+The `classifier` section of the agent's config file beside the database
+(`agent-config.json`, so dev and stable each have their own) can change the
+caps and the horizon; `computer_history/classify/settings.py` has the
+defaults and ranges. A bad value falls back to its default and shows as a
+`config problem:` line in `classify` and `status`:
+
+```json
+{"classifier": {"daily_cap_usd": 3, "horizon_days": 21}}
+```
 
 ## classify inspect — why a window got its outcome
 

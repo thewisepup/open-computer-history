@@ -29,7 +29,7 @@ from fake_model import (
 )
 from spool_records import spool_line
 
-from computer_history.classify import ModelClient, SourceHealth
+from computer_history.classify import ModelClient, SourceHealth, read_settings
 from computer_history.classify.awake import awake_for
 from computer_history.classify.run import (
     BATCH_ATTEMPTS,
@@ -761,7 +761,16 @@ def test_a_failed_call_in_the_first_minutes_after_a_wake_raises_its_own_failure(
     model = FakeModel(*[timed_out() for _ in range(BATCH_ATTEMPTS + 1)])
 
     with pytest.raises(ClassifyFailed) as failed:
-        classify_once(conn, model, now=NOW, health=SourceHealth(spool))
+        settings = read_settings(spool / "missing-config.json")
+        classify_once(
+            conn,
+            model,
+            FakeHost(),
+            now=NOW,
+            health=SourceHealth(spool),
+            horizon=settings.horizon,
+            cap=settings.cap,
+        )
 
     assert failed.type is raised
     assert outcomes(conn, recent) == {}

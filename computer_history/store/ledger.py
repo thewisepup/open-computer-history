@@ -35,6 +35,14 @@ class RunStatus(Enum):
     RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
+    CAPPED = "capped"
+
+
+class CapLimit(Enum):
+    """The spend cap limit a capped run stopped at, kept in its error column."""
+
+    DAILY = "daily"
+    MONTHLY = "monthly"
 
 
 @dataclass(frozen=True)
@@ -72,6 +80,8 @@ class RunTotals:
 
 
 _COUNT_COLUMNS = {outcome: f"{outcome.value}_windows" for outcome in WindowOutcome}
+_TOTAL_COLUMNS = (*_COUNT_COLUMNS.values(), "input_tokens", "output_tokens", "cost")
+_TOTALS = ", ".join(f"{column} = ?" for column in _TOTAL_COLUMNS)
 
 _INSERT_WINDOW = """
 INSERT INTO classification_windows
@@ -123,6 +133,14 @@ def start_run(
     return run_id
 
 
+def record_run_totals(conn: sqlite3.Connection, run_id: int, totals: RunTotals) -> None:
+    """Save what a run has decided and spent so far, so its spend counts even if it never
+    finishes."""
+    conn.execute(
+        f"UPDATE classification_runs SET {_TOTALS} WHERE id = ?", (*_totals(totals), run_id)
+    )
+
+
 def finish_run(
     conn: sqlite3.Connection,
     run_id: int,
@@ -132,21 +150,52 @@ def finish_run(
     totals: RunTotals,
     error: str | None = None,
 ) -> None:
-    counts = ", ".join(f"{column} = ?" for column in _COUNT_COLUMNS.values())
     conn.execute(
-        f"UPDATE classification_runs SET finished_at = ?, status = ?, error = ?, {counts},"
-        " input_tokens = ?, output_tokens = ?, cost = ? WHERE id = ?",
-        (
-            utc_iso(finished_at),
-            status.value,
-            error,
-            *(totals.windows.get(outcome, 0) for outcome in _COUNT_COLUMNS),
-            totals.input_tokens,
-            totals.output_tokens,
-            totals.cost,
-            run_id,
-        ),
+        f"UPDATE classification_runs SET finished_at = ?, status = ?, error = ?, {_TOTALS}"
+        " WHERE id = ?",
+        (utc_iso(finished_at), status.value, error, *_totals(totals), run_id),
     )
+
+
+def capped_runs_since(conn: sqlite3.Connection, since: datetime, limit: CapLimit) -> int:
+    """How many runs started at or after the instant stopped at the limit."""
+    return conn.execute(
+        "SELECT COUNT(*) FROM classification_runs"
+        " WHERE started_at >= ? AND status = ? AND error = ?",
+        (utc_iso(since), RunStatus.CAPPED.value, limit.value),
+    ).fetchone()[0]
+
+
+def run_cost_since(conn: sqlite3.Connection, since: datetime) -> float:
+    """What the runs started at or after the instant have spent, in US dollars."""
+    return conn.execute(
+        "SELECT COALESCE(SUM(cost), 0) FROM classification_runs WHERE started_at >= ?",
+        (utc_iso(since),),
+    ).fetchone()[0]
+
+
+def cost_per_sent_window(conn: sqlite3.Connection, since: datetime | None) -> float | None:
+    """The mean cost of a window sent to the model by runs started at or after the instant, or
+    by every run, or None when they sent none."""
+    cost, sent = conn.execute(
+        "SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(labelled_windows + failed_windows), 0)"
+        " FROM classification_runs WHERE ? IS NULL OR started_at >= ?",
+        (None, None) if since is None else (utc_iso(since),) * 2,
+    ).fetchone()
+    return cost / sent if sent else None
+
+
+def reopen_capped_windows(conn: sqlite3.Connection) -> int:
+    """Delete every capped window's ledger row, so it is still to do again, and return how
+    many."""
+    return conn.execute(
+        "DELETE FROM classification_windows WHERE outcome = ?", (WindowOutcome.CAPPED.value,)
+    ).rowcount
+
+
+def _totals(totals: RunTotals) -> tuple[int | float, ...]:
+    counts = (totals.windows.get(outcome, 0) for outcome in _COUNT_COLUMNS)
+    return (*counts, totals.input_tokens, totals.output_tokens, totals.cost)
 
 
 def decided_window_starts(

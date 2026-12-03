@@ -211,6 +211,21 @@ def _print_classification(details: ClassificationDetails, now: datetime) -> None
         )
     if details.work_types is not None:
         print(f"  work types    {_work_types(details.work_types, details.nudge)}")
+    cap, spent = details.cap, details.spend
+    if spent is not None:
+        print(
+            f"  spend         ${spent.today_usd:.2f} today of ${cap.daily_usd:.2f},"
+            f" ${spent.month_usd:.2f} this month of ${cap.monthly_usd:.2f}"
+        )
+    capped = details.capped
+    if capped is not None:
+        left = duration((capped.until - now).total_seconds())
+        print(
+            f"  capped until  {when(capped.until)} (in {left}):"
+            f" the {capped.limit.value} spend cap is reached"
+        )
+    for problem in details.config_problems:
+        print(f"  config problem: {problem}")
 
 
 def _frontier_lines(frontier: FrontierState, now: datetime) -> list[str]:

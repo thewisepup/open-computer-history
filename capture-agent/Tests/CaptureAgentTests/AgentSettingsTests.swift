@@ -190,8 +190,10 @@ func anInvalidFileIsReportedAndDefaultsAreUsed(config: String, problem: String) 
     #expect(settings.denylist == Denylist())
 }
 
-@Test func theWatchdogSectionIsLeftToTheBackend() throws {
-    let settings = try TempFolder().settings(config: #"{"watchdog": {"capture_agent_minutes": 10, "oops": 1}, "idle_threshold_seconds": 60}"#)
+@Test func theWatchdogAndClassifierSectionsAreLeftToTheBackend() throws {
+    let settings = try TempFolder().settings(
+        config: #"{"watchdog": {"capture_agent_minutes": 10, "oops": 1}, "classifier": {"daily_cap_usd": "x"}, "idle_threshold_seconds": 60}"#
+    )
     #expect(settings.problems.isEmpty)
     #expect(settings.capture.idleThreshold == 60)
 }

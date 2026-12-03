@@ -355,8 +355,16 @@ The one-time re-label of every uncorrected block, over all history, queued when 
 _Avoid_: Backfill
 
 **Spend cap**:
-The most the classifier may spend on the model: $20 a calendar month, with a $2 limit on any one day. At either limit classification stops until the next day or month; nothing already labelled is lost.
+The most the classifier may spend on the model: $20 a local calendar month, with a $2 limit on any one local day, both set in the agent's config file. Before each call, what runs started that day and month spent plus an estimate of the call is checked against both limits. At either limit classification stops until the next day or month; nothing already labelled is lost.
 _Avoid_: Budget (the planned spend), quota, rate limit
+
+**Capped run**:
+A classification run that stopped making calls at a spend cap limit. It keeps what it labelled, still decides the windows that need no call, and marks the rest as capped windows.
+_Avoid_: Throttled, paused run
+
+**Capped window**:
+A classification window a capped run left without a label because it needed a call. Once the cap no longer holds, the next run takes it again, or leaves it unlabelled past the horizon.
+_Avoid_: Skipped window, deferred window
 
 **Needs-you item**:
 Something classification can't settle without the user: unlabelled time past the 14-day horizon (with the backfill command and its cost), or the spend cap hit in 2 of the last 3 months. Each notifies once and shows in `status` until it clears.

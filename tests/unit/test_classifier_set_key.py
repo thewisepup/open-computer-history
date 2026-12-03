@@ -159,7 +159,11 @@ def test_status_json_says_no_api_key_is_set(run: RunCli, db_path: Path) -> None:
     assert json.loads("\n".join(out))["classification"] == {
         "keychain_service": DEV_ENTRY[0],
         "api_key": "unset",
+        "cap": {"daily_usd": 2.0, "monthly_usd": 20.0},
+        "spend": None,
+        "capped": None,
         "api_key_error": None,
+        "config_problems": [],
         "work_types": None,
         "nudge": None,
         "frontier": None,

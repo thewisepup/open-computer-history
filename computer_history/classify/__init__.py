@@ -3,15 +3,21 @@ the day's blocks read back.
 
     run.py       classify_once: refuse while signals are behind the projection version,
       |          wait while the startup gate is shut, then per local day (newest first,
-      |          each oldest first) the windows without a ledger row, then those late
-      |          data has reached (their old rows kept until replaced), each marked with
-      |          its missing streams: decided without a call (afk, empty, unobserved) or
-      |          labelled in batches of up to six, retried as the glossary's window
-      |          attempt says (the run ending when every call for a batch times out),
-      |          each call's row written to the call audit, each batch's ledger rows and
-      |          rebuilt blocks written in one transaction; log records name the run and
-      |          the call, never their text; a failed call in the first minutes after a
-      |          start or wake raises its own failure
+      |          each oldest first) the windows without a ledger row (capped ones taken
+      |          again), then those late data has reached (their old rows kept until
+      |          replaced), each marked with its missing streams: decided without a call
+      |          (afk, empty, unobserved) or labelled in batches of up to six, retried as
+      |          the glossary's window attempt says (the run ending when every call for a
+      |          batch times out), each call's row written to the call audit, each batch's
+      |          ledger rows and rebuilt blocks written in one transaction; from the first
+      |          batch that would cross the spend cap the run makes no call, marking
+      |          windows that need one capped, with one notification per capped day or
+      |          month; capped windows are taken again once the cap no longer holds; log
+      |          records name the run and the call, never their text; a failed call in the
+      |          first minutes after a start or wake raises its own failure
+      +-- spend.py    the spend cap: what runs started this local day and month spent, a
+      |               call's estimate from the last week's cost per window, the limit a call
+      |               would cross, and whether a full call would cross one now
       +-- startup.py  the startup gate: for half an hour at most after the newest start
       |               or wake, wait while records from before it or the wake's own are in
       |               the spool, and until ActivityWatch has answered since
@@ -63,6 +69,8 @@ frontier.py  for status: the last run, where settled time stops being classified
 
 timeline.py  one local day's blocks and its unlabelled stretches from the ledger, each
              counted only for its part inside the day
+settings.py  the classifier section of the agent's config file: spend cap and horizon,
+             a bad value replaced by its default and reported
 audit.py     the call audit: calls past retention pruned (by the command, before it needs
              the key), a call's prompt as its row stores it; one classification window's
              ledger row, deciding run and kept calls; the recent runs with their calls counted
@@ -117,6 +125,15 @@ from computer_history.classify.digest import window_key
 from computer_history.classify.frontier import FrontierState, Unsettled, frontier_state
 from computer_history.classify.run import RunReport, classify_once
 from computer_history.classify.run_lock import RUN_LOCK_NAME, RunBusy, holding_run_lock
+from computer_history.classify.settings import read_settings
+from computer_history.classify.spend import (
+    CapLimit,
+    Capped,
+    Spend,
+    SpendCap,
+    current_cap,
+    spend,
+)
 from computer_history.classify.startup import StartupGate
 from computer_history.classify.streak import (
     FAILED_RUNS_BEFORE_ALERT,
@@ -146,6 +163,8 @@ __all__ = [
     "PROVIDER_ROUTING",
     "RUN_LOCK_NAME",
     "ApiKeyNotStored",
+    "CapLimit",
+    "Capped",
     "DayTimeline",
     "FrontierState",
     "HttpAnswer",
@@ -162,6 +181,8 @@ __all__ = [
     "RunBusy",
     "RunReport",
     "SourceHealth",
+    "Spend",
+    "SpendCap",
     "StartupGate",
     "TimelineEntry",
     "Unsettled",
@@ -174,6 +195,7 @@ __all__ = [
     "classify_health_file",
     "classify_once",
     "classify_streak",
+    "current_cap",
     "day_timeline",
     "frontier_state",
     "holding_run_lock",
@@ -182,8 +204,10 @@ __all__ = [
     "prompt_messages",
     "prune_expired_calls",
     "read_api_key",
+    "read_settings",
     "recent_run_audits",
     "require_api_key",
+    "spend",
     "store_api_key",
     "window_key",
     "work_type_nudge",

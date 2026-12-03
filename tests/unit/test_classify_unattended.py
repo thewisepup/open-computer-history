@@ -31,13 +31,14 @@ from computer_history.classify import (
     classify_health_file,
     classify_streak,
     holding_run_lock,
+    read_settings,
 )
 from computer_history.classify import run_lock as classify_run_lock
 from computer_history.classify import streak as classify_streak_module
 from computer_history.classify.run import BATCH_ATTEMPTS, MAX_BATCH_WINDOWS, ClassifyFailed
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
-from computer_history.sources import HealthFile, StreakAlert
+from computer_history.sources import FailureStreak, HealthFile, StreakAlert
 from computer_history.store import (
     DecidedWindow,
     Profile,
@@ -110,6 +111,23 @@ class FakeClock:
     def sleep(self, seconds: float) -> None:
         self.slept.append(seconds)
         self.now += seconds
+
+
+def counted(
+    conn: sqlite3.Connection, model: ModelClient, streak: FailureStreak, db_path: Path
+) -> object:
+    """One run through classify_counted with the default classifier settings."""
+    settings = read_settings(db_path.parent / "missing-config.json")
+    return classify_counted(
+        conn,
+        model,
+        FakeHost(),
+        streak,
+        now=NOW,
+        health=SourceHealth(db_path.parent / "spool"),
+        horizon=settings.horizon,
+        cap=settings.cap,
+    )
 
 
 def timing_out() -> FakeModel:
@@ -287,13 +305,7 @@ def test_a_run_that_makes_no_call_neither_counts_nor_ends_the_streak(
     streak = classify_streak(db_path, alerts.append)
     for _ in range(FAILED_RUNS_BEFORE_ALERT - 1):
         with pytest.raises(ClassifyFailed):
-            classify_counted(
-                conn,
-                timing_out(),
-                streak,
-                now=NOW,
-                health=SourceHealth(db_path.parent / "spool"),
-            )
+            counted(conn, timing_out(), streak, db_path)
     run_id = start_run(
         conn,
         started_at=NOW,
@@ -309,24 +321,13 @@ def test_a_run_that_makes_no_call_neither_counts_nor_ends_the_streak(
         now=NOW,
     )
 
-    assert (
-        classify_counted(
-            conn, FakeModel(), streak, now=NOW, health=SourceHealth(db_path.parent / "spool")
-        )
-        is not None
-    )
+    assert counted(conn, FakeModel(), streak, db_path) is not None
     assert streak.failures == FAILED_RUNS_BEFORE_ALERT - 1
 
     morning.active(10, 15)
     morning.settle(15)
     with pytest.raises(ClassifyFailed):
-        classify_counted(
-            conn,
-            timing_out(),
-            streak,
-            now=NOW,
-            health=SourceHealth(db_path.parent / "spool"),
-        )
+        counted(conn, timing_out(), streak, db_path)
     assert [alert.message for alert in alerts] == [FAILING]
 
 
@@ -364,13 +365,14 @@ def test_status_shows_the_last_run_how_far_time_is_classified_and_what_failed(
 
     assert section(status(), "Classification:") == [
         f'  api key       set (Keychain entry "{API_KEY_SERVICES[Profile.DEV]}")',
-        "  last run      2026-11-18 04:00 (0s ago): failed (ModelTimeout), 0 windows, $0.0000",
+        "  last run      2026-11-18 04:00 (0s ago): failed (ModelTimeout), 0 windows, $0.0014",
         "  classified    up to 2026-11-17 10:10, 3 windows (15m) still to do",
         "  failed        1 window failed after 3 attempts (oldest 2026-11-16 10:35), see"
         " `computer-history classify inspect --window <time>`",
         "  FAILING       1 run in a row since 2026-11-18 04:00: ClassifyFailed: a model call"
         " failed (ModelTimeout); 0 of 3 windows decided, the rest left for the next run",
         "  work types    none yet, suggestions after a few hours of activity",
+        "  spend         $0.00 today of $2.00, $0.00 this month of $20.00",
     ]
 
 

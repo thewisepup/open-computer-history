@@ -20,6 +20,7 @@ from computer_history.classify import (
     Role,
     SourceHealth,
     classify_once,
+    read_settings,
 )
 from computer_history.classify import prompt as classify_prompt
 from computer_history.classify.digest import DIGEST_VERSION
@@ -207,8 +208,16 @@ def test_over_budget_text_is_shared_by_attended_time_with_a_minimum_and_marked_a
     morning.settle(5)
     model = LabellingModel()
 
+    settings = read_settings(tmp_path / "missing-config.json")
     report = classify_once(
-        conn, model, now=NOW, health=SourceHealth(tmp_path / "spool"), text_budget=1000
+        conn,
+        model,
+        FakeHost(),
+        now=NOW,
+        health=SourceHealth(tmp_path / "spool"),
+        horizon=settings.horizon,
+        cap=settings.cap,
+        text_budget=1000,
     )
 
     assert report is not None

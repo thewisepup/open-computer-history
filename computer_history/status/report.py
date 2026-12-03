@@ -10,12 +10,18 @@ from typing import Any, TypeAlias
 
 from computer_history.classify import (
     API_KEY_SERVICES,
+    Capped,
     FrontierState,
     SourceHealth,
+    Spend,
+    SpendCap,
     WorkTypeNudge,
     api_key_set,
     classify_health_file,
+    current_cap,
     frontier_state,
+    read_settings,
+    spend,
     work_type_nudge,
 )
 from computer_history.host import Host, HostError
@@ -140,12 +146,17 @@ class ApiKeyState(Enum):
 
 @dataclass(frozen=True)
 class ClassificationDetails:
-    """What status shows about classification: its API key, its runs' failure streak, and from the
-    store where it stands and its work types."""
+    """What status shows about classification: its API key, what it spent against its spend cap,
+    what was wrong in its config, its runs' failure streak, and from the store where it stands and
+    how many work types are active (None when the store can't be read), with the nudge."""
 
     keychain_service: str
     api_key: ApiKeyState
+    cap: SpendCap
+    spend: Spend | None = None
+    capped: Capped | None = None
     api_key_error: str | None = None
+    config_problems: tuple[str, ...] = ()
     work_types: int | None = None
     nudge: WorkTypeNudge | None = None
     frontier: FrontierState | None = None
@@ -237,6 +248,7 @@ def _classification(
     health: SourceHealth,
 ) -> ClassificationDetails:
     service = API_KEY_SERVICES[profile]
+    settings = read_settings(agent_config_path(db_path))
     try:
         key = ApiKeyState.SET if api_key_set(host, profile) else ApiKeyState.UNSET
         error = None
@@ -247,15 +259,27 @@ def _classification(
     except HealthUnreadable as exc:
         streak, streak_error = None, str(exc)
     if conn is None:
-        return ClassificationDetails(service, key, error, streak=streak, streak_error=streak_error)
+        return ClassificationDetails(
+            service,
+            key,
+            settings.cap,
+            api_key_error=error,
+            config_problems=settings.problems,
+            streak=streak,
+            streak_error=streak_error,
+        )
     active = len(active_work_types(conn))
     return ClassificationDetails(
         service,
         key,
+        settings.cap,
+        spend(conn, now),
+        current_cap(conn, settings.cap, now),
         error,
+        settings.problems,
         active,
         work_type_nudge(conn, active, now=now),
-        frontier_state(conn, now, health),
+        frontier_state(conn, now, health, settings.horizon),
         streak,
         streak_error,
     )

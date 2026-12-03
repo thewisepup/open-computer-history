@@ -20,6 +20,7 @@ from computer_history.classify.work_types import work_type_line
 from computer_history.store import ActiveWorkType, ListedProject, ProjectStatus
 
 SCHEMA_NAME = "window_labels"
+MAX_BATCH_WINDOWS = 6
 OUTPUT_TOKENS_PER_WINDOW = 300
 FENCE_TAG_BYTES = 8
 HANDLE_PREFIX = "#"

@@ -20,6 +20,7 @@ class Fields(TypedDict, total=False):
     afk: int
     empty: int
     unobserved: int
+    capped: int
     blocks: int
     calls: int
     call: int

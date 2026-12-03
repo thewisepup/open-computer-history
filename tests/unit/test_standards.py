@@ -963,6 +963,8 @@ CATCHES_A_LIBRARY_ERROR = {
     " date.fromisoformat's error into the ArgumentTypeError argparse prints",
     "computer_history/cli/timeline.py::date_arg::ValueError": "argparse's type hook: it turns"
     " date.fromisoformat's error into the ArgumentTypeError argparse prints",
+    "computer_history/cli/classify.py::window_arg::ValueError": "argparse's type hook: it turns"
+    " datetime.fromisoformat's error into the ArgumentTypeError argparse prints",
     "computer_history/cli/classifier.py::cmd_set_key::EOFError": "Ctrl-D at the hidden key prompt"
     " is an empty answer, refused as no key given",
     "computer_history/cli/classifier.py::cmd_set_key::KeyboardInterrupt": "Ctrl-C at the hidden"

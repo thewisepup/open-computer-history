@@ -8,7 +8,7 @@ from enum import Enum
 from computer_history.store import (
     RunStatus,
     cost_per_sent_window,
-    latest_run,
+    recent_runs,
     run_cost_since,
     runs_ended_since,
 )
@@ -88,9 +88,10 @@ def first_cap_of_period(conn: sqlite3.Connection, limit: CapLimit, at: datetime)
 
 def current_cap(conn: sqlite3.Connection, now: datetime) -> Capped | None:
     """The limit the latest run stopped at, while its day or month lasts."""
-    run = latest_run(conn)
-    if run is None or run.status is not RunStatus.CAPPED or run.error is None:
+    latest = recent_runs(conn, 1)
+    if not latest or latest[0].status is not RunStatus.CAPPED or latest[0].error is None:
         return None
+    run = latest[0]
     limit = CapLimit(run.error)
     until = capped_until(limit, run.started_at)
     return Capped(limit, until) if until > now else None

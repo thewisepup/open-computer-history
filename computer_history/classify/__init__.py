@@ -2,12 +2,14 @@
 the day's blocks read back.
 
     run.py       classify_once: refuse while signals are behind the projection version,
-      |          then per local day, the windows without a ledger row (capped ones taken
-      |          again): decided without a call (afk, empty, unobserved) or labelled in
-      |          batches of up to six, each batch's ledger rows and rebuilt blocks written
-      |          in one transaction; a batch that would cross the spend cap ends the run
-      |          as capped, the windows left marked capped, with one notification per
-      |          capped day or month
+      |          prune calls past the 30-day retention, then per local day, the windows
+      |          without a ledger row (capped ones taken again): decided without a call
+      |          (afk, empty, unobserved) or labelled in batches of up to six, each call's
+      |          row written with its exact prompt and raw reply, each batch's ledger rows
+      |          and rebuilt blocks written in one transaction; a batch that would cross
+      |          the spend cap ends the run as capped, the windows left marked capped,
+      |          with one notification per capped day or month; log records name the run
+      |          and the call, never their text
       +-- spend.py    the spend cap: what runs started this local day and month spent, a
       |               call's estimate from the last week's cost per window, the limit a call
       |               would cross, and until when a capped run's limit lasts
@@ -35,6 +37,8 @@ timeline.py  one local day's blocks and its unlabelled stretches from the ledger
 settings.py  the classifier section of the agent's config file: spend cap, horizon, text
              budget and the confidence below which a window gets no project, a bad value
              replaced by its default and reported
+audit.py     a call's prompt as its row stores it; one classification window's ledger
+             row, deciding run and kept calls; the recent runs with their calls counted
 
 Commands build an OpenRouterClient from the key and pass it down; tests pass the
 scripted fake model kept beside the fake host adapter.
@@ -49,6 +53,14 @@ from computer_history.classify.api_key import (
     read_api_key,
     require_api_key,
     store_api_key,
+)
+from computer_history.classify.audit import (
+    CALL_RETENTION,
+    RunAudit,
+    WindowAudit,
+    inspect_window,
+    prompt_messages,
+    recent_run_audits,
 )
 from computer_history.classify.client import (
     CALL_TIMEOUT_SECONDS,
@@ -84,6 +96,7 @@ from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_t
 __all__ = [
     "API_KEY_ACCOUNT",
     "API_KEY_SERVICES",
+    "CALL_RETENTION",
     "CALL_TIMEOUT_SECONDS",
     "MODEL",
     "NO_API_KEY",
@@ -103,18 +116,23 @@ __all__ = [
     "ModelTimeout",
     "OpenRouterClient",
     "Role",
+    "RunAudit",
     "RunReport",
     "Spend",
     "SpendCap",
     "TimelineEntry",
     "Usage",
+    "WindowAudit",
     "api_key_set",
     "classify_once",
     "current_cap",
     "day_timeline",
+    "inspect_window",
     "post_json",
+    "prompt_messages",
     "read_api_key",
     "read_settings",
+    "recent_run_audits",
     "require_api_key",
     "spend",
     "store_api_key",

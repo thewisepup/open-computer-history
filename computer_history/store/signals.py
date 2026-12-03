@@ -58,7 +58,8 @@ class SignalSpan:
 def signals_between(
     conn: sqlite3.Connection, sources: Iterable[str], start: datetime, end: datetime
 ) -> list[SignalSpan]:
-    """The signals of the sources that overlap the span or start at its start, oldest first."""
+    """The signals of the sources that overlap the span, including captures taken at its very
+    start, oldest first."""
     start_text, end_text = utc_iso(start), utc_iso(end)
     found: list[SignalSpan] = []
     for source in sources:

@@ -79,7 +79,7 @@ def start_run(
     range_end: datetime,
     model: str,
     digest_version: int,
-    text_budget: int,
+    text_budget: int | None = None,
 ) -> int:
     """Record a run as running and return its id."""
     cursor = conn.execute(
@@ -138,6 +138,15 @@ def decided_window_starts(
         (utc_iso(start), utc_iso(end)),
     )
     return {to_utc(row[0]) for row in rows}
+
+
+def labelled_time_since(conn: sqlite3.Connection, since: datetime) -> timedelta:
+    """How much time the labelled classification windows starting at or after since cover."""
+    [count] = conn.execute(
+        "SELECT COUNT(*) FROM classification_windows WHERE outcome = ? AND window_start >= ?",
+        (WindowOutcome.LABELLED.value, utc_iso(since)),
+    ).fetchone()
+    return CLASSIFICATION_WINDOW * count
 
 
 def insert_windows(conn: sqlite3.Connection, run_id: int, windows: Iterable[DecidedWindow]) -> None:

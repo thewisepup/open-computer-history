@@ -16,9 +16,9 @@ the day's blocks read back.
       |   +-- text_budget.py  only 8-word runs the window had not shown yet (window text
       |                       first), cut to the window's token budget shared by attended
       |                       time, each cut marked with the tokens it dropped
-      +-- prompt.py   one call's request: the rules, the project and work-type lists, a hint
-      |               with the previous window's label, and the digests inside a fence
-      |               whose random tag is new for every call
+      +-- prompt.py   one call's request: the rules, the project and work-type lists (each
+      |               type's line from work_types.py), a hint with the last window's label,
+      |               and the digests inside a fence whose random tag is new for every call
       +-- labels.py   the reply's strict schema, and its validation into window labels:
       |               rejected whole when a window is missing, repeated or unknown, or a
       |               project is not listed
@@ -37,6 +37,11 @@ timeline.py  one local day's blocks and its unlabelled stretches from the ledger
              counted only for its part inside the day
 audit.py     a call's prompt as its row stores it; one classification window's ledger
              row, deciding run and kept calls; the recent runs with their calls counted
+
+work_types.py  the user's vocabulary: new work types checked (1-3 word names unique on the
+               match key, one-line definitions, "not" naming known types, a prompt line of
+               at most 300 characters) and stored together; each type's prompt line; the
+               status nudge while none exist
 
 Commands build an OpenRouterClient from the key and pass it down; tests pass the
 scripted fake model kept beside the fake host adapter.
@@ -81,12 +86,19 @@ from computer_history.classify.client import (
 from computer_history.classify.digest import window_key
 from computer_history.classify.run import RunReport, classify_once
 from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_timeline
+from computer_history.classify.work_types import (
+    MAX_PROMPT_LINE_LENGTH,
+    WorkTypeNudge,
+    add_new_work_types,
+    work_type_nudge,
+)
 
 __all__ = [
     "API_KEY_ACCOUNT",
     "API_KEY_SERVICES",
     "CALL_RETENTION",
     "CALL_TIMEOUT_SECONDS",
+    "MAX_PROMPT_LINE_LENGTH",
     "MODEL",
     "NO_API_KEY",
     "OPENROUTER_URL",
@@ -108,6 +120,8 @@ __all__ = [
     "TimelineEntry",
     "Usage",
     "WindowAudit",
+    "WorkTypeNudge",
+    "add_new_work_types",
     "api_key_set",
     "classify_once",
     "day_timeline",
@@ -119,4 +133,5 @@ __all__ = [
     "require_api_key",
     "store_api_key",
     "window_key",
+    "work_type_nudge",
 ]

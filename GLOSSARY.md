@@ -259,8 +259,20 @@ Up to six consecutive classification windows labelled together in one call to th
 _Avoid_: Chunk, group, page
 
 **Digest**:
-The summary of one classification window's signals that the classifier reads.
+The summary of one classification window's signals that the classifier reads: its attended, AFK and unobserved time, then each app with its titles, site-and-path addresses and the window text and recognized text the window had not shown yet.
 _Avoid_: Context, prompt
+
+**Text budget**:
+How many tokens of window text and recognized text one digest may carry, 2,000 by default, shared between apps by their time in front. Cut text is marked with how many tokens were dropped.
+_Avoid_: Budget alone (that word suggests money: see Spend cap), context limit
+
+**Data fence**:
+The tags around every digest in one model call, with a random name drawn for that call, marking what lies inside as captured data and never instructions.
+_Avoid_: Delimiter, quote block, sandbox
+
+**Hint**:
+One line before the digests naming the project and work type of the last window labelled in the half hour before the batch. The model may ignore it.
+_Avoid_: Prior, context label
 
 **Window label**:
 The model's validated answer for one classification window: project, work type, confidence, summary and tags. It is stored on the window's ledger row, and blocks are assembled from window labels.

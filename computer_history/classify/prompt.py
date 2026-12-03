@@ -9,6 +9,7 @@ from computer_history.classify.client import Message, ModelRequest, Role
 from computer_history.classify.digest import digest, window_key
 from computer_history.classify.labels import MAX_TAGS, NO_PROJECT, NO_WORK_TYPE, reply_schema
 from computer_history.classify.windows import CapturedText, WindowActivity
+from computer_history.classify.work_types import work_type_line
 from computer_history.store import ActiveWorkType, ListedProject
 
 SCHEMA_NAME = "window_labels"
@@ -29,7 +30,8 @@ RULES = (
 
 @dataclass(frozen=True)
 class Hint:
-    """The project and work type the window before a batch was labelled with."""
+    """The project and work type the last window labelled before a batch had, each as the reply
+    names it, or None to leave it out."""
 
     project: str | None
     work_type: str | None
@@ -61,12 +63,13 @@ def build_request(
     if work_types:
         system += [
             "",
-            f'work_type: the kind of labor, from this list, or "{NO_WORK_TYPE}" when none fits.',
+            f'work_type: the kind of labor, from this list, or "{NO_WORK_TYPE}" when none fits;'
+            ' "includes" names other words for a type, "not" the types it must not be taken for.',
             "Work types:",
-            *(_listed(w.name, w.definition) for w in work_types),
+            *(work_type_line(w.name, w.definition, w.includes, w.excludes) for w in work_types),
         ]
-    if hint is not None:
-        system += ["", _hint_line(hint, with_work_type=bool(work_types))]
+    if hint is not None and (line := _hint_line(hint, with_work_type=bool(work_types))):
+        system += ["", line]
     return ModelRequest(
         messages=(
             Message(Role.SYSTEM, "\n".join(system)),
@@ -89,16 +92,17 @@ def _fence_tag(fenced: str) -> str:
             return tag
 
 
-def _hint_line(hint: Hint, *, with_work_type: bool) -> str:
-    line = "Hint, not a rule: the window just before these was labelled project"
-    line += f" {_quoted(hint.project, NO_PROJECT)}"
-    if with_work_type:
-        line += f", work type {_quoted(hint.work_type, NO_WORK_TYPE)}"
-    return line + "."
-
-
-def _quoted(name: str | None, nothing: str) -> str:
-    return f'"{nothing if name is None else name}"'
+def _hint_line(hint: Hint, *, with_work_type: bool) -> str | None:
+    named = [f'project "{hint.project}"'] if hint.project is not None else []
+    if with_work_type and hint.work_type is not None:
+        named.append(f'work type "{hint.work_type}"')
+    if not named:
+        return None
+    return (
+        "Hint, not a rule: the last window labelled in the half hour before these had "
+        + " and ".join(named)
+        + "."
+    )
 
 
 def _listed(name: str, description: str | None) -> str:

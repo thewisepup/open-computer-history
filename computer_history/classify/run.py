@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from computer_history.classify.audit import CALL_RETENTION, stored_prompt
 from computer_history.classify.client import MODEL, ModelCallFailed, ModelClient, Usage
 from computer_history.classify.digest import DIGEST_VERSION, window_key
-from computer_history.classify.labels import InvalidReply, parse_labels
+from computer_history.classify.labels import NO_PROJECT, NO_WORK_TYPE, InvalidReply, parse_labels
 from computer_history.classify.prompt import Hint, build_request
 from computer_history.classify.text_budget import DEFAULT_TEXT_BUDGET
 from computer_history.classify.windows import (
@@ -175,9 +175,17 @@ def _label_batch(
     listed, types = listed_projects(conn), active_work_types(conn)
     projects = {p.name: p.id for p in listed}
     work_types = {w.name: w.id for w in types}
+    captures = captured_text(conn, batch)
+    if captures.unmatched:
+        log.debug(
+            "captured text skipped: its app was not in front",
+            extra=fields(
+                classification_run=report.run_id, windows=len(batch), skipped=captures.unmatched
+            ),
+        )
     request = build_request(
         batch,
-        captured_text(conn, batch),
+        captures.by_window,
         listed,
         types,
         text_budget=text_budget,
@@ -237,17 +245,18 @@ def _previous_label(
     work_types: Sequence[ActiveWorkType],
 ) -> Hint | None:
     """The project and work type of the last window labelled in the half hour before the start,
-    each named only while it is still listed."""
+    each left out when it is no longer listed."""
     rows = ledger_rows(conn, start - MAX_BATCH_GAP, start)
     label = next((row.label for row in reversed(rows) if row.label is not None), None)
     if label is None:
         return None
     project_names = {p.id: p.name for p in projects}
     type_names = {w.id: w.name for w in work_types}
-    return Hint(
-        None if label.project_id is None else project_names.get(label.project_id),
-        None if label.work_type_id is None else type_names.get(label.work_type_id),
+    hint = Hint(
+        NO_PROJECT if label.project_id is None else project_names.get(label.project_id),
+        NO_WORK_TYPE if label.work_type_id is None else type_names.get(label.work_type_id),
     )
+    return None if hint.project is None and hint.work_type is None else hint
 
 
 class _CallAudit:

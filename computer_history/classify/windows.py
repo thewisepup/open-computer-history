@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum
@@ -33,7 +34,15 @@ MAX_TITLES_PER_APP = 8
 MAX_URLS_PER_APP = 8
 MAX_PATH_SEGMENTS = 4
 MAX_SEGMENT_CHARS = 40
+MIN_TOKEN_CHARS = 16
 UNNAMED_APP = "(no name)"
+ELIDED = "…"
+REDACTED_SEGMENT = "[id]"
+WEB_SCHEMES = frozenset({"http", "https"})
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_RUN = re.compile(rf"[A-Za-z0-9_-]{{{MIN_TOKEN_CHARS},}}")
+_ALNUM_RUN = re.compile(rf"[A-Za-z0-9]{{{MIN_TOKEN_CHARS},}}")
+_HEX_RUN = re.compile(r"[0-9A-Fa-f-]+")
 
 Interval = tuple[datetime, datetime]
 Timed = TypeVar("Timed")
@@ -76,6 +85,15 @@ class CapturedText:
     app: str
     kind: TextKind
     text: str
+
+
+@dataclass(frozen=True)
+class BatchCaptures:
+    """The text captured in a batch's windows, and how many captures were left out because their
+    app was not in front."""
+
+    by_window: Mapping[datetime, Sequence[CapturedText]]
+    unmatched: int
 
 
 def grid_floor(at: datetime) -> datetime:
@@ -160,17 +178,16 @@ def _activity(
     return WindowActivity(start, attended, away, unobserved, apps, outcome, tuple(afk))
 
 
-def captured_text(
-    conn: sqlite3.Connection, activities: Sequence[WindowActivity]
-) -> dict[datetime, list[CapturedText]]:
+def captured_text(conn: sqlite3.Connection, activities: Sequence[WindowActivity]) -> BatchCaptures:
     """The window text and recognized text captured in each window, oldest first, keeping text
     from apps the window attended and dropping text captured while AFK."""
     if not activities:
-        return {}
+        return BatchCaptures({}, 0)
     by_start = {activity.start: activity for activity in activities}
     start, end = min(by_start), max(by_start) + CLASSIFICATION_WINDOW
     kinds = {WINDOW_TEXT_SOURCE: TextKind.WINDOW, SCREENSHOT_SOURCE: TextKind.RECOGNIZED}
     found: dict[datetime, list[CapturedText]] = defaultdict(list)
+    unmatched = 0
     for signal in signals_between(conn, tuple(kinds), start, end):
         activity = by_start.get(grid_floor(signal.started_at))
         if activity is None or not signal.text or not signal.app:
@@ -179,33 +196,48 @@ def captured_text(
             continue
         named = signal.app.casefold()
         app = next((a.app for a in activity.apps if a.app.casefold() == named), None)
-        if app is not None:
-            found[activity.start].append(
-                CapturedText(signal.started_at, app, kinds[signal.source], signal.text)
-            )
-    return found
+        if app is None:
+            unmatched += 1
+            continue
+        found[activity.start].append(
+            CapturedText(signal.started_at, app, kinds[signal.source], signal.text)
+        )
+    return BatchCaptures(found, unmatched)
 
 
 def _short_url(url: str | None, domain: str | None) -> str | None:
-    """The URL as its domain and path, without query or fragment, a long path collapsed."""
+    """A web page's address as its site and path, with no query or fragment, segments that look
+    like tokens or ids redacted and a long path collapsed."""
     if not url:
         return domain
     try:
         parts = urlsplit(url)
-        host = parts.hostname
+        host, port = parts.hostname, parts.port
     except ValueError:
         return domain
+    if parts.scheme.lower() not in WEB_SCHEMES or not host:
+        return None
     segments = [_short_segment(s) for s in parts.path.split("/") if s]
     if len(segments) > MAX_PATH_SEGMENTS:
-        segments = [*segments[: MAX_PATH_SEGMENTS - 2], "…", segments[-1]]
-    path = "/" + "/".join(segments) if segments else ""
-    if host:
-        return host + path
-    return f"{parts.scheme}:{path}" if parts.scheme else domain
+        segments = [*segments[: MAX_PATH_SEGMENTS - 2], ELIDED, segments[-1]]
+    site = f"{host}:{port}" if port is not None and host in LOOPBACK_HOSTS else host
+    return site + ("/" + "/".join(segments) if segments else "")
 
 
 def _short_segment(segment: str) -> str:
-    return segment if len(segment) <= MAX_SEGMENT_CHARS else segment[:MAX_SEGMENT_CHARS] + "…"
+    if _token_like(segment):
+        return REDACTED_SEGMENT
+    return segment if len(segment) <= MAX_SEGMENT_CHARS else segment[:MAX_SEGMENT_CHARS] + ELIDED
+
+
+def _token_like(segment: str) -> bool:
+    for run in _RUN.findall(segment):
+        if not any(c.isdigit() for c in run):
+            continue
+        mixed_case = any(c.isupper() for c in run) and any(c.islower() for c in run)
+        if mixed_case or _HEX_RUN.fullmatch(run) or _ALNUM_RUN.search(run):
+            return True
+    return False
 
 
 def _app_times(

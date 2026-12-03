@@ -17,6 +17,7 @@ from pathlib import Path
 from computer_history.store import connect_immutable, supported_version, swap_directory
 from computer_history.synthetic.build import DATABASE_NAME, MANIFEST_NAME, build_dataset
 from computer_history.synthetic.generate import DatasetInputs
+from computer_history.synthetic.recordings import recording_path
 
 CACHE_ENV_VAR = "COMPUTER_HISTORY_DATASET_CACHE"
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -59,6 +60,10 @@ def dataset_key(inputs: DatasetInputs, code: Path = PACKAGE) -> str:
         "python": list(sys.version_info[:2]),
     }
     digest.update(json.dumps(versions, sort_keys=True, default=str).encode())
+    recording = recording_path(inputs)
+    if recording.is_file():
+        body = recording.read_bytes()
+        digest.update(b"recording%d:" % len(body) + body)
     for path in sorted(code.rglob("*")):
         if path.suffix not in CODE_SUFFIXES or "__pycache__" in path.parts:
             continue

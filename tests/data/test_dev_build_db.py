@@ -57,9 +57,10 @@ def test_build_db_copies_the_dataset_out_and_prints_where_it_landed(
     assert re.search(rf"{RENDERED_SPOOL_FOLDER}/\s+{re.escape(str(spool))}", printed)
     assert "built" in printed and "reused" in reprinted
     manifest = json.loads((out / MANIFEST_NAME).read_text())
+    replayed = manifest["classification"]["replayed"]
     answered = manifest["classification"]["answered_from_key"]
-    line = f"{answered} windows answered from the answer key, not a recording"
-    assert answered > 0 and line in printed and line in reprinted
+    line = f"{replayed} windows replayed from a recording, {answered} answered from the answer key"
+    assert replayed + answered > 0 and line in printed and line in reprinted
     conn = connect(out / DATABASE_NAME)
     try:
         assert content_digest(conn) == manifest["content_digest"]

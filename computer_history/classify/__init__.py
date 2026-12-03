@@ -195,7 +195,7 @@ from computer_history.classify.past_horizon import (
     plan_past_horizon,
 )
 from computer_history.classify.prompt import HANDLE_PREFIX, Hint, build_request, project_choices
-from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN
+from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN, project_name
 from computer_history.classify.run import (
     MAX_BATCH_GAP,
     RunReport,
@@ -359,6 +359,7 @@ __all__ = [
     "plan_past_horizon",
     "post_json",
     "project_choices",
+    "project_name",
     "prompt_messages",
     "prune_expired_calls",
     "read_api_key",

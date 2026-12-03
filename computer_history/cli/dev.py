@@ -7,8 +7,10 @@ from collections.abc import Callable, Mapping
 from datetime import date
 from pathlib import Path
 
+from computer_history.classify import MODEL, OpenRouterClient
 from computer_history.cli.dev_eval import add_eval_commands, cmd_eval
-from computer_history.cli.formatting import copy_lines
+from computer_history.cli.formatting import copy_lines, plural
+from computer_history.model_eval import require_eval_api_key
 from computer_history.store import (
     DB_ENV_VAR,
     DatabaseExists,
@@ -29,7 +31,9 @@ from computer_history.synthetic import (
     InvalidDatasetInputs,
     OutputExists,
     OutputNotAFolder,
+    RecordedRun,
     make_dev_database,
+    record_replies,
 )
 
 LABELS = {DATABASE_NAME: "database", MANIFEST_NAME: "manifest"}
@@ -47,6 +51,16 @@ def add_dev_commands(dev: argparse.ArgumentParser) -> None:
     build.add_argument("--out", type=Path, required=True, help="folder to copy the dataset into")
     build.add_argument(
         "--force", action="store_true", help="replace dataset files already in the folder"
+    )
+    help_text = (
+        "Classify a synthetic dataset once with a real model, paid from the eval's own"
+        " OpenRouter key, save its labels as the dataset's committed recording, which builds"
+        " replay, and print how often they match the answer key."
+    )
+    record = commands.add_parser("record-replies", help=help_text, description=help_text)
+    _add_dataset_inputs(record)
+    record.add_argument(
+        "--model", default=MODEL, help=f"the OpenRouter model id to record (default: {MODEL})"
     )
     help_text = (
         "Copy the live database into the dev folder's database, reading it without stopping or"
@@ -98,10 +112,14 @@ def cmd_dev(args: argparse.Namespace) -> int:
     return DEV_HANDLERS[args.dev_command](args)
 
 
-def cmd_build_db(args: argparse.Namespace) -> int:
+def _dataset_inputs(args: argparse.Namespace) -> DatasetInputs:
     names = [field.name for field in dataclasses.fields(DatasetInputs)]
+    return DatasetInputs(**{name: getattr(args, name) for name in names if name in args})
+
+
+def cmd_build_db(args: argparse.Namespace) -> int:
     try:
-        inputs = DatasetInputs(**{name: getattr(args, name) for name in names if name in args})
+        inputs = _dataset_inputs(args)
     except InvalidDatasetInputs as exc:
         print(f"dev build-db: invalid dataset inputs: {exc}", file=sys.stderr)
         return exc.exit_code
@@ -119,8 +137,44 @@ def cmd_build_db(args: argparse.Namespace) -> int:
     for path in made.copied:
         label = LABELS.get(path.name, path.name + ("/" if path.is_dir() else ""))
         print(f"  {label:<10} {path}")
-    print(f"  {made.answered_from_key} windows answered from the answer key, not a recording")
+    print(
+        f"  {made.replayed} windows replayed from a recording,"
+        f" {made.answered_from_key} answered from the answer key"
+    )
     return 0
+
+
+def cmd_record_replies(args: argparse.Namespace) -> int:
+    try:
+        inputs = _dataset_inputs(args)
+    except InvalidDatasetInputs as exc:
+        print(f"dev record-replies: invalid dataset inputs: {exc}", file=sys.stderr)
+        return exc.exit_code
+    key = require_eval_api_key(args.host)
+    run = record_replies(inputs, OpenRouterClient(key, model=args.model), model=args.model)
+    for line in recorded_lines(run):
+        print(line)
+    return 0
+
+
+def recorded_lines(run: RecordedRun) -> list[str]:
+    recording, recorded = run.recording, run.recorded
+    unrecorded = run.asked - recorded
+    lines = [
+        f"Recorded {recorded} of {run.asked} windows of {recording.dataset} from"
+        f" {recording.model} (${run.cost:.4f})",
+        f"  recording  {run.path}",
+        f"  project    {run.projects_right / recorded:.0%} ({run.projects_right} of {recorded})"
+        " match the answer key",
+        f"  work type  {run.work_types_right / recorded:.0%} ({run.work_types_right} of"
+        f" {recorded}) match the answer key",
+    ]
+    if unrecorded:
+        lines.append(
+            f"  {unrecorded} {plural('window', unrecorded)} got no valid label and"
+            " stay on the answer key"
+        )
+    return lines
 
 
 def cmd_snapshot(args: argparse.Namespace) -> int:
@@ -141,6 +195,7 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
 
 DEV_HANDLERS: Mapping[str, Callable[[argparse.Namespace], int]] = {
     "build-db": cmd_build_db,
+    "record-replies": cmd_record_replies,
     "snapshot": cmd_snapshot,
     "eval": cmd_eval,
 }

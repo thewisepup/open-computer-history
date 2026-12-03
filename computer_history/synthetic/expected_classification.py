@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -18,6 +18,7 @@ from computer_history.store import (
 from computer_history.synthetic.afk import ReportedAfk
 from computer_history.synthetic.answer_key import spelled, window_answer
 from computer_history.synthetic.captures import Capture
+from computer_history.synthetic.recordings import RecordedLabel
 from computer_history.synthetic.runs import RunReason, scheduled_runs, work_types
 from computer_history.synthetic.timeline import Timeline, observed_periods
 from computer_history.text import match_key
@@ -71,6 +72,7 @@ class Classification:
     runs: tuple[ExpectedRun, ...]
     outcomes: tuple[OutcomeSpan, ...]
     blocks: tuple[ExpectedBlock, ...]
+    replayed: int
     answered_from_key: int
 
 
@@ -78,22 +80,32 @@ def expected_classification(
     timeline: Timeline,
     afk: Sequence[ReportedAfk],
     records: Sequence[Capture],
+    recorded: Mapping[datetime, RecordedLabel],
+    *,
+    replayed: int,
     answered_from_key: int,
 ) -> Classification:
-    """Each window decided from what the sources report and labelled as the answer key does,
-    the blocks those labels make, and the runs the faults call for."""
-    projects = {s.project for s in timeline.stretches if s.project is not None}
+    """Each window decided from what the sources report and labelled as its recorded reply says,
+    else as the answer key does, the blocks those labels make, and the runs the faults call
+    for."""
+    projects = {match_key(s.project) for s in timeline.stretches if s.project is not None}
+    projects.update(match_key(r.project) for r in recorded.values() if r.project is not None)
     if len(projects) > MAX_PROPOSALS_PER_RUN:
         raise ValueError(
-            f"the timeline names {len(projects)} projects, and the manifest cannot tell which"
-            f" ones a run's cap of {MAX_PROPOSALS_PER_RUN} proposals refuses"
+            f"the timeline and recording name {len(projects)} projects, and the manifest cannot"
+            f" tell which ones a run's cap of {MAX_PROPOSALS_PER_RUN} proposals refuses"
         )
     reported = _Reported(timeline, afk, records)
+    offered = {work_type.name for work_type in work_types(timeline)}
     decided: list[tuple[datetime, WindowOutcome, ExpectedLabel | None]] = []
     for start in _window_starts(timeline, afk):
         outcome = reported.outcome(start)
         if outcome is not None:
             decided.append((start, outcome, None))
+            continue
+        reply = recorded.get(start)
+        if reply is not None:
+            decided.append((start, WindowOutcome.LABELLED, _replayed(reply, offered)))
             continue
         answer = window_answer(timeline.stretches, start)
         project = None
@@ -108,7 +120,21 @@ def expected_classification(
         runs=tuple(ExpectedRun(r.at, r.reason, r.capped) for r in scheduled_runs(timeline)),
         outcomes=tuple(_outcome_spans(decided)),
         blocks=tuple(_blocks(decided)),
+        replayed=replayed,
         answered_from_key=answered_from_key,
+    )
+
+
+def _replayed(reply: RecordedLabel, offered: set[str]) -> ExpectedLabel:
+    """A recorded label as the store keeps it: Unassigned under the confidence floor, and no work
+    type when it names one the user never added."""
+    project = reply.project if reply.confidence >= MIN_CONFIDENCE else None
+    return ExpectedLabel(
+        None if project is None else match_key(project),
+        reply.work_type if reply.work_type in offered else None,
+        reply.confidence,
+        reply.summary,
+        reply.tags,
     )
 
 

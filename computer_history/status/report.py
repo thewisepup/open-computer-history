@@ -278,7 +278,7 @@ def _classification(
         error,
         settings.problems,
         active,
-        work_type_nudge(conn, active, now=now),
+        work_type_nudge(conn, now=now),
         frontier_state(conn, now, health, settings.horizon),
         streak,
         streak_error,

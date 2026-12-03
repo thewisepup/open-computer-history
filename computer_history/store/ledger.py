@@ -38,6 +38,20 @@ class RunStatus(Enum):
     CAPPED = "capped"
 
 
+class RunKind(Enum):
+    """What a run did: classify windows, or ask for work-type suggestions, the one kind of run
+    that sends no digest and so has no digest version."""
+
+    CLASSIFY = "classify"
+    SUGGEST = "suggest"
+
+
+_RUNS_OF_KIND = {
+    RunKind.CLASSIFY: "digest_version IS NOT NULL",
+    RunKind.SUGGEST: "digest_version IS NULL",
+}
+
+
 class CapLimit(Enum):
     """The spend cap limit a capped run stopped at, kept in its error column."""
 
@@ -109,10 +123,10 @@ def start_run(
     range_start: datetime,
     range_end: datetime,
     model: str,
-    digest_version: int,
+    digest_version: int | None,
     text_budget: int | None = None,
 ) -> int:
-    """Record a run as running and return its id."""
+    """Record a run as running and return its id; a suggestion run has no digest version."""
     cursor = conn.execute(
         "INSERT INTO classification_runs"
         " (started_at, range_start, range_end, model, digest_version, text_budget, status)"
@@ -179,10 +193,22 @@ def cost_per_sent_window(conn: sqlite3.Connection, since: datetime | None) -> fl
     by every run, or None when they sent none."""
     cost, sent = conn.execute(
         "SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(labelled_windows + failed_windows), 0)"
-        " FROM classification_runs WHERE ? IS NULL OR started_at >= ?",
+        f" FROM classification_runs WHERE {_RUNS_OF_KIND[RunKind.CLASSIFY]}"
+        " AND (? IS NULL OR started_at >= ?)",
         (None, None) if since is None else (utc_iso(since),) * 2,
     ).fetchone()
     return cost / sent if sent else None
+
+
+def cost_per_token(conn: sqlite3.Connection, since: datetime | None) -> float | None:
+    """The mean cost of a token sent or received by runs started at or after the instant, or by
+    every run, or None when they used none."""
+    cost, tokens = conn.execute(
+        "SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(input_tokens + output_tokens), 0)"
+        " FROM classification_runs WHERE ? IS NULL OR started_at >= ?",
+        (None, None) if since is None else (utc_iso(since),) * 2,
+    ).fetchone()
+    return cost / tokens if tokens else None
 
 
 def reopen_capped_windows(conn: sqlite3.Connection) -> int:
@@ -210,15 +236,6 @@ def decided_window_starts(
         (utc_iso(start), utc_iso(end), WindowOutcome.FAILED.value, MAX_WINDOW_ATTEMPTS),
     )
     return {to_utc(row[0]) for row in rows}
-
-
-def labelled_time_since(conn: sqlite3.Connection, since: datetime) -> timedelta:
-    """How much time the labelled classification windows starting at or after since cover."""
-    [count] = conn.execute(
-        "SELECT COUNT(*) FROM classification_windows WHERE outcome = ? AND window_start >= ?",
-        (WindowOutcome.LABELLED.value, utc_iso(since)),
-    ).fetchone()
-    return CLASSIFICATION_WINDOW * count
 
 
 def insert_windows(
@@ -416,6 +433,10 @@ class RunRecord:
     error: str | None
     totals: RunTotals
 
+    @property
+    def kind(self) -> RunKind:
+        return RunKind.CLASSIFY if self.digest_version is not None else RunKind.SUGGEST
+
 
 _RUN_COLUMNS = (
     "id, started_at, finished_at, range_start, range_end, model, digest_version, status, error,"
@@ -430,10 +451,14 @@ def run_record(conn: sqlite3.Connection, run_id: int) -> RunRecord | None:
     return None if row is None else _run_record(*row)
 
 
-def recent_runs(conn: sqlite3.Connection, limit: int) -> list[RunRecord]:
-    """The most recent runs, newest first."""
+def recent_runs(
+    conn: sqlite3.Connection, limit: int, kind: RunKind | None = None
+) -> list[RunRecord]:
+    """The most recent runs, of the kind when one is given, newest first."""
+    where = "" if kind is None else f"WHERE {_RUNS_OF_KIND[kind]}"
     rows = conn.execute(
-        f"SELECT {_RUN_COLUMNS} FROM classification_runs ORDER BY id DESC LIMIT ?", (limit,)
+        f"SELECT {_RUN_COLUMNS} FROM classification_runs {where} ORDER BY id DESC LIMIT ?",
+        (limit,),
     )
     return [_run_record(*row) for row in rows]
 

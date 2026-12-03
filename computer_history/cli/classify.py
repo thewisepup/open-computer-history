@@ -156,12 +156,18 @@ def report_lines(report: RunReport | None) -> list[str]:
         f"  {report.blocks} {formatting.plural('block', report.blocks)} rebuilt",
         *_capped_lines(report),
     ]
-    if report.proposed or report.proposals_refused:
-        lines.append(
-            f"  {report.proposed} {formatting.plural('project', report.proposed)} proposed,"
-            f" {report.proposals_refused} {formatting.plural('proposal', report.proposals_refused)}"
-            " refused (their windows left Unassigned)"
+    proposals: list[str] = []
+    if report.proposed:
+        proposals.append(
+            f"{report.proposed} {formatting.plural('project', report.proposed)} proposed"
         )
+    if report.proposals_refused:
+        refused = report.proposals_refused
+        proposals.append(
+            f"{refused} {formatting.plural('proposal', refused)} refused, left Unassigned"
+        )
+    if proposals:
+        lines.append(f"  {', '.join(proposals)}")
     return lines
 
 

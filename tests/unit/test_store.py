@@ -268,6 +268,32 @@ def test_the_classification_migration_keeps_projects_work_types_blocks_and_tags(
         conn.close()
 
 
+MODEL_DESCRIPTIONS = next(m.version for m in load_migrations() if "model_written" in m.name)
+
+
+@pytest.mark.schema_rule
+def test_descriptions_are_model_written_unless_a_writer_says_otherwise(db_path: Path) -> None:
+    raw = raw_connection(db_path)
+    migrate(raw, load_migrations()[: MODEL_DESCRIPTIONS - 1])
+    raw.execute(
+        "INSERT INTO projects (name, match_key, description, status, created_at)"
+        " VALUES ('Wedding', 'wedding', 'the invitations', 'proposed', 'now')"
+    )
+    raw.close()
+
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO projects (name, match_key, description, status, created_at)"
+            " VALUES ('Garden', 'garden', 'the beds', 'confirmed', 'now')"
+        )
+        assert [
+            tuple(row) for row in conn.execute("SELECT name, description_by_model FROM projects")
+        ] == [("Wedding", 1), ("Garden", 1)]
+    finally:
+        conn.close()
+
+
 @pytest.mark.schema_rule
 def test_a_project_match_key_is_unique(conn: sqlite3.Connection) -> None:
     insert = "INSERT INTO projects (name, match_key, status, created_at) VALUES (?, ?, ?, ?)"

@@ -147,7 +147,7 @@ def report_lines(report: RunReport | None) -> list[str]:
             *_capped_lines(report),
         ]
     windows = report.windows.total()
-    return [
+    lines = [
         f"Classified {windows} {formatting.plural('window', windows)} from {span}"
         f" (run {report.run_id}): {_counts(report.windows)}",
         f"  {report.calls} model {formatting.plural('call', report.calls)},"
@@ -156,6 +156,13 @@ def report_lines(report: RunReport | None) -> list[str]:
         f"  {report.blocks} {formatting.plural('block', report.blocks)} rebuilt",
         *_capped_lines(report),
     ]
+    if report.proposed or report.proposals_refused:
+        lines.append(
+            f"  {report.proposed} {formatting.plural('project', report.proposed)} proposed,"
+            f" {report.proposals_refused} {formatting.plural('proposal', report.proposals_refused)}"
+            " refused (their windows left Unassigned)"
+        )
+    return lines
 
 
 def _capped_lines(report: RunReport) -> list[str]:

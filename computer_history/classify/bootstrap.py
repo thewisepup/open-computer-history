@@ -11,8 +11,10 @@ from computer_history.classify.spend import (
     Reserve,
     Spend,
     SpendCap,
+    call_estimate,
     capped_until,
     fresh_reserve,
+    limit_reached,
     period_start,
     relabel_cap,
     spend,
@@ -46,10 +48,12 @@ class BootstrapEstimate:
 @dataclass(frozen=True)
 class BootstrapProgress:
     """How many of the bootstrap re-label's local days are done, both None while it waits for its
-    first run."""
+    first run, and whether the spend cap leaves it nothing past the reserve for fresh windows,
+    so it cannot move."""
 
     days_done: int | None
     days_total: int | None
+    starved: bool
 
 
 def offer_bootstrap(
@@ -114,15 +118,20 @@ def days_at_cap(
     return days
 
 
-def bootstrap_progress(conn: sqlite3.Connection) -> BootstrapProgress | None:
-    """The bootstrap re-label's progress, or None when none is queued or it is finished."""
+def bootstrap_progress(
+    conn: sqlite3.Connection, cap: SpendCap, now: datetime
+) -> BootstrapProgress | None:
+    """The bootstrap re-label's progress, or None when none is queued or it is finished; starved
+    when a one-window call would cross its limits even on a day and month with nothing spent."""
     bootstrap = bootstrap_relabel(conn)
     if bootstrap is None or bootstrap.finished_at is not None:
         return None
+    limits = relabel_cap(cap, fresh_reserve(conn, now), now)
+    starved = limit_reached(limits, Spend(0.0, 0.0), call_estimate(conn, 1, now)) is not None
     start, end, done_from = bootstrap.range_start, bootstrap.range_end, bootstrap.done_from
     if start is None or end is None or done_from is None:
-        return BootstrapProgress(None, None)
+        return BootstrapProgress(None, None, starved)
     last = end.astimezone().date()
     total = (last - start.astimezone().date()).days + 1
     done = 0 if done_from >= end else (last - done_from.astimezone().date()).days + 1
-    return BootstrapProgress(done, total)
+    return BootstrapProgress(done, total, starved)

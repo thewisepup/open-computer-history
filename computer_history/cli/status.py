@@ -263,8 +263,12 @@ def _frontier_lines(frontier: FrontierState, now: datetime) -> list[str]:
 
 def _bootstrap(progress: BootstrapProgress) -> str:
     if progress.days_done is None or progress.days_total is None:
-        return "re-label queued, starts at the next run"
-    return f"{progress.days_done} of {progress.days_total} days done"
+        where = "re-label queued, starts at the next run"
+    else:
+        where = f"{progress.days_done} of {progress.days_total} days done"
+    if progress.starved:
+        return f"{where}; paused: the spend cap leaves nothing past the fresh-window reserve"
+    return where
 
 
 def _classified(frontier: FrontierState) -> str:

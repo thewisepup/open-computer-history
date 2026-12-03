@@ -6,6 +6,7 @@ from datetime import date, datetime, time, timedelta
 
 from computer_history.classify.prompt import MAX_BATCH_WINDOWS
 from computer_history.store import (
+    CLASSIFICATION_WINDOW,
     CapLimit,
     SentWindowMeans,
     capped_runs_since,
@@ -16,6 +17,7 @@ from computer_history.store import (
 )
 
 ESTIMATE_LOOKBACK = timedelta(days=7)
+FRESH_DAY_FLOOR = timedelta(hours=8)
 UNMEASURED_COST_PER_WINDOW_USD = 0.01
 UNMEASURED_COST_PER_TOKEN_USD = 0.000003
 
@@ -73,12 +75,13 @@ def call_estimate(conn: sqlite3.Connection, windows: int, now: datetime) -> floa
 
 def fresh_reserve(conn: sqlite3.Connection, now: datetime) -> Reserve:
     """The reserve from the windows of the last week sent to the model, per day since the
-    earliest of them (a day at least), at the mean cost per window."""
+    earliest of them (a day at least) but never fewer than 8 hours of windows, at the mean cost
+    per window."""
     sent = sent_windows_since(conn, now - ESTIMATE_LOOKBACK)
     days = 1.0 if sent.earliest is None else max(1.0, (now - sent.earliest) / timedelta(days=1))
+    per_day = max(sent.count / days, FRESH_DAY_FLOOR / CLASSIFICATION_WINDOW)
     return Reserve(
-        sent.count / days * call_estimate(conn, 1, now),
-        call_estimate(conn, MAX_BATCH_WINDOWS, now),
+        per_day * call_estimate(conn, 1, now), call_estimate(conn, MAX_BATCH_WINDOWS, now)
     )
 
 

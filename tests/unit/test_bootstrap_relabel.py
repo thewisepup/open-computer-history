@@ -41,7 +41,9 @@ CAP = SpendCap(daily_usd=2.0, monthly_usd=20.0)
 QUEUED = "Queued: it starts at the next classification run."
 NOT_QUEUED = "Not queued: the next work-types add offers it again (--yes queues it without asking)."
 NO_RESERVE = Reserve(0.0, 0.0)
-PER_WINDOW = 0.125
+PER_WINDOW = 1 / 256
+WORKDAY = 96
+STARVED = "paused: the spend cap leaves nothing past the fresh-window reserve"
 PAUSED = "  bootstrap re-label paused: the rest of the spend cap is kept for new windows"
 ASKED = "Queue it? [y/N] "
 
@@ -167,7 +169,7 @@ def outcomes_from(
 
 
 class PricedPerWindow(LabellingModel):
-    """Labels every window as coding at $0.125 a window, so the mean cost per window never
+    """Labels every window as coding at $1/256 a window, so the mean cost per window never
     moves."""
 
     def __init__(self) -> None:
@@ -193,12 +195,12 @@ def work_types_of(conn: sqlite3.Connection, history: History) -> dict[float, str
 
 @pytest.fixture
 def pricey_history(conn: sqlite3.Connection) -> None:
-    """50 labelled windows, at $0.05, 3,300 input and 300 output tokens a window sent."""
+    """1,000 labelled windows, at $0.0025, 3,300 input and 300 output tokens a window sent."""
     seed_labels(
         conn,
-        history_windows(50),
+        history_windows(1000),
         sent=10,
-        cost=0.5,
+        cost=0.025,
         input_tokens=33_000,
         output_tokens=3_000,
         started_at=NOW - timedelta(days=2),
@@ -206,15 +208,15 @@ def pricey_history(conn: sqlite3.Connection) -> None:
 
 
 PRICEY_ESTIMATE = (
-    "Bootstrap re-label of all history: 50 windows, 165,000 input and 15,000 output tokens,"
-    " about $2.50, 2 days at the spend cap."
+    "Bootstrap re-label of all history: 1,000 windows, 3,300,000 input and 300,000 output"
+    " tokens, about $2.50, 2 days at the spend cap."
 )
 
 
 def test_the_first_add_prints_the_estimate_and_queues_and_later_adds_queue_nothing(
     add: Run, conn: sqlite3.Connection, answers: Callable[[Answer], list[str]]
 ) -> None:
-    seed_labels(conn, history_windows(10), sent=10, cost=0.5, started_at=NOW - timedelta(days=2))
+    seed_labels(conn, history_windows(10), sent=10, cost=0.1, started_at=NOW - timedelta(days=2))
     prompts = answers("n")
 
     code, out, err = add("--type", "coding", "--definition", "writing code")
@@ -223,7 +225,7 @@ def test_the_first_add_prints_the_estimate_and_queues_and_later_adds_queue_nothi
     assert out[1:] == [
         "Added 1 work type: coding",
         "Bootstrap re-label of all history: 10 windows, 0 input and 0 output tokens, about"
-        " $0.50, 1 day at the spend cap.",
+        " $0.10, 1 day at the spend cap.",
         QUEUED,
     ]
     assert prompts == []
@@ -374,23 +376,39 @@ def test_add_logs_a_problem_in_the_classifier_config(
     assert "classifier.daily_cap_usd must be a number from 0 to 100, using 2" in err
 
 
-def test_the_reserve_keeps_a_day_of_last_weeks_fresh_windows_and_a_full_call(
-    local_zone: Callable[[str], None], conn: sqlite3.Connection
+@pytest.mark.parametrize(
+    ("windows", "since", "per_day"),
+    [
+        (0, timedelta(days=7), WORKDAY),
+        (28, timedelta(days=7), WORKDAY),
+        (200, timedelta(days=1), 200),
+    ],
+    ids=["none-last-week", "under-a-workday", "over-a-workday"],
+)
+def test_the_reserve_keeps_a_day_of_fresh_windows_at_least_a_workday_and_a_full_call(
+    local_zone: Callable[[str], None],
+    conn: sqlite3.Connection,
+    windows: int,
+    since: timedelta,
+    per_day: int,
 ) -> None:
     local_zone(ZONE)
-    first = NOW - timedelta(days=7)
+    first = NOW - since if windows else NOW - timedelta(days=30)
     seed_labels(
         conn,
-        [first + CLASSIFICATION_WINDOW * i for i in range(28)],
-        sent=28,
-        cost=28 * PER_WINDOW,
+        [first + CLASSIFICATION_WINDOW * i for i in range(max(windows, 1))],
+        sent=8,
+        cost=8 * PER_WINDOW,
         started_at=NOW - timedelta(days=1),
     )
 
     reserve = fresh_reserve(conn, NOW)
 
-    assert reserve == Reserve(4 * PER_WINDOW, 6 * PER_WINDOW)
-    assert relabel_cap(CAP, reserve, NOW) == SpendCap(2.0 - 0.5 - 0.75, 20.0 - 0.5 * 13 - 0.75)
+    fresh = per_day * PER_WINDOW
+    assert reserve == Reserve(fresh, 6 * PER_WINDOW)
+    assert relabel_cap(CAP, reserve, NOW) == SpendCap(
+        2.0 - fresh - 6 * PER_WINDOW, 20.0 - fresh * 13 - 6 * PER_WINDOW
+    )
 
 
 def test_the_next_run_labels_fresh_windows_first_then_all_history_newest_day_first(
@@ -451,62 +469,79 @@ def test_the_next_run_labels_fresh_windows_first_then_all_history_newest_day_fir
     assert model.requests == []
 
 
-def test_the_bootstrap_pauses_short_of_the_cap_so_the_next_runs_fresh_windows_are_labelled(
+def test_with_no_windows_last_week_the_reserve_still_keeps_a_workday_for_a_full_next_hour(
     add: Run,
     classify: Run,
     bootstrap_line: Callable[[], list[str]],
     at_now: PinNow,
     conn: sqlite3.Connection,
+    db_path: Path,
 ) -> None:
+    (db_path.parent / "agent-config.json").write_text('{"classifier": {"daily_cap_usd": 0.5}}')
     history = History(conn, NOW - timedelta(days=20))
-    history.active(0, 60)
-    old = [history.at(minute) for minute in range(0, 60, 5)]
+    history.active(0, 130 * 5)
+    old = [history.at(5 * i) for i in range(130)]
     seed_labels(conn, old, sent=6, cost=6 * PER_WINDOW, started_at=NOW - timedelta(days=2))
     history.settle(EDGE + 5)
-    assert add("--type", "coding", "--definition", "writing code")[0] == 0
+    assert add("--type", "coding", "--definition", "writing code", "--yes")[0] == 0
     model = PricedPerWindow()
 
     code, out, err = classify(model)
 
     assert code == 0, err
     assert [batch_windows(request) for request in model.requests] == [
-        [history.key(minute) for minute in range(0, 30, 5)]
+        [history.key(5 * i) for i in range(batch * 6, batch * 6 + 6)] for batch in range(4)
     ]
     assert PAUSED in out
     assert not any("capped" in line for line in out)
-    assert work_types_of(conn, history) == {
-        **{float(m): "coding" for m in range(0, 30, 5)},
-        **{float(m): None for m in range(30, 60, 5)},
-    }
     assert bootstrap_line() == ["  bootstrap     20 of 21 days done"]
 
     at_now(NOW + timedelta(hours=1))
-    history.active(EDGE + 60, EDGE + 70)
-    history.settle(EDGE + 70)
+    history.active(EDGE + 60, EDGE + 120)
+    history.settle(EDGE + 120)
     model = PricedPerWindow()
 
     code, out, err = classify(model)
 
     assert code == 0, err
     assert [batch_windows(request) for request in model.requests] == [
-        [history.key(EDGE + 60), history.key(EDGE + 65)]
+        [history.key(EDGE + m) for m in range(60, 90, 5)],
+        [history.key(EDGE + m) for m in range(90, 120, 5)],
     ]
-    assert outcomes_from(conn, history, EDGE + 60, EDGE + 70) == [WindowOutcome.LABELLED] * 2
+    assert outcomes_from(conn, history, EDGE + 60, EDGE + 120) == [WindowOutcome.LABELLED] * 12
     assert PAUSED in out
     assert not any("capped" in line for line in out)
 
-    at_now(NOW + timedelta(days=1))
-    history.settle(EDGE + DAY + 5)
+
+def test_status_says_the_bootstrap_is_paused_when_the_cap_leaves_nothing_past_the_reserve(
+    add: Run,
+    classify: Run,
+    bootstrap_line: Callable[[], list[str]],
+    conn: sqlite3.Connection,
+    db_path: Path,
+) -> None:
+    (db_path.parent / "agent-config.json").write_text('{"classifier": {"daily_cap_usd": 0.3}}')
+    history = History(conn, NOW - timedelta(days=20))
+    history.active(0, 10)
+    seed_labels(
+        conn,
+        [history.at(0), history.at(5)],
+        sent=6,
+        cost=6 * PER_WINDOW,
+        started_at=NOW - timedelta(days=2),
+    )
+    history.settle(EDGE + 5)
+    assert add("--type", "coding", "--definition", "writing code")[0] == 0
+    assert bootstrap_line() == [
+        f"  bootstrap     re-label queued, starts at the next run; {STARVED}"
+    ]
     model = PricedPerWindow()
 
     code, _, err = classify(model)
 
     assert code == 0, err
-    assert [batch_windows(request) for request in model.requests] == [
-        [history.key(minute) for minute in range(30, 60, 5)]
-    ]
-    assert set(work_types_of(conn, history).values()) == {"coding"}
-    assert bootstrap_line() == []
+    assert model.requests == []
+    assert bootstrap_line() == [f"  bootstrap     20 of 21 days done; {STARVED}"]
 
 
 def test_a_relabelled_windows_hint_ignores_windows_still_waiting_for_their_relabel(

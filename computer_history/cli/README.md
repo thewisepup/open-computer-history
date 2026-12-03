@@ -1039,18 +1039,20 @@ second with the typed answer shown:
 $ computer-history work-types add --type coding --definition "writing code" --yes
 Profile dev (branch 294-bootstrap-relabel at 1a2b3c4), database .../ComputerHistory-dev/history.db
 Added 1 work type: coding
-Bootstrap re-label of all history: 50 windows, 165,000 input and 15,000 output tokens, about $2.50, 2 days at the spend cap.
+Bootstrap re-label of all history: 1,000 windows, 3,300,000 input and 300,000 output tokens, about $2.50, 2 days at the spend cap.
 Queued: it starts at the next classification run.
 $ computer-history work-types add --type coding --definition "writing code"
 Profile dev (branch 294-bootstrap-relabel at 1a2b3c4), database .../ComputerHistory-dev/history.db
 Added 1 work type: coding
-Bootstrap re-label of all history: 50 windows, 165,000 input and 15,000 output tokens, about $2.50, 2 days at the spend cap.
+Bootstrap re-label of all history: 1,000 windows, 3,300,000 input and 300,000 output tokens, about $2.50, 2 days at the spend cap.
 Queue it? [y/N] n
 Not queued: the next work-types add offers it again (--yes queues it without asking).
 ```
 
 While it runs, `classify --once` counts the windows it labelled again and
-`status` shows `bootstrap     20 of 21 days done`.
+`status` shows `bootstrap     20 of 21 days done`, adding `; paused: the
+spend cap leaves nothing past the fresh-window reserve` when the cap is too
+small for it to move.
 
 ## work-types suggest — candidates from your activity
 

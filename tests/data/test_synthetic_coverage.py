@@ -30,7 +30,8 @@ from computer_history.synthetic.build import render_sources
 from computer_history.synthetic.manifest import true_answers
 
 TABLE_EXEMPTIONS: Mapping[str, str] = {
-    "projects": "classification (M5) proposes projects; nothing fills it until M5 defines them",
+    "projects": "classify --once writes proposed projects, and the synthetic datasets run no"
+    " classification until synthetic coverage for classification (#296)",
     "work_types": "only work-types add fills it (insert_work_types, checked against"
     " work_type_names), and the synthetic datasets add no work types until synthetic coverage"
     " for classification (#296)",

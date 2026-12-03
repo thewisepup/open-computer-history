@@ -109,6 +109,7 @@ from computer_history.store.progress import Progress, ProgressUpdate, get_progre
 from computer_history.store.projects import (
     ListedProject,
     ProjectStatus,
+    ProposedProject,
     add_proposed_project,
     listed_projects,
     project_for_name,
@@ -189,6 +190,7 @@ __all__ = [
     "ProgressUpdate",
     "ProjectStatus",
     "Projector",
+    "ProposedProject",
     "Purpose",
     "RebuildAborted",
     "RebuildDatabaseError",

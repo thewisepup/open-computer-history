@@ -12,7 +12,7 @@ from computer_history.classify.audit import stored_prompt
 from computer_history.classify.client import MODEL, ModelCallFailed, ModelClient, Usage
 from computer_history.classify.digest import DIGEST_VERSION, window_key
 from computer_history.classify.labels import InvalidReply, parse_labels
-from computer_history.classify.prompt import build_request
+from computer_history.classify.prompt import build_request, project_choices
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN, Attribution, attribute
 from computer_history.classify.windows import (
     WindowActivity,
@@ -160,10 +160,10 @@ def _label_batch(
     batch: Sequence[WindowActivity],
     now: datetime,
 ) -> list[DecidedWindow]:
-    listed, types = listed_projects(conn), active_work_types(conn)
-    projects = {p.name: p.id for p in listed}
+    choices, types = project_choices(listed_projects(conn)), active_work_types(conn)
+    projects = {choice: p.id for choice, p in choices.items()}
     work_types = {w.name: w.id for w in types}
-    request = build_request(batch, listed, types)
+    request = build_request(batch, choices, types)
     if report.run_id is None:
         raise RuntimeError("a model call outside a run")
     audit = _CallAudit(conn, report.run_id, batch, stored_prompt(request), now)

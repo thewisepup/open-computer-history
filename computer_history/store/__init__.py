@@ -7,7 +7,9 @@ rebuild_signals      -> signals re-projected from stored observations, and their
                         signals_between, the signals over a span
 status, screenshots  -> read queries
 projects, work_types -> the projects and work types a window may be labelled with;
-                        add_work_types, the user's new work types in one transaction
+                        a name resolved to its project through merges, the model's
+                        proposed projects; add_work_types, the user's new work types in
+                        one transaction
 ledger               -> the classified frontier (one row per decided classification window,
                         its window label) and classification_runs, written and read back
 calls                -> the call audit: each model call's prompt, reply, errors and cost,
@@ -100,7 +102,13 @@ from computer_history.store.paths import (
     swap_directory,
 )
 from computer_history.store.progress import Progress, ProgressUpdate, get_progress
-from computer_history.store.projects import ListedProject, ProjectStatus, listed_projects
+from computer_history.store.projects import (
+    ListedProject,
+    ProjectStatus,
+    add_proposed_project,
+    listed_projects,
+    project_for_name,
+)
 from computer_history.store.screenshots import (
     SCREENSHOT_STATUS_INDEX,
     first_screenshot_at,
@@ -195,6 +203,7 @@ __all__ = [
     "WindowOutcome",
     "WindowRecord",
     "active_work_types",
+    "add_proposed_project",
     "add_work_types",
     "backup_database",
     "blocks_between",
@@ -223,6 +232,7 @@ __all__ = [
     "newest_screenshot",
     "open_store",
     "payload_values",
+    "project_for_name",
     "projection_version",
     "prune_calls",
     "rebuild_signals",

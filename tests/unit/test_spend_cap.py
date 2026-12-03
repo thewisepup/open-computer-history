@@ -22,6 +22,7 @@ from computer_history.classify import (
     SpendCap,
     read_settings,
 )
+from computer_history.classify.run import BATCH_ATTEMPTS
 from computer_history.classify.spend import capped_until, period_start
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
@@ -226,10 +227,11 @@ def test_capped_windows_past_the_horizon_when_the_cap_resets_are_left_still_to_d
 def test_a_call_that_fails_without_reporting_its_cost_counts_its_estimate(
     classify: Classify, conn: sqlite3.Connection, morning: History
 ) -> None:
-    code, _, _ = classify(FakeModel(timed_out()))
+    code, _, _ = classify(FakeModel(*[timed_out() for _ in range(BATCH_ATTEMPTS + 1)]))
 
     assert code == 1
-    assert runs(conn) == [("failed", "ModelTimeout", pytest.approx(6 * 0.01))]
+    retries_then_first_split = BATCH_ATTEMPTS * 6 * 0.01 + 0.01
+    assert runs(conn) == [("failed", "ModelTimeout", pytest.approx(retries_then_first_split))]
 
 
 def test_a_bad_cap_in_the_config_falls_back_to_the_default_and_is_reported(

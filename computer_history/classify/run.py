@@ -255,12 +255,7 @@ def _classify_day(
             capped = [DecidedWindow(a.start, WindowOutcome.CAPPED) for a in batch]
             _record(conn, report, capped, now)
             continue
-        try:
-            _label_batch(conn, client, report, batch, now, text_budget)
-        except ModelCallFailed as exc:
-            if exc.usage is None:
-                report.cost += estimate
-            raise
+        _label_batch(conn, client, report, batch, now, text_budget)
 
 
 def _label_batch(
@@ -353,6 +348,7 @@ class _Asker:
         try:
             reply = self._client.complete(request)
         except ModelTimeout as exc:
+            self._count_unpriced(exc, len(windows))
             if not retry_left and not self._answered:
                 audit.write(None, exc.usage, type(exc).__name__, str(exc))
                 raise
@@ -368,6 +364,8 @@ class _Asker:
             return _Miss.TIMED_OUT
         except Exception as exc:
             failed = exc if isinstance(exc, ModelCallFailed) else None
+            if failed is not None:
+                self._count_unpriced(failed, len(windows))
             audit.write(
                 None,
                 None if failed is None else failed.usage,
@@ -403,6 +401,11 @@ class _Asker:
             self._decided(call_id, activity.start, key, parsed[key], projects, work_types)
             for activity, key in zip(windows, keys, strict=True)
         ]
+
+    def _count_unpriced(self, failed: ModelCallFailed, windows: int) -> None:
+        """Count a failed call that reported no cost at its estimate, so the spend cap sees it."""
+        if failed.usage is None:
+            self._report.cost += call_estimate(self._conn, windows, self._now)
 
     def _decided(
         self,

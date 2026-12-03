@@ -741,6 +741,20 @@ Profile dev (branch 282-classify-tracer at 1a2b3c4)
 Nothing to classify: every settled window from 2026-11-17 10:00 to 2026-11-17 10:25 is decided.
 ```
 
+A timed-out call or a malformed reply (not JSON, the wrong shape, cut off at the output cap) is
+asked again once, then one call per window. A window still without a valid label, or one bad
+label in a valid reply, is recorded `failed` and retried by the next runs until its third
+attempt; no guessed label is written. Any other failed call (rate limit, network, an error
+from OpenRouter) ends the run, leaving its windows for the next:
+
+```
+$ computer-history classify --once
+Profile dev (branch 285-retries-failed-windows at 1a2b3c4)
+Classified 2 windows from 2026-11-17 10:00 to 2026-11-17 10:10 (run 1): 1 labelled, 1 failed
+  4 model calls, 80000 input and 1200 output tokens, $0.0016
+  1 block rebuilt
+```
+
 Without an API key it refuses:
 
 ```

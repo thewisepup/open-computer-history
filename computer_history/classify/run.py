@@ -4,13 +4,19 @@ import logging
 import sqlite3
 import time
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from computer_history.classify.client import MODEL, ModelCallFailed, ModelClient, Usage
+from computer_history.classify.client import (
+    MODEL,
+    ModelCallFailed,
+    ModelClient,
+    ModelTimeout,
+    Usage,
+)
 from computer_history.classify.digest import DIGEST_VERSION, window_key
-from computer_history.classify.labels import InvalidReply, parse_labels
+from computer_history.classify.labels import InvalidReply, ParsedLabel, Rejection, parse_labels
 from computer_history.classify.prompt import build_request
 from computer_history.classify.windows import (
     WindowActivity,
@@ -23,7 +29,9 @@ from computer_history.logs import Fields, Outcome, fields
 from computer_history.sources import projection_state
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
+    ActiveWorkType,
     DecidedWindow,
+    ListedProject,
     RunStatus,
     RunTotals,
     WindowLabel,
@@ -36,6 +44,7 @@ from computer_history.store import (
 )
 
 MAX_BATCH_WINDOWS = 6
+BATCH_ATTEMPTS = 2
 MAX_BATCH_GAP = timedelta(minutes=30)
 
 log = logging.getLogger(__name__)
@@ -47,7 +56,8 @@ class SignalsOutdated(CommandFailed):
 
 
 class ClassifyFailed(CommandFailed):
-    """A model call brought back no reply, which ended the run."""
+    """A model call brought back no reply for a reason other than a timeout, which ended the
+    run."""
 
 
 @dataclass
@@ -152,14 +162,43 @@ def _label_batch(
     report: RunReport,
     batch: Sequence[WindowActivity],
 ) -> list[DecidedWindow]:
+    """The batch's windows decided by the model: a timed-out call or a malformed reply is asked
+    again once, then one call per window, and a window still without a valid label is failed."""
     listed, types = listed_projects(conn), active_work_types(conn)
+    for _ in range(BATCH_ATTEMPTS):
+        decided = _ask(client, report, batch, listed, types)
+        if decided is not None:
+            return decided
+    if len(batch) == 1:
+        return [DecidedWindow(batch[0].start, WindowOutcome.FAILED)]
+    split: list[DecidedWindow] = []
+    for activity in batch:
+        alone = _ask(client, report, [activity], listed, types)
+        split += alone or [DecidedWindow(activity.start, WindowOutcome.FAILED)]
+    return split
+
+
+def _ask(
+    client: ModelClient,
+    report: RunReport,
+    windows: Sequence[WindowActivity],
+    listed: Sequence[ListedProject],
+    types: Sequence[ActiveWorkType],
+) -> list[DecidedWindow] | None:
+    """The windows decided from one call, or None when it timed out or its reply was
+    malformed."""
     projects = {p.name: p.id for p in listed}
     work_types = {w.name: w.id for w in types}
-    request = build_request(batch, listed, types)
+    request = build_request(windows, listed, types)
     report.calls += 1
-    reply = client.complete(request)
+    try:
+        reply = client.complete(request)
+    except ModelTimeout as exc:
+        report.add_usage(exc.usage)
+        log.warning("model call timed out", extra=fields(windows=len(windows)))
+        return None
     report.add_usage(reply.usage)
-    keys = [window_key(activity.start) for activity in batch]
+    keys = [window_key(activity.start) for activity in windows]
     try:
         parsed = parse_labels(
             reply.text,
@@ -169,30 +208,42 @@ def _label_batch(
             work_types=list(work_types),
         )
     except InvalidReply as exc:
-        log.warning("reply rejected", extra=fields(error=exc.rejection.value, windows=len(batch)))
-        return [DecidedWindow(activity.start, WindowOutcome.FAILED) for activity in batch]
-    decided: list[DecidedWindow] = []
-    for activity, key in zip(batch, keys, strict=True):
-        label = parsed[key]
-        window_label = WindowLabel(
-            None if label.project is None else projects[label.project],
-            None if label.work_type is None else work_types[label.work_type],
-            label.confidence,
-            label.summary,
-            label.tags,
-        )
-        log.debug(
-            "window labelled",
-            extra=fields(
-                window_start=key,
-                model=MODEL,
-                confidence=label.confidence,
-                project_id=window_label.project_id,
-                work_type_id=window_label.work_type_id,
-            ),
-        )
-        decided.append(DecidedWindow(activity.start, WindowOutcome.LABELLED, window_label))
-    return decided
+        log.warning("reply rejected", extra=fields(error=exc.rejection.value, windows=len(windows)))
+        return None
+    return [
+        _decided(activity.start, key, parsed[key], projects, work_types)
+        for activity, key in zip(windows, keys, strict=True)
+    ]
+
+
+def _decided(
+    start: datetime,
+    key: str,
+    answer: ParsedLabel | Rejection,
+    projects: Mapping[str, int],
+    work_types: Mapping[str, int],
+) -> DecidedWindow:
+    if isinstance(answer, Rejection):
+        log.debug("window rejected", extra=fields(window_start=key, error=answer.value))
+        return DecidedWindow(start, WindowOutcome.FAILED)
+    label = WindowLabel(
+        None if answer.project is None else projects[answer.project],
+        None if answer.work_type is None else work_types[answer.work_type],
+        answer.confidence,
+        answer.summary,
+        answer.tags,
+    )
+    log.debug(
+        "window labelled",
+        extra=fields(
+            window_start=key,
+            model=MODEL,
+            confidence=answer.confidence,
+            project_id=label.project_id,
+            work_type_id=label.work_type_id,
+        ),
+    )
+    return DecidedWindow(start, WindowOutcome.LABELLED, label)
 
 
 def _record(

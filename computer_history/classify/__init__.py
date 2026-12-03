@@ -2,17 +2,20 @@
 the day's blocks read back.
 
     run.py       classify_once: refuse while signals are behind the projection version,
-      |          then per local day, the windows without a ledger row: decided without a
-      |          call (afk, empty, unobserved) or labelled in batches of up to six, each
-      |          batch's ledger rows and rebuilt blocks written in one transaction
+      |          then per local day, the windows without a ledger row or failed with
+      |          attempts left: decided without a call (afk, empty, unobserved) or labelled
+      |          in batches of up to six, each batch's ledger rows and rebuilt blocks written
+      |          in one transaction; a timed-out call or malformed reply is asked again once,
+      |          then one call per window, and a window still unlabelled is failed
       +-- windows.py  the settled span on the 5-minute grid (ActivityWatch's settled-until,
       |               the 14-day horizon), the windows still to do, and what each holds:
       |               attended, AFK and unobserved time, apps ranked by attended time
       +-- digest.py   one window as text: its coverage header and apps with titles and domains
       +-- prompt.py   one call's request: the rules, the project and work-type lists, the digests
       +-- labels.py   the reply's strict schema, and its validation into window labels:
-      |               rejected whole when a window is missing, repeated or unknown, or a
-      |               project is not listed
+      |               malformed when cut off, not JSON, the wrong shape or naming a window
+      |               outside the batch; otherwise a window missing, repeated or breaking
+      |               the rules fails alone, and an unknown work type becomes none
       +-- client.py   ModelClient (the Protocol): a request (messages, a strict JSON
       |               schema, an output-token cap) -> the reply's text with the tokens
       |               and cost OpenRouter reported (also carried by a failed call that

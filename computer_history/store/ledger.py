@@ -13,6 +13,7 @@ from enum import Enum
 from computer_history.store.timefmt import to_utc, utc_iso
 
 CLASSIFICATION_WINDOW = timedelta(minutes=5)
+MAX_WINDOW_ATTEMPTS = 3
 
 
 class WindowOutcome(Enum):
@@ -68,6 +69,17 @@ _INSERT_WINDOW = """
 INSERT INTO classification_windows
   (window_start, run_id, outcome, attempts, project_id, work_type_id, confidence, summary, tags)
 VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)
+ON CONFLICT (window_start) DO UPDATE SET
+  run_id = excluded.run_id,
+  outcome = excluded.outcome,
+  missing_sources = excluded.missing_sources,
+  attempts = classification_windows.attempts + 1,
+  project_id = excluded.project_id,
+  work_type_id = excluded.work_type_id,
+  confidence = excluded.confidence,
+  summary = excluded.summary,
+  tags = excluded.tags
+WHERE classification_windows.outcome = 'failed'
 """
 
 
@@ -129,16 +141,20 @@ def finish_run(
 def decided_window_starts(
     conn: sqlite3.Connection, start: datetime, end: datetime
 ) -> set[datetime]:
-    """The starts of the classification windows in the span that already have a ledger row."""
+    """The starts of the classification windows in the span whose ledger row needs no more work:
+    every row but a failed one with attempts left."""
     rows = conn.execute(
         "SELECT window_start FROM classification_windows"
-        " WHERE window_start >= ? AND window_start < ?",
-        (utc_iso(start), utc_iso(end)),
+        " WHERE window_start >= ? AND window_start < ?"
+        " AND NOT (outcome = ? AND attempts < ?)",
+        (utc_iso(start), utc_iso(end), WindowOutcome.FAILED.value, MAX_WINDOW_ATTEMPTS),
     )
     return {to_utc(row[0]) for row in rows}
 
 
 def insert_windows(conn: sqlite3.Connection, run_id: int, windows: Iterable[DecidedWindow]) -> None:
+    """Write each window's ledger row, a failed window's row taking its new outcome and one
+    more attempt; any other row already there is kept."""
     conn.executemany(
         _INSERT_WINDOW,
         (

@@ -267,7 +267,7 @@ The model's validated answer for one classification window: project, work type, 
 _Avoid_: Prediction, result, classification
 
 **Classified frontier**:
-How far classification has got, kept as a ledger with one row per classification window: its outcome (labelled, AFK, empty, unobserved, failed or capped), the sources missing when it was decided, and its window label. A window with no row is still to do; redoing time means deleting its rows.
+How far classification has got, kept as a ledger with one row per classification window: its outcome (labelled, AFK, empty, unobserved, failed or capped), the sources missing when it was decided, and its window label. A window with no row is still to do, and so is a failed one until its third attempt; redoing time means deleting its rows.
 _Avoid_: Watermark, cursor, progress (that word is ingest's)
 
 **Startup gate**:

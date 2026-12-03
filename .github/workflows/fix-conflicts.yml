@@ -127,6 +127,7 @@ jobs:
       - name: Lay out both sides
         if: steps.merge.outputs.conflicts != ''
         run: |
+          git ls-files -z --deduplicate > "$RUNNER_TEMP/tracked"
           ctx=.conflict-context
           mkdir -p "$ctx"
           echo "/$ctx/" >> .git/info/exclude
@@ -186,8 +187,10 @@ jobs:
              side whole is right only when the other side's change is already included or was
              deliberately removed.
           2. Fix anything else the merge broke, such as callers of a renamed function. You
-             can't run anything, so read the code. A later step runs \`ruff format\`,
-             \`ruff check\` and \`tests/unit\`, and commits and pushes only if they pass.
+             can't run anything, so read the code. Only edits to files the repository already
+             has are kept: don't create new files (other than \`.conflict-report.md\`). A
+             later step runs \`ruff format\`, \`ruff check\` and \`tests/unit\`, and commits
+             and pushes only if they pass.
 
           Stop without resolving when a conflict is a real disagreement about behaviour (both
           sides changed the same logic in different directions), or a conflicted file is under
@@ -222,13 +225,23 @@ jobs:
           before="$RUNNER_TEMP/before"
           work="$RUNNER_TEMP/work"
           mkdir -p "$work/files"
-          # Claude may not edit .claude/, so anything there came from the action.
+          while IFS= read -r -d '' f; do
+            case "$f" in .claude/*) continue ;; esac
+            if [ -f "$f" ] && [ ! -L "$f" ] && ! cmp -s "$f" "$before/$f"; then
+              echo "$f"
+              mkdir -p "$work/files/$(dirname "$f")"
+              cp "$f" "$work/files/$f"
+            fi
+          done < "$RUNNER_TEMP/tracked"
+          if [ -f .conflict-report.md ] && [ ! -L .conflict-report.md ]; then cp .conflict-report.md "$work/files/"; fi
+          # The action leaves its own empty .env files in the checkout.
           find . \( -path ./.git -o -path ./.conflict-context -o -path ./.claude \) -prune -o -type f -print0 |
             while IFS= read -r -d '' f; do
-              if ! cmp -s "$f" "$before/$f"; then
-                echo "$f"
-                mkdir -p "$work/files/$(dirname "$f")"
-                cp "$f" "$work/files/$f"
+              f=${f#./}
+              case "$f" in .conflict-report.md | .env | .env.*) continue ;; esac
+              if [ ! -e "$before/$f" ] && ! tr '\0' '\n' < "$RUNNER_TEMP/tracked" | grep -qxF -- "$f"; then
+                echo "new: $f"
+                echo "$f" >> "$work/new"
               fi
             done
           touch "$work/done"
@@ -286,7 +299,7 @@ jobs:
             echo needs-you > "$out/status"
             echo "$1" > "$out/reason"
             echo "Stopped: $1"
-            echo "retry=true" >> "$GITHUB_OUTPUT"
+            if [ "$1" = extra ]; then echo "retry=false"; else echo "retry=true"; fi >> "$GITHUB_OUTPUT"
             exit 0
           }
           trap 'stop crashed' ERR
@@ -302,21 +315,31 @@ jobs:
           [ -f "$RUNNER_TEMP/work/done" ] || stop stopped
           if [ -d "$work" ]; then
             [ -z "$(find "$work" ! -type f ! -type d)" ] || stop shape
-            [ ! -e "$work/.git" ] || stop shape
-            cp -R "$work/." .
+            if [ -f "$work/.conflict-report.md" ]; then
+              mv "$work/.conflict-report.md" "$out/report.md"
+              stop report
+            fi
           fi
-          if [ -f .conflict-report.md ]; then
-            mv .conflict-report.md "$out/report.md"
-            stop report
+          [ ! -e "$RUNNER_TEMP/work/new" ] || stop extra
+          if [ -d "$work" ]; then
+            while IFS= read -r -d '' f; do
+              path=${f#"$work"/}
+              git --literal-pathspecs ls-files --error-unmatch -- "$path" > /dev/null 2>&1 || stop extra
+              [ ! -L "$path" ] || stop shape
+              cp "$f" "$path"
+            done < <(find "$work" -type f -print0)
           fi
-          git add -A
+          git add -u
           [ -z "$(git diff --cached --name-only --diff-filter=U)" ] || stop unmerged
           if grep -qE '^\+(<<<<<<<|>>>>>>>)( |$)' <(git diff --cached HEAD); then stop markers; fi
           if ! git diff --cached --quiet HEAD -- pyproject.toml; then
             uv pip install --system -e '.[test,dev]' > "$log" 2>&1 || stop install
           fi
           python -m ruff format computer_history tests > "$log" 2>&1 || stop ruff
-          git add -A
+          git add -u
+          while IFS= read -r -d '' f; do
+            git cat-file -e "origin/$BASE_BRANCH:$f" 2> /dev/null || stop extra
+          done < <(git diff --cached -z --no-renames --name-only --diff-filter=A HEAD)
           python -m ruff check computer_history tests > "$log" 2>&1 || stop ruff
           TMPDIR=/dev/shm python -m pytest -q -n auto tests/unit > "$log" 2>&1 || stop tests
           git commit -q --no-verify -m "Merge $BASE_BRANCH into $HEAD_BRANCH"
@@ -329,7 +352,7 @@ jobs:
           echo "$ATTEMPT" > "$out/model"
           echo "retry=false" >> "$GITHUB_OUTPUT"
 
-      # `land` treats everything here as untrusted and checks it again.
+      # The tests ran the branch's code, so `land` treats everything here as untrusted and checks the merge again.
       - name: Package the result
         if: always()
         run: |
@@ -453,6 +476,7 @@ jobs:
                 install | ruff | tests) finish needs-you "checks-$reason" ;;
                 secret) finish needs-you secret ;;
                 shape) finish needs-you shape ;;
+                extra) finish needs-you extra ;;
                 crashed) finish needs-you crashed ;;
                 *) finish needs-you stopped ;;
               esac ;;
@@ -470,6 +494,9 @@ jobs:
           [ "$(git rev-list --parents -n 1 "$result" | wc -w)" -eq 3 ] || finish needs-you shape
           [ "$(git rev-parse "$result^1")" = "$(git rev-parse "origin/$HEAD_BRANCH")" ] || finish needs-you moved
           git merge-base --is-ancestor "$result^2" "origin/$BASE_BRANCH" || finish needs-you shape
+          while IFS= read -r -d '' f; do
+            git cat-file -e "origin/$BASE_BRANCH:$f" 2> /dev/null || finish needs-you extra
+          done < <(git diff -z --no-renames --name-only --diff-filter=A "$result^1" "$result")
           cc="$RUNNER_TEMP/resolution.patch"
           git diff-tree --cc --no-commit-id -p "$result" > "$cc"
           if grep -qE '^\+\+(<<<<<<<|>>>>>>>)( |$)' "$cc"; then finish needs-you unresolved; fi
@@ -634,6 +661,7 @@ jobs:
             unsafe) why="a file name in the resolution holds a control character, so the fixer didn't push." ;;
             moved) why="the branch or \`$BASE_BRANCH\` moved while the fixer ran." ;;
             shape) why="the fixer's result wasn't a merge of this branch and \`$BASE_BRANCH\`." ;;
+            extra) why="the resolution of \`$files\` added a file neither branch has: git placed a new file in a folder \`$BASE_BRANCH\` renamed, or the resolver created one. The fixer didn't push." ;;
             crashed) why="a step of the fixer's checks failed unexpectedly while handling \`$files\`." ;;
             token) why="the fixer couldn't get the Claude app's token to push." ;;
             judge) why="the fixer couldn't check its resolution with \`$DEFAULT_BRANCH\`'s \`scripts/merge-resolution\`, so it didn't push." ;;

@@ -204,11 +204,14 @@ def test_a_fresh_database_records_the_projection_with_its_first_signals(
     assert "rebuild-signals" not in status_out(run, "--db-path", str(db_path))
 
 
+PROJECTION = next(m.version for m in load_migrations() if "signals_projection" in m.name)
+
+
 def older_database(db_path: Path) -> None:
     conn = sqlite3.connect(db_path, isolation_level=None)
     try:
         conn.execute("PRAGMA journal_mode = WAL")
-        migrate(conn, load_migrations()[:-1])
+        migrate(conn, load_migrations()[: PROJECTION - 1])
         store_windows(conn, "w1", "w2")
     finally:
         conn.close()

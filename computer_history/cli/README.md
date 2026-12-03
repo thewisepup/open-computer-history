@@ -724,6 +724,53 @@ dev's entry is `ComputerHistory-dev OpenRouter API key`, stable's
 and spending limit. Running it again replaces the key. With no key,
 classification is off and `status` says so.
 
+## classify — label settled time
+
+```bash
+computer-history classify --once   # one run over every settled window not yet decided
+```
+
+```
+$ computer-history classify --once
+Profile dev (branch 282-classify-tracer at 1a2b3c4)
+Classified 5 windows from 2026-11-17 10:00 to 2026-11-17 10:25 (run 1): 3 labelled, 2 afk
+  1 model call, 20000 input and 300 output tokens, $0.0004
+  1 block rebuilt
+$ computer-history classify --once
+Profile dev (branch 282-classify-tracer at 1a2b3c4)
+Nothing to classify: every settled window from 2026-11-17 10:00 to 2026-11-17 10:25 is decided.
+```
+
+Without an API key it refuses:
+
+```
+$ computer-history classify --once
+Profile dev (branch 282-classify-tracer at 1a2b3c4)
+classify failed: no API key, run `classifier set-key`
+```
+
+## timeline — where a day went
+
+```bash
+computer-history timeline                     # today, local time
+computer-history timeline --date 2026-11-17   # another day
+computer-history timeline --json              # the same day as one JSON object
+```
+
+```
+$ computer-history timeline --date 2026-11-17
+Profile dev (branch 282-classify-tracer at 1a2b3c4)
+Timeline for 2026-11-17 (local time):
+  23:30-23:40      10m  Computer History: second
+  23:40-23:45       5m  Wedding: Planned the wedding
+  23:45-23:50       5m  AFK
+  23:50-00:00      10m  Wedding: Planned the wedding (until 2026-11-18 00:10)
+Total: labelled 25m, AFK 5m
+```
+
+A block crossing midnight counts only its part inside the day, and says where
+it really starts or ends.
+
 ## logs — what the commands did
 
 ```bash

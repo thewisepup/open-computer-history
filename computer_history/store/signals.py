@@ -7,11 +7,14 @@ import sqlite3
 from collections.abc import Callable, Collection, Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import NamedTuple
 
 from computer_history.failures import CommandFailed
 from computer_history.logs import fields, progress_step
 from computer_history.store.db import transaction
+from computer_history.store.status import EARLIEST_START
+from computer_history.store.timefmt import to_utc, utc_iso
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +39,38 @@ class Signal:
 
 
 Projector = Callable[[str, str], Signal | None]
+
+
+@dataclass(frozen=True)
+class SignalSpan:
+    """One signal's source, time and the fields a digest shows."""
+
+    source: str
+    started_at: datetime
+    ended_at: datetime
+    app: str | None
+    domain: str | None
+    title: str | None
+
+
+def signals_between(
+    conn: sqlite3.Connection, sources: Iterable[str], start: datetime, end: datetime
+) -> list[SignalSpan]:
+    """The signals of the sources that overlap the span, oldest first."""
+    start_text, end_text = utc_iso(start), utc_iso(end)
+    found: list[SignalSpan] = []
+    for source in sources:
+        rows = conn.execute(
+            "SELECT started_at, ended_at, app, domain, title FROM signals "
+            f"WHERE source = ? AND started_at >= {EARLIEST_START} AND started_at < ? "
+            "AND ended_at > ?",
+            (source, start_text, source, end_text, start_text),
+        )
+        found += [
+            SignalSpan(source, to_utc(a), to_utc(b), app, domain, title)
+            for a, b, app, domain, title in rows
+        ]
+    return sorted(found, key=lambda span: (span.started_at, span.source))
 
 
 class UnclaimedSource(LookupError):

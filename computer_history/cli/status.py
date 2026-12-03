@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from socket import gethostname
 
+from computer_history.classify import NO_API_KEY
 from computer_history.cli import formatting
 from computer_history.cli.db import outdated_note, store_unavailable
 from computer_history.cli.formatting import (
@@ -193,7 +194,7 @@ def _print_classification(details: ClassificationDetails) -> None:
         case ApiKeyState.SET:
             print(f'  api key       set (Keychain entry "{details.keychain_service}")')
         case ApiKeyState.UNSET:
-            print("  off: no API key, run `classifier set-key`")
+            print(f"  off: {NO_API_KEY}")
 
 
 def _print_install(install: InstallDetails, profile: Profile, now: datetime) -> None:

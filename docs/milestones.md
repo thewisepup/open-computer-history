@@ -139,7 +139,7 @@ per keep-after limit while its text is read. All on Brandon's Mac.
       archived row gets the label and stays archived.
 - [ ] Work types: selected from active list only; unknown value rejected →
       NULL; confidence < threshold → NULL project.
-- [ ] Block assembly: merge same-label windows, split at any unlabelled
+- [x] Block assembly: merge same-label windows, split at any unlabelled
       window; uncorrected blocks rebuilt from stored window labels
       (`docs/adr/0001`).
 - [ ] Corrected-block guard in every write statement (race test: correct a

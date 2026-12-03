@@ -332,7 +332,8 @@ classification_windows (           -- the ledger: the classified frontier
 classification_runs (
   id, started_at, finished_at, range,
   model, digest_version, text_budget,
-  window counts by outcome, input_tokens, output_tokens, cost,
+  window counts by outcome (labelled_windows, afk_windows, ...),
+  input_tokens, output_tokens, cost,
   status,                            -- includes 'capped'
   error
 )
@@ -341,7 +342,7 @@ classification_calls (               -- one row per model call; pruned after 30 
   prompt,                            -- exactly as sent
   reply,                             -- raw
   validation_errors, input_tokens, output_tokens, cost, latency_ms,
-  model, digest_version
+  model, digest_version, created_at
 )
 ```
 

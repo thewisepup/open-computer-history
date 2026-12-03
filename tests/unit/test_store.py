@@ -29,6 +29,8 @@ TABLES = {
     "suggestions",
     "ingest_progress",
     "classification_runs",
+    "classification_windows",
+    "classification_calls",
     "observation_lengths",
     "signals_projection",
 }
@@ -225,6 +227,53 @@ def test_block_evidence_is_signals_overlapping_half_open_range(
         "SELECT title FROM block_evidence_v WHERE block_id = ?", (block_id,)
     ).fetchall()
     assert {row["title"] for row in rows} == {"overlaps-start", "inside", "instant-at-start"}
+
+
+CLASSIFICATION = next(m.version for m in load_migrations() if "classification" in m.name)
+
+
+@pytest.mark.schema_rule
+def test_the_classification_migration_keeps_projects_work_types_blocks_and_tags(
+    db_path: Path,
+) -> None:
+    raw = raw_connection(db_path)
+    raw.execute("PRAGMA foreign_keys = ON")
+    migrate(raw, load_migrations()[: CLASSIFICATION - 1])
+    raw.executescript(
+        "INSERT INTO projects VALUES (1, 'Computer-History  App', 'confirmed', NULL, 'now');"
+        "INSERT INTO projects VALUES (2, 'old_name', 'confirmed', 1, 'now');"
+        "INSERT INTO work_types VALUES (1, 'coding', 'writing code', 'active', 'now');"
+        "INSERT INTO blocks VALUES (7, 'a', 'b', 1, 1, 0.5, 'corrected', 's', 'now', 'now');"
+        "INSERT INTO block_tags VALUES (7, 'sqlite');"
+    )
+    raw.close()
+
+    conn = connect(db_path)
+    try:
+        assert [tuple(row) for row in conn.execute("SELECT id, name, match_key FROM projects")] == [
+            (1, "Computer-History  App", "computer history app"),
+            (2, "old_name", "old name"),
+        ]
+        assert conn.execute("SELECT definition FROM work_types").fetchone()[0] == "writing code"
+        assert [tuple(row) for row in conn.execute("SELECT * FROM block_tags")] == [(7, "sqlite")]
+        conn.execute("DELETE FROM blocks WHERE id = 7")
+        new_id = conn.execute(
+            "INSERT INTO blocks (started_at, ended_at, status, created_at, updated_at)"
+            " VALUES ('a', 'b', 'auto', 'now', 'now')"
+        ).lastrowid
+        assert new_id == 8
+        assert conn.execute("SELECT COUNT(*) FROM block_tags").fetchone()[0] == 0
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        conn.close()
+
+
+@pytest.mark.schema_rule
+def test_a_project_match_key_is_unique(conn: sqlite3.Connection) -> None:
+    insert = "INSERT INTO projects (name, match_key, status, created_at) VALUES (?, ?, ?, ?)"
+    conn.execute(insert, ("computer history", "computer history", "confirmed", "now"))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(insert, ("Computer-History", "computer history", "proposed", "now"))
 
 
 def test_utc_iso_canonicalizes_mixed_spellings() -> None:

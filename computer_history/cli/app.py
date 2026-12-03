@@ -16,6 +16,7 @@ from computer_history.cli.agent_guard import cmd_check_agent_install, cmd_instal
 from computer_history.cli.backfill import cmd_backfill
 from computer_history.cli.backup import backup_arg, cmd_backup, cmd_restore
 from computer_history.cli.classifier import add_classifier_commands, cmd_classifier
+from computer_history.cli.classify import classify_arguments, cmd_classify
 from computer_history.cli.dev import add_dev_commands, cmd_dev
 from computer_history.cli.ingest import cmd_ingest
 from computer_history.cli.install import cmd_install, cmd_uninstall
@@ -23,6 +24,7 @@ from computer_history.cli.logs import cmd_logs
 from computer_history.cli.profile import profile_line
 from computer_history.cli.rebuild import cmd_rebuild_signals
 from computer_history.cli.status import cmd_status
+from computer_history.cli.timeline import cmd_timeline, timeline_arguments
 from computer_history.cli.update import cmd_rollback, cmd_update
 from computer_history.cli.watchdog import cmd_watchdog
 from computer_history.failures import CommandFailed
@@ -389,6 +391,22 @@ COMMANDS: dict[str, Command] = {
             add_dev_commands,
         ),
         Command(
+            "classify",
+            "Label every settled classification window not yet decided, then rebuild the blocks"
+            " around them.",
+            cmd_classify,
+            classify_arguments,
+            needs_db=True,
+        ),
+        Command(
+            "timeline",
+            "Show a day's blocks (project or Unassigned, work type, time range, summary) and its"
+            " AFK and unobserved stretches.",
+            cmd_timeline,
+            timeline_arguments,
+            needs_db=True,
+        ),
+        Command(
             "classifier",
             "Classifier settings: set-key stores the OpenRouter API key in this profile's"
             " Keychain entry.",
@@ -481,9 +499,9 @@ def _database(args: argparse.Namespace, command: Command) -> Path | None:
 
 
 def _profile_stream(args: argparse.Namespace) -> TextIO:
-    """stderr for logs, whose stdout is its records, and for status --json, whose stdout is one
-    JSON object."""
-    if args.command == "logs" or (args.command == "status" and args.json):
+    """stderr for logs, whose stdout is its records, and for status --json and timeline --json,
+    whose stdout is one JSON object."""
+    if args.command == "logs" or (args.command in ("status", "timeline") and args.json):
         return sys.stderr
     return sys.stdout
 

@@ -1,16 +1,31 @@
-"""The classifier's one seam to the model, and the OpenRouter API key it needs.
+"""The classifier: settled classification windows labelled through one seam to the model, and
+the day's blocks read back.
 
-    api_key.py   the profile's Keychain entry (dev and stable apart) for the
-                 OpenRouter API key, read, stored and checked for (without
-                 reading it) through the host adapter; with no key,
-                 classification is off
-        |
-    client.py    ModelClient (the Protocol): a request (messages, a strict JSON
-                 schema, an output-token cap) -> the reply's text with the tokens
-                 and cost OpenRouter reported (also carried by a failed call that
-                 reported them), ModelTimeout and ModelRateLimited among its
-                 failures; OpenRouterClient sends it over HTTPS with the model, the
-                 routing every call carries and a 120 s deadline on the whole call
+    run.py       classify_once: refuse while signals are behind the projection version,
+      |          then per local day, the windows without a ledger row: decided without a
+      |          call (afk, empty, unobserved) or labelled in batches of up to six, each
+      |          batch's ledger rows and rebuilt blocks written in one transaction
+      +-- windows.py  the settled span on the 5-minute grid (ActivityWatch's settled-until,
+      |               the 14-day horizon), the windows still to do, and what each holds:
+      |               attended, AFK and unobserved time, apps ranked by attended time
+      +-- digest.py   one window as text: its coverage header and apps with titles and domains
+      +-- prompt.py   one call's request: the rules, the project and work-type lists, the digests
+      +-- labels.py   the reply's strict schema, and its validation into window labels:
+      |               rejected whole when a window is missing, repeated or unknown, or a
+      |               project is not listed
+      +-- client.py   ModelClient (the Protocol): a request (messages, a strict JSON
+      |               schema, an output-token cap) -> the reply's text with the tokens
+      |               and cost OpenRouter reported (also carried by a failed call that
+      |               reported them), ModelTimeout and ModelRateLimited among its
+      |               failures; OpenRouterClient sends it over HTTPS with the model, the
+      |               routing every call carries and a 120 s deadline on the whole call
+      +-- api_key.py  the profile's Keychain entry (dev and stable apart) for the
+                      OpenRouter API key, read, stored and checked for (without
+                      reading it) through the host adapter; with no key,
+                      classification is off
+
+timeline.py  one local day's blocks and its unlabelled stretches from the ledger, each
+             counted only for its part inside the day
 
 Commands build an OpenRouterClient from the key and pass it down; tests pass the
 scripted fake model kept beside the fake host adapter.
@@ -19,9 +34,11 @@ scripted fake model kept beside the fake host adapter.
 from computer_history.classify.api_key import (
     API_KEY_ACCOUNT,
     API_KEY_SERVICES,
+    NO_API_KEY,
     ApiKeyNotStored,
     api_key_set,
     read_api_key,
+    require_api_key,
     store_api_key,
 )
 from computer_history.classify.client import (
@@ -42,15 +59,20 @@ from computer_history.classify.client import (
     Usage,
     post_json,
 )
+from computer_history.classify.digest import window_key
+from computer_history.classify.run import RunReport, classify_once
+from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_timeline
 
 __all__ = [
     "API_KEY_ACCOUNT",
     "API_KEY_SERVICES",
     "CALL_TIMEOUT_SECONDS",
     "MODEL",
+    "NO_API_KEY",
     "OPENROUTER_URL",
     "PROVIDER_ROUTING",
     "ApiKeyNotStored",
+    "DayTimeline",
     "HttpAnswer",
     "Message",
     "ModelCallFailed",
@@ -61,9 +83,15 @@ __all__ = [
     "ModelTimeout",
     "OpenRouterClient",
     "Role",
+    "RunReport",
+    "TimelineEntry",
     "Usage",
     "api_key_set",
+    "classify_once",
+    "day_timeline",
     "post_json",
     "read_api_key",
+    "require_api_key",
     "store_api_key",
+    "window_key",
 ]

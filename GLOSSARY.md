@@ -278,6 +278,10 @@ _Avoid_: Warm-up, cooldown, grace period
 A continuous stretch of time carrying exactly one project and one work type.
 _Avoid_: Session, segment, entry, span
 
+**Day timeline**:
+One local day as `timeline` shows it: its blocks and its stretches of windows that were not labelled (AFK, unobserved, empty, failed), each counted only for its part inside the day. In the synthetic datasets, timeline means something else.
+_Avoid_: Timeline (alone, for this meaning), agenda, report
+
 **Unassigned**:
 A block with no project, because the classifier was not confident enough, said no project fits, proposed a name that broke the rules, or proposed one after the run's proposal cap was reached.
 _Avoid_: Unknown, uncategorized, other
@@ -370,7 +374,7 @@ _Avoid_: Size, scale
 A factor that makes a persona a heavier user: faster switching, more text and weekends worked. The workday keeps its length.
 _Avoid_: Stress mode, load
 
-**Timeline**:
+**Timeline** (synthetic datasets):
 The source-neutral account of a dataset's range: stretches covering it end to end, plus the faults over them. Every renderer reads the same one.
 _Avoid_: Schedule, script, event list
 

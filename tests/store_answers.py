@@ -28,6 +28,7 @@ from computer_history.store import (
     Gap,
     WindowOutcome,
     blocks_between,
+    connect,
     connect_immutable,
     find_gaps,
     ledger_rows,
@@ -95,7 +96,8 @@ def _seconds_by_key(
 def stored_gaps(dataset: Dataset | SharedDataset) -> tuple[dict[str, tuple[Gap, ...]], list, list]:
     """Each source's unobserved gaps over the range, plus the capture records and AFK spans read."""
     start, end = dataset.timeline.start, dataset.timeline.end
-    conn = connect_immutable(dataset.db_path)
+    shared = isinstance(dataset, SharedDataset)
+    conn = connect_immutable(dataset.db_path) if shared else connect(dataset.db_path)
     try:
         gaps = {
             source: tuple(find_gaps(conn, source, start, end, min_gap_seconds=1))

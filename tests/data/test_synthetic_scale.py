@@ -8,7 +8,7 @@ from statistics import mean
 from zoneinfo import ZoneInfo
 
 import pytest
-from shared_datasets import SharedDatasets
+from shared_datasets import SharedDatasetLoader
 from store_answers import (
     expected_blocks,
     expected_outcomes,
@@ -182,7 +182,7 @@ CONTENT_CREATOR_WEEK = DatasetInputs("content-creator", "typical", "week", seed=
 
 
 def test_the_content_creator_week_reports_what_its_manifest_says(
-    shared_dataset: SharedDatasets,
+    shared_dataset: SharedDatasetLoader,
 ) -> None:
     dataset = shared_dataset(CONTENT_CREATOR_WEEK)
     manifest = dataset.manifest

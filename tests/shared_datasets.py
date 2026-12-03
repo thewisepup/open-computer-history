@@ -1,27 +1,34 @@
-"""A synthetic dataset built once per test run in a cache every xdist worker shares, for tests that
-only read it. A test that writes takes a `copy_dataset` copy of its entry."""
+"""Builds each synthetic dataset once per test run, for tests that only read it."""
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from computer_history.synthetic import DatasetInputs, Manifest, Timeline, generate_timeline
+from computer_history.synthetic import (
+    RENDERERS,
+    CachedDataset,
+    DatasetInputs,
+    Manifest,
+    Timeline,
+    cached_dataset,
+    dataset_key,
+    generate_timeline,
+)
+from computer_history.synthetic import build as synthetic_build
 from computer_history.synthetic.build import render_sources
-from computer_history.synthetic.cache import CachedDataset, cached_dataset, dataset_key
+from computer_history.synthetic.cache import locked
 from computer_history.synthetic.manifest import true_answers
 from computer_history.synthetic.renderer import RenderedSource
 from computer_history.synthetic.runs import finished_at
 
-SharedDatasets = Callable[[DatasetInputs], "SharedDataset"]
+SharedDatasetLoader = Callable[[DatasetInputs], "SharedDataset"]
 
 
 @dataclass(frozen=True)
@@ -47,29 +54,31 @@ def shared_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return run / "shared-datasets"
 
 
-def shared_datasets(root: Path) -> SharedDatasets:
-    loaded: dict[DatasetInputs, SharedDataset] = {}
+def shared_dataset_loader(root: Path) -> SharedDatasetLoader:
+    loaded: dict[DatasetInputs, SharedDataset | Exception] = {}
 
-    def shared(inputs: DatasetInputs) -> SharedDataset:
+    def load(inputs: DatasetInputs) -> SharedDataset:
+        assert synthetic_build.RENDERERS is RENDERERS, "a patched renderer would poison the cache"
         if inputs not in loaded:
-            with _building(root, inputs):
-                entry = cached_dataset(inputs, root)
-            loaded[inputs] = _load(inputs, entry)
-        return loaded[inputs]
+            try:
+                loaded[inputs] = _load(inputs, _built(root, inputs))
+            except Exception as failed:
+                loaded[inputs] = failed
+        found = loaded[inputs]
+        if isinstance(found, Exception):
+            raise found
+        return found
 
-    return shared
+    return load
 
 
-@contextmanager
-def _building(root: Path, inputs: DatasetInputs) -> Iterator[None]:
+def _built(root: Path, inputs: DatasetInputs) -> CachedDataset:
     """Workers asking for one dataset at once wait for a single build instead of racing."""
     root.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(root / f".{dataset_key(inputs)}.lock", os.O_CREAT | os.O_RDWR)
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(descriptor)
+    lock = root / f".{dataset_key(inputs)}.lock"
+    lock.touch()
+    with locked(lock):
+        return cached_dataset(inputs, root)
 
 
 def _load(inputs: DatasetInputs, entry: CachedDataset) -> SharedDataset:

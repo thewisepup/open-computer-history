@@ -9,7 +9,7 @@ from random import Random
 from zoneinfo import ZoneInfo
 
 import pytest
-from shared_datasets import SharedDataset, SharedDatasets
+from shared_datasets import SharedDataset, SharedDatasetLoader
 from store_answers import stored_gaps
 
 from computer_history.sources.activitywatch import AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE
@@ -219,7 +219,7 @@ def _overlaps(a: tuple[datetime, datetime], b: tuple[datetime, datetime]) -> boo
 
 
 def test_on_a_messy_day_every_source_reports_the_manifests_gaps_and_none_as_idle(
-    shared_dataset: SharedDatasets,
+    shared_dataset: SharedDatasetLoader,
 ) -> None:
     dataset = shared_dataset(MESSY_DAY)
     manifest = dataset.manifest
@@ -240,7 +240,7 @@ def test_on_a_messy_day_every_source_reports_the_manifests_gaps_and_none_as_idle
 
 
 def test_on_a_messy_day_capture_coverage_explains_the_exclusion_and_the_pause(
-    shared_dataset: SharedDatasets,
+    shared_dataset: SharedDatasetLoader,
 ) -> None:
     dataset = shared_dataset(MESSY_DAY)
     gaps, records, _ = stored_gaps(dataset)
@@ -271,7 +271,7 @@ def test_on_a_messy_day_capture_coverage_explains_the_exclusion_and_the_pause(
 
 
 def test_on_a_messy_day_each_sleep_is_explained_from_its_slept_to_its_woke_record(
-    shared_dataset: SharedDatasets,
+    shared_dataset: SharedDatasetLoader,
 ) -> None:
     dataset = shared_dataset(MESSY_DAY)
     gaps, records, afk = stored_gaps(dataset)

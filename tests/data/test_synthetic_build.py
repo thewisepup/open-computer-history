@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from shared_datasets import SharedDatasets
+from shared_datasets import SharedDatasetLoader
 from store_answers import stored_days, stored_totals
 
 from computer_history.sources import (
@@ -39,11 +39,11 @@ from computer_history.synthetic import (
     backfill_feeds,
     build_dataset,
     build_timeline,
+    copy_dataset,
     poll_feeds,
 )
 from computer_history.synthetic import build as synthetic_build
 from computer_history.synthetic.activitywatch import ActivityWatchRenderer
-from computer_history.synthetic.cache import copy_dataset
 from computer_history.synthetic.renderer import Feed
 from computer_history.synthetic.spool import RENDERED_SPOOL_FOLDER
 
@@ -58,7 +58,7 @@ SCENARIO_DAYS = pytest.mark.parametrize(
 
 
 def test_the_same_inputs_build_the_same_dataset(
-    tmp_path: Path, shared_dataset: SharedDatasets
+    tmp_path: Path, shared_dataset: SharedDatasetLoader
 ) -> None:
     first = shared_dataset(DEVELOPER_DAY)
     second = build_dataset(DEVELOPER_DAY, tmp_path / "second")
@@ -70,7 +70,7 @@ def test_the_same_inputs_build_the_same_dataset(
 
 
 def test_another_seed_builds_a_different_dataset(
-    tmp_path: Path, shared_dataset: SharedDatasets
+    tmp_path: Path, shared_dataset: SharedDatasetLoader
 ) -> None:
     first = shared_dataset(DEVELOPER_DAY)
     other = build_dataset(
@@ -83,7 +83,7 @@ def test_another_seed_builds_a_different_dataset(
 
 @SCENARIO_DAYS
 def test_stored_time_equals_the_manifest(
-    shared_dataset: SharedDatasets, inputs: DatasetInputs
+    shared_dataset: SharedDatasetLoader, inputs: DatasetInputs
 ) -> None:
     dataset = shared_dataset(inputs)
     manifest = dataset.manifest
@@ -111,7 +111,7 @@ def test_stored_time_equals_the_manifest(
 
 @SCENARIO_DAYS
 def test_ingesting_the_dataset_again_adds_nothing(
-    tmp_path: Path, shared_dataset: SharedDatasets, inputs: DatasetInputs
+    tmp_path: Path, shared_dataset: SharedDatasetLoader, inputs: DatasetInputs
 ) -> None:
     dataset = shared_dataset(inputs)
     copy_dataset(dataset.entry, tmp_path / "day")
@@ -147,7 +147,7 @@ def test_a_failed_build_leaves_no_database_manifest_or_sidecar(
 
 @SCENARIO_DAYS
 def test_rebuilding_signals_gives_the_same_signals(
-    tmp_path: Path, shared_dataset: SharedDatasets, inputs: DatasetInputs
+    tmp_path: Path, shared_dataset: SharedDatasetLoader, inputs: DatasetInputs
 ) -> None:
     dataset = shared_dataset(inputs)
     copy_dataset(dataset.entry, tmp_path / "day")
@@ -228,7 +228,7 @@ print(build_dataset(inputs, Path(folder)).manifest_path.read_text(), end="")
     ids=["typical", "messy", "heavy-developer-day", "content-creator-week"],
 )
 def test_separate_processes_with_other_hash_seeds_and_timezones_build_the_same_dataset(
-    tmp_path: Path, shared_dataset: SharedDatasets, inputs: DatasetInputs
+    tmp_path: Path, shared_dataset: SharedDatasetLoader, inputs: DatasetInputs
 ) -> None:
     manifests = []
     with ExitStack() as running:
@@ -285,7 +285,7 @@ class _NoisyRenderer:
 
 
 def test_a_new_renderer_does_not_change_what_the_others_produce(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_dataset: SharedDatasets
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_dataset: SharedDatasetLoader
 ) -> None:
     before = shared_dataset(DEVELOPER_DAY)
     monkeypatch.setattr(

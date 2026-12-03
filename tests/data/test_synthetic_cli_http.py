@@ -14,7 +14,7 @@ from urllib.request import urlopen
 import pytest
 from aw_http import aw_server, served_over_http
 from db_states import stored_progress
-from shared_datasets import SharedDataset, SharedDatasets
+from shared_datasets import SharedDataset, SharedDatasetLoader
 
 from computer_history.sources.activitywatch import DEFAULT_AW_URL, AWClient, AWError
 from computer_history.sources.capture_spool import WINDOW_TEXT_SOURCE
@@ -32,7 +32,7 @@ DEVELOPER_DAY = DatasetInputs(persona="developer", scenario="typical", tier="day
 
 @pytest.mark.parametrize("scenario", sorted(SCENARIOS))
 def test_the_real_cli_over_http_stores_what_the_in_process_build_stores(
-    tmp_path: Path, shared_dataset: SharedDatasets, scenario: str
+    tmp_path: Path, shared_dataset: SharedDatasetLoader, scenario: str
 ) -> None:
     inputs = DatasetInputs(persona="developer", scenario=scenario, tier="day", seed=1)
     dataset = shared_dataset(inputs)
@@ -62,7 +62,7 @@ def test_the_real_cli_over_http_stores_what_the_in_process_build_stores(
     assert list(spool.glob("*.jsonl")) == []
 
 
-def test_the_http_server_answers_as_the_in_process_api(shared_dataset: SharedDatasets) -> None:
+def test_the_http_server_answers_as_the_in_process_api(shared_dataset: SharedDatasetLoader) -> None:
     served = _served(shared_dataset(DEVELOPER_DAY))
 
     with served_over_http(served) as url:
@@ -92,7 +92,7 @@ def test_the_http_server_answers_as_the_in_process_api(shared_dataset: SharedDat
 
 
 def test_the_http_server_binds_only_loopback_on_an_ephemeral_port(
-    shared_dataset: SharedDatasets,
+    shared_dataset: SharedDatasetLoader,
 ) -> None:
     served = _served(shared_dataset(DEVELOPER_DAY))
 

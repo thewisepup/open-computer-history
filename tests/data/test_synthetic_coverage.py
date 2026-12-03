@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from enum import Enum
 
 import pytest
-from shared_datasets import SharedDatasets
+from shared_datasets import SharedDatasetLoader
 
 from computer_history import store
 from computer_history.sources import KNOWN_SOURCES
@@ -99,7 +99,7 @@ DAY = DatasetInputs("developer", "messy", "day", 1)
 
 
 @pytest.fixture(scope="module")
-def day(shared_dataset: SharedDatasets) -> CachedDataset:
+def day(shared_dataset: SharedDatasetLoader) -> CachedDataset:
     return shared_dataset(DAY).entry
 
 

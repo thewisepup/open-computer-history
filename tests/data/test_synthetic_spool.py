@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from shared_datasets import SharedDatasets
+from shared_datasets import SharedDatasetLoader
 from store_answers import DATASET_FILES
 
 from computer_history.sources.capture_spool import (
@@ -49,12 +49,12 @@ from computer_history.synthetic import (
     StretchKind,
     Timeline,
     build_timeline,
+    copy_dataset,
     generate_timeline,
     poll_feeds,
 )
 from computer_history.synthetic import build as synthetic_build
 from computer_history.synthetic.activitywatch import ActivityWatchRenderer
-from computer_history.synthetic.cache import copy_dataset
 from computer_history.synthetic.captures import IDLE_THRESHOLD, agent_captures
 from computer_history.synthetic.spool import (
     BUNDLE_IDS,
@@ -208,7 +208,7 @@ def _encoded_like_the_agent(line: str) -> str:
 
 @pytest.mark.parametrize("scenario", ["typical", "messy"])
 def test_every_rendered_line_parses_and_matches_the_fixture_format(
-    shared_dataset: SharedDatasets, scenario: str
+    shared_dataset: SharedDatasetLoader, scenario: str
 ) -> None:
     dataset = shared_dataset(replace(DEVELOPER_DAY, scenario=scenario))
     fixture = {_shape(json.loads(line)): json.loads(line) for line in _fixture_lines()}
@@ -251,7 +251,7 @@ def _stretch_at(timeline: Timeline, moment: datetime) -> Stretch:
 
 
 def test_stored_captures_equal_the_manifest_and_fall_in_their_apps_stretches(
-    shared_dataset: SharedDatasets,
+    shared_dataset: SharedDatasetLoader,
 ) -> None:
     dataset = shared_dataset(DEVELOPER_DAY)
     start, end = dataset.timeline.start, dataset.timeline.end
@@ -287,7 +287,7 @@ def test_stored_captures_equal_the_manifest_and_fall_in_their_apps_stretches(
 
 
 def test_the_rendered_spool_survives_ingest_and_ingesting_it_again_adds_nothing(
-    tmp_path: Path, shared_dataset: SharedDatasets
+    tmp_path: Path, shared_dataset: SharedDatasetLoader
 ) -> None:
     dataset = shared_dataset(DEVELOPER_DAY)
     folder = tmp_path / "day"
@@ -477,7 +477,7 @@ def test_text_past_the_cap_is_cut_on_a_character_and_the_cut_off_recorded(
 
 
 def test_a_developer_day_stores_hostile_titles_and_text_as_captured(
-    shared_dataset: SharedDatasets,
+    shared_dataset: SharedDatasetLoader,
 ) -> None:
     dataset = shared_dataset(DEVELOPER_DAY)
     start, end = dataset.timeline.start, dataset.timeline.end
@@ -516,7 +516,7 @@ def _spool_digest(folder: Path) -> str:
 
 
 def test_separate_processes_render_the_same_spool_and_digest(
-    tmp_path: Path, shared_dataset: SharedDatasets
+    tmp_path: Path, shared_dataset: SharedDatasetLoader
 ) -> None:
     built = {}
     for hash_seed, timezone in (("0", "UTC"), ("4242", "Asia/Kolkata")):

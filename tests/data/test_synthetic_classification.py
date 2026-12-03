@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from shared_datasets import SharedDatasets
+from shared_datasets import SharedDatasetLoader
 from store_answers import expected_blocks, expected_outcomes, stored_blocks, stored_outcomes
 
 from computer_history.classify.labels import NEW_PROJECT
@@ -313,7 +313,7 @@ def test_pruning_calls_keeps_only_the_calls_made_since(
 
 
 def test_a_dataset_with_no_faults_is_classified_by_the_final_run_alone(
-    shared_dataset: SharedDatasets,
+    shared_dataset: SharedDatasetLoader,
 ) -> None:
     dataset = shared_dataset(TYPICAL_DAY)
     conn = connect_immutable(dataset.db_path)

@@ -98,8 +98,8 @@ def cmd_classify(args: argparse.Namespace) -> int:
 
 def cmd_classify_once(args: argparse.Namespace) -> int:
     with (
-        opened_store(args.database, Purpose.WRITE_EXISTING) as conn,
         holding_run_lock(args.database),
+        opened_store(args.database, Purpose.WRITE_EXISTING) as conn,
     ):
         now = formatting.utc_now()
         watchdog, _ = WatchdogFile.beside(args.database).read()

@@ -46,7 +46,7 @@ streak.py    each run counted on its own failure streak (a file beside the datab
              failed when no model call brought back a reply, ok once one did, neither
              when it made no call; the streak notifies after 3 failed runs in a row
 frontier.py  for status: the last run, where settled time stops being classified, the
-             windows still to do, and the failed windows no run tries again
+             windows still to do or why none are, and the failed windows no run tries again
 
 timeline.py  one local day's blocks and its unlabelled stretches from the ledger, each
              counted only for its part inside the day
@@ -101,7 +101,7 @@ from computer_history.classify.client import (
     post_json,
 )
 from computer_history.classify.digest import window_key
-from computer_history.classify.frontier import FrontierState, frontier_state
+from computer_history.classify.frontier import FrontierState, Unsettled, frontier_state
 from computer_history.classify.run import RunReport, classify_once
 from computer_history.classify.run_lock import RUN_LOCK_NAME, RunBusy, holding_run_lock
 from computer_history.classify.streak import (
@@ -149,6 +149,7 @@ __all__ = [
     "RunReport",
     "SourceHealth",
     "TimelineEntry",
+    "Unsettled",
     "Usage",
     "WindowAudit",
     "WorkTypeNudge",

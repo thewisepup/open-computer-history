@@ -25,7 +25,10 @@ def holding_run_lock(
     sleep: Callable[[float], None] = time.sleep,
 ) -> Generator[None]:
     """Hold the classification run lock beside the database for the block, waiting up to a minute
-    for another run to let it go."""
+    for another run to let it go; with no folder for the database there is nothing to guard."""
+    if not db_path.parent.is_dir():
+        yield
+        return
     with (db_path.parent / RUN_LOCK_NAME).open("a") as held:
         deadline = clock() + RUN_LOCK_WAIT_SECONDS
         while True:

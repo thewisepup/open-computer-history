@@ -140,9 +140,8 @@ class ApiKeyState(Enum):
 
 @dataclass(frozen=True)
 class ClassificationDetails:
-    """Whether this profile's Keychain entry holds the OpenRouter API key classification needs,
-    the runs' failure streak, and from the store where classification stands and how many work
-    types are active, with the nudge (None when the store can't be read)."""
+    """What status shows about classification: its API key, its runs' failure streak, and from the
+    store where it stands and its work types."""
 
     keychain_service: str
     api_key: ApiKeyState

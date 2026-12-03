@@ -33,6 +33,7 @@ from computer_history.classify import (
     holding_run_lock,
 )
 from computer_history.classify import run_lock as classify_run_lock
+from computer_history.classify import streak as classify_streak_module
 from computer_history.classify.run import ClassifyFailed
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
@@ -384,3 +385,52 @@ def test_status_json_carries_the_classification_frontier(
     assert classification["frontier"]["failed"] is None
     assert classification["frontier"]["last_run"]["status"] == "completed"
     assert classification["streak"]["consecutive_failures"] == 0
+
+
+def test_classify_once_with_no_folder_for_the_database_says_there_is_none(
+    run: RunCli, tmp_path: Path, host: FakeHost
+) -> None:
+    missing = tmp_path / "nowhere" / "history.db"
+
+    code, _, err = run(
+        cli_app.CODE_LOCATION, "classify", "--once", "--db-path", str(missing), host=host
+    )
+
+    assert code == 1
+    assert f"no database at {missing}" in err
+    assert not missing.parent.exists()
+
+
+def test_a_run_that_cannot_be_counted_still_fails_with_its_own_error(
+    cli: Cli,
+    db_path: Path,
+    morning: History,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def broken(*_: object) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(classify_streak_module, "run_call_counts", broken)
+
+    code, _, err = cli("classify", "--once", model=FakeModel(timed_out()))
+
+    assert code == 1
+    assert "a model call failed (ModelTimeout)" in err
+    assert "disk I/O error" not in err.splitlines()[-1]
+    assert [r.getMessage() for r in caplog.records if r.levelname == "WARNING"] == [
+        "classification run not counted"
+    ]
+    assert classify_health_file(db_path).read() is None
+
+
+def test_status_says_when_all_settled_time_is_older_than_the_horizon(
+    cli: Cli, conn: sqlite3.Connection, status: Callable[..., list[str]]
+) -> None:
+    long_ago = History(conn, NOW - timedelta(days=20))
+    long_ago.active(0, 10)
+    long_ago.settle(10)
+
+    assert section(status(), "Classification:")[2] == (
+        "  classified    nothing to do: all settled time is older than the classification horizon"
+    )

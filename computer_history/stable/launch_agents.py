@@ -127,6 +127,12 @@ def load_agent(
     start_agent(host, plist, sleep=sleep)
 
 
+def outdated_agents(layout: Layout) -> tuple[LaunchAgent, ...]:
+    """The stable install's agents whose plist is missing or differs from the one this code
+    writes."""
+    return tuple(a for a in STABLE_AGENTS if not _holds(a.plist(layout), a.render(layout)))
+
+
 def _holds(plist: Path, rendered: bytes) -> bool:
     return plist.is_file() and plist.read_bytes() == rendered
 

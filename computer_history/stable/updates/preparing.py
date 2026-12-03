@@ -10,7 +10,7 @@ from computer_history.failures import CommandFailed
 from computer_history.host import Host, HostError
 from computer_history.stable.backups import BackupFailed, take_pre_update_backup
 from computer_history.stable.capture_agent import AgentPlan, holds_agent, place_agent, plan_agent
-from computer_history.stable.launch_agents import BACKEND
+from computer_history.stable.launch_agents import BACKEND, HOURLY_CLASSIFY
 from computer_history.stable.layout import NOTHING_CHANGED, Layout
 from computer_history.stable.stopped_agents import StoppedAgents
 from computer_history.stable.versions import (
@@ -21,6 +21,8 @@ from computer_history.stable.versions import (
     version_name,
 )
 from computer_history.store import DatabaseCopy, SpoolHold, sidecars
+
+STOPPED_FOR_UPDATE = (HOURLY_CLASSIFY, BACKEND)
 
 
 class UpdateFailed(CommandFailed):
@@ -48,7 +50,8 @@ def prepare(
     now: Callable[[], datetime],
     sleep: Callable[[float], None] = time.sleep,
 ) -> Prepared:
-    """Build the new version and its agent app, stop the backend, back up and hold the spool."""
+    """Build the new version and its agent app, stop the database writers, back up and hold the
+    spool."""
     name = version_name(commit)
     folder = layout.versions / name
     try:
@@ -75,7 +78,7 @@ def prepare(
     stopped = StoppedAgents(host, layout, sleep=sleep)
     backup = None
     try:
-        stopped.stop((BACKEND,))
+        stopped.stop(STOPPED_FOR_UPDATE)
         if layout.database.is_file():
             backup = take_pre_update_backup(layout.database, version=old.name, now=now())
         hold.place()

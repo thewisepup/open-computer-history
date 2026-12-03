@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from socket import gethostname
 
-from computer_history.classify import NO_API_KEY, FrontierState, WorkTypeNudge
+from computer_history.classify import NO_API_KEY, FrontierState, Unsettled, WorkTypeNudge
 from computer_history.cli import formatting
 from computer_history.cli.db import outdated_note, store_unavailable
 from computer_history.cli.formatting import (
@@ -236,9 +236,14 @@ def _frontier_lines(frontier: FrontierState, now: datetime) -> list[str]:
 
 
 def _classified(frontier: FrontierState) -> str:
-    backlog = frontier.backlog
-    if backlog is None:
-        return "nothing yet: ActivityWatch has settled no time"
+    match frontier.unsettled:
+        case Unsettled.NOTHING:
+            return "nothing yet: ActivityWatch has settled no whole window"
+        case Unsettled.BEFORE_HORIZON:
+            return "nothing to do: all settled time is older than the classification horizon"
+        case None:
+            pass
+    backlog = frontier.backlog or 0
     left = (
         f"{backlog:,} {plural('window', backlog)}"
         f" ({duration(backlog * CLASSIFICATION_WINDOW.total_seconds())}) still to do"

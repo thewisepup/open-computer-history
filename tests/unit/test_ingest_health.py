@@ -196,7 +196,7 @@ def test_a_health_file_that_cannot_be_saved_is_logged_and_the_loop_goes_on(
 
     streak.record(failed(T0))
 
-    [warning] = logged(caplog, "ingest health not saved")
+    [warning] = logged(caplog, "failure streak not saved")
     assert "No such file or directory" in str(warning["error"])
 
 

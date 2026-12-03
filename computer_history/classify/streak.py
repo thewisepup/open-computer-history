@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -8,7 +9,8 @@ from pathlib import Path
 from computer_history.classify.client import ModelClient
 from computer_history.classify.run import RunReport, classify_once
 from computer_history.classify.windows import SourceHealth
-from computer_history.failures import named
+from computer_history.failures import LIBRARY_FAILURES, named
+from computer_history.logs import fields
 from computer_history.sources import FailureStreak, HealthFile, StreakAlert, StreakSubject
 from computer_history.store import recent_runs, run_call_counts
 
@@ -19,9 +21,11 @@ CLASSIFY_STREAK = StreakSubject(
 )
 NO_CALL_ANSWERED = "no model call brought back a reply"
 
+log = logging.getLogger(__name__)
+
 
 def classify_health_file(db_path: Path) -> HealthFile:
-    return HealthFile(db_path.parent / CLASSIFY_HEALTH_FILE_NAME)
+    return HealthFile.beside(db_path, CLASSIFY_HEALTH_FILE_NAME)
 
 
 def classify_streak(db_path: Path, notify: Callable[[StreakAlert], None]) -> FailureStreak:
@@ -37,17 +41,31 @@ def classify_counted(
     now: datetime,
     health: SourceHealth,
 ) -> RunReport | None:
-    """Run classify_once and count it on the streak: ok once a model call brought back a reply,
-    failed when none did and the run raised or made calls, not counted otherwise."""
+    """Run classify_once and count it on the failure streak."""
     newest = recent_runs(conn, 1)
     before = newest[0].id if newest else 0
     try:
         report = classify_once(conn, client, now=now, health=health)
     except Exception as exc:
-        _count(conn, streak, before, now, named(exc))
+        _count_safely(conn, streak, before, now, named(exc))
         raise
-    _count(conn, streak, before, now, None)
+    _count_safely(conn, streak, before, now, None)
     return report
+
+
+def _count_safely(
+    conn: sqlite3.Connection,
+    streak: FailureStreak,
+    before: int,
+    now: datetime,
+    error: str | None,
+) -> None:
+    """Count the run, logging a run it could not count rather than raising over the run's own
+    outcome."""
+    try:
+        _count(conn, streak, before, now, error)
+    except LIBRARY_FAILURES as exc:
+        log.warning("classification run not counted", extra=fields(error=named(exc)))
 
 
 def _count(

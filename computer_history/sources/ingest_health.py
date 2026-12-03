@@ -18,7 +18,6 @@ from computer_history.store import replace_atomically, to_utc
 
 __all__ = [
     "ALERT_AFTER_FAILURES",
-    "INGEST_STREAK",
     "FailureStreak",
     "HealthFile",
     "HealthUnreadable",
@@ -58,13 +57,14 @@ class HealthUnreadable(ValueError):
 
 @dataclass(frozen=True)
 class HealthFile:
-    """The ingest health file beside a database, which the watch loop rewrites after each cycle."""
+    """A failure streak's health file beside a database: ingest's by default, rewritten after each
+    cycle, or another streak's by name."""
 
     path: Path
 
     @classmethod
-    def beside(cls, db_path: Path) -> HealthFile:
-        return cls(db_path.parent / HEALTH_FILE_NAME)
+    def beside(cls, db_path: Path, name: str = HEALTH_FILE_NAME) -> HealthFile:
+        return cls(db_path.parent / name)
 
     def read(self) -> IngestHealth | None:
         """The saved health, or None if no watch loop has saved one yet."""
@@ -125,14 +125,14 @@ class StreakSubject:
     repeat: timedelta
 
 
-INGEST_STREAK = StreakSubject("ingest", "cycles", ALERT_AFTER_FAILURES, ALERT_REPEAT)
+_INGEST_STREAK = StreakSubject("ingest", "cycles", ALERT_AFTER_FAILURES, ALERT_REPEAT)
 
 
 @dataclass(frozen=True)
 class StreakAlert:
     failures: int
     ended: bool = False
-    subject: StreakSubject = INGEST_STREAK
+    subject: StreakSubject = _INGEST_STREAK
 
     @property
     def message(self) -> str:
@@ -164,7 +164,7 @@ class FailureStreak:
         file: HealthFile,
         *,
         notify: Callable[[StreakAlert], None] | None,
-        subject: StreakSubject = INGEST_STREAK,
+        subject: StreakSubject = _INGEST_STREAK,
     ) -> None:
         self._file = file
         self._notify = notify
@@ -227,7 +227,7 @@ class FailureStreak:
             self._file.write(health)
         except OSError as exc:
             log.warning(
-                "ingest health not saved", extra=fields(error=str(exc), path=str(self._file.path))
+                "failure streak not saved", extra=fields(error=str(exc), file=str(self._file.path))
             )
 
     def _send(self, alert: StreakAlert) -> None:

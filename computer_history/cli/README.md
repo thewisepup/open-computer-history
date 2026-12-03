@@ -131,9 +131,12 @@ computer-history rollback            # back to the previous version; no network
 `update` only moves forward. It builds the new commit beside `current` (and
 its capture agent, when `capture-agent/` changed), takes a pre-update backup,
 switches `current` and restarts the backend, then waits for the backend's
-first ingest cycle. An ok cycle keeps the new version and swaps a changed
+first ingest cycle. The hourly classification job is stopped through the
+backup and the switch with the backend. An ok cycle keeps the new version,
+loads any LaunchAgent whose plist is missing or written differently by the
+code running `update`, starts classification again and swaps a changed
 capture agent; a failed, crashed or missing cycle falls back to the old
-version. **A long migration needs a longer `--wait`.** Exit codes: 0 updated
+version and starts classification there. **A long migration needs a longer `--wait`.** Exit codes: 0 updated
 (or already up to date), 1 failed or fell back, 3 the capture agent fell back,
 130 interrupted. Every update, fallback and rollback appends a line to
 `update-log.jsonl` in the live folder, and `status` shows the last one.
@@ -805,15 +808,10 @@ classify failed: a classification run is already going
 ```
 
 Runs keep their own failure streak in `classify-health.json` beside the
-database, the way ingest's cycles do. A run fails when no model call brought
-back a reply (timeouts, a bad key, an outage) or when it crashed; one answered
-call makes it ok, even if its reply was rejected, and a run that made no call
-(nothing settled, everything decided) leaves the streak as it was. A run with
-no API key or turned away by the lock is not counted. The third failed run in
-a row notifies once ("classification failing for 3 runs. Run
-`computer-history status`."), again at most once a day while it lasts, and
-says "classification recovered." after the next ok run. `status` then shows (real
-output, fake model timing out, two windows already failed for good):
+database: a run where no model call brought back a reply counts as failed, and
+the third in a row notifies "classification failing for 3 runs" (again at
+most daily). `status` then shows (real output, fake model timing out, two
+[failed windows](../../GLOSSARY.md) written with no attempts left):
 
 ```
 Classification:
@@ -827,6 +825,8 @@ Classification:
 
 `classified` is where settled time stops being decided: every window before
 it has a ledger row, and the backlog counts the settled windows still to do.
+`failed` lists only windows with no attempts left; until failed windows are
+retried, a failed window stays at its first attempt and isn't listed.
 
 Each model call keeps a row in the [call audit](../../GLOSSARY.md), and
 `classify --once` prunes expired rows first, even when it then has nothing to

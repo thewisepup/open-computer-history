@@ -46,6 +46,7 @@ from computer_history.sources.capture_spool import UNREADABLE_FOLDER, default_sp
 from computer_history.stable import (
     BACKEND,
     BACKUPS_FOLDER_NAME,
+    HOURLY_CLASSIFY,
     PRE_UPDATE_FOLDER_NAME,
     Layout,
     version_name,
@@ -942,3 +943,81 @@ def test_a_second_install_command_is_refused_while_one_holds_the_live_folder(
     )
     assert install_state(layout) == before
     assert changes(host) == []
+
+
+def test_update_stops_the_classification_job_through_the_backup_and_starts_it_again(
+    run: RunCli, layout: Layout
+) -> None:
+    loaded_at_start: list[bool] = []
+
+    def new_backend(host: FakeHost) -> None:
+        loaded_at_start.append(HOURLY_CLASSIFY.label in host.jobs)
+        completes_a_cycle(health(layout))(host)
+
+    host = updating(layout, new_backend, loaded=[BACKEND.label, HOURLY_CLASSIFY.label])
+
+    code, _, err = run(stable_code(layout), "update", host=host)
+
+    assert code == 0, err
+    assert loaded_at_start == [False]
+    assert host.calls.index(("unload", HOURLY_CLASSIFY.label)) < host.calls.index(
+        ("unload", BACKEND.label)
+    )
+    assert host.calls.index(("load", BACKEND.label)) < host.calls.index(
+        ("load", HOURLY_CLASSIFY.label)
+    )
+    assert host.jobs[HOURLY_CLASSIFY.label].loaded
+
+
+def test_update_loads_a_launch_agent_whose_plist_is_missing(run: RunCli, layout: Layout) -> None:
+    HOURLY_CLASSIFY.plist(layout).unlink()
+    host = updating(layout, completes_a_cycle(health(layout)))
+
+    code, _, err = run(stable_code(layout), "update", host=host)
+
+    assert code == 0, err
+    assert HOURLY_CLASSIFY.plist(layout).read_bytes() == HOURLY_CLASSIFY.render(layout)
+    assert host.jobs[HOURLY_CLASSIFY.label].loaded
+    assert restarted(host) == {BACKEND.label, HOURLY_CLASSIFY.label}
+
+
+def test_a_fallback_never_loads_a_launch_agent_the_install_was_missing(
+    run: RunCli, layout: Layout
+) -> None:
+    HOURLY_CLASSIFY.plist(layout).unlink()
+    host = updating(layout, crashes, loaded=[BACKEND.label])
+    plist = HOURLY_CLASSIFY.plist(layout)
+
+    code, _, _ = run(stable_code(layout), "update", *QUICK, host=host)
+
+    assert code == 1
+    assert not plist.exists()
+    assert HOURLY_CLASSIFY.label not in host.jobs
+
+
+def test_a_fallback_restarts_a_stopped_classification_job(run: RunCli, layout: Layout) -> None:
+    host = updating(layout, crashes, loaded=[BACKEND.label, HOURLY_CLASSIFY.label])
+
+    code, _, _ = run(stable_code(layout), "update", *QUICK, host=host)
+
+    assert code == 1
+    assert [c for c in changes(host) if c[1] == HOURLY_CLASSIFY.label] == [
+        ("unload", HOURLY_CLASSIFY.label),
+        ("load", HOURLY_CLASSIFY.label),
+    ]
+    assert host.jobs[HOURLY_CLASSIFY.label].loaded
+
+
+def test_an_update_that_fails_before_switching_starts_the_classification_job_again(
+    run: RunCli, layout: Layout
+) -> None:
+    host = updating(layout, loaded=[BACKEND.label, HOURLY_CLASSIFY.label])
+    backups = layout.live / BACKUPS_FOLDER_NAME / PRE_UPDATE_FOLDER_NAME
+    backups.parent.mkdir(parents=True)
+    backups.write_text("a file where the folder goes\n")
+
+    code, _, _ = run(stable_code(layout), "update", host=host)
+
+    assert code == 1
+    assert host.jobs[HOURLY_CLASSIFY.label].loaded
+    assert host.jobs[BACKEND.label].loaded

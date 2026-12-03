@@ -153,7 +153,7 @@ from computer_history.classify.client import (
     Usage,
     post_json,
 )
-from computer_history.classify.digest import digest, window_key
+from computer_history.classify.digest import window_key
 from computer_history.classify.frontier import FrontierState, Unsettled, frontier_state
 from computer_history.classify.labels import (
     MIN_CONFIDENCE,
@@ -329,7 +329,6 @@ __all__ = [
     "classify_streak",
     "current_cap",
     "day_timeline",
-    "digest",
     "failed_to_retry",
     "frontier_state",
     "holding_run_lock",

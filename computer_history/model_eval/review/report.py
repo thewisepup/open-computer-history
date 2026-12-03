@@ -31,7 +31,7 @@ class PlantedCatches:
     """The planted wrong labels one sitting accepted windows over, how many it caught, and the
     positions its accepted windows span."""
 
-    session: str
+    sitting: str
     planted: int
     caught: int
     first: int
@@ -90,7 +90,7 @@ def _planted(session: ReviewSession, accepted: dict[int, Answer]) -> tuple[Plant
     positions = {index: position for position, index in enumerate(session.order)}
     sittings: dict[str, list[int]] = {}
     for index, answer in accepted.items():
-        sittings.setdefault(answer.session, []).append(index)
+        sittings.setdefault(answer.sitting, []).append(index)
     found: list[PlantedCatches] = []
     for sitting, indexes in sorted(sittings.items()):
         planted = [i for i in indexes if session.items[i].planted]

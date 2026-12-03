@@ -4,7 +4,8 @@ import json
 from collections.abc import Mapping
 from html import escape
 
-from computer_history.classify import DEFAULT_TEXT_BUDGET, digest
+from computer_history.classify import DEFAULT_TEXT_BUDGET
+from computer_history.classify.digest import digest
 from computer_history.model_eval.review import (
     MAX_MISSED_PLANTS,
     MAX_RESHOW_DISAGREEMENT,
@@ -68,7 +69,7 @@ def index_page(sessions: Mapping[Queue, ReviewSession], missing: Mapping[Queue, 
 
 def queue_page(session: ReviewSession) -> str:
     """The queue's page: the current window, with the keymap and script that drive it."""
-    keymap = json.dumps(keymap_document()).replace("<", "\\u003c")
+    keymap = _script_json(keymap_document())
     body = (
         f'<main id="item">{item_fragment(session)}</main>'
         '<div id="flash" hidden></div>'
@@ -142,7 +143,7 @@ def item_fragment(session: ReviewSession) -> str:
         '<button data-command="pause">Switch queue (Esc)</button>'
         "</nav>"
     )
-    projects = json.dumps(session.projects(session.items[index].set)).replace("<", "\\u003c")
+    projects = _script_json(session.projects(session.items[index].set))
     parts.append(f'<script id="projects" type="application/json">{projects}</script>')
     return "".join(parts) + panel
 
@@ -161,7 +162,7 @@ def report_html(report: ReviewReport, session: ReviewSession) -> str:
         if not sitting.planted:
             continue
         line = (
-            f"Sitting {escape(sitting.session)}: caught {sitting.caught} of {sitting.planted}"
+            f"Sitting {escape(sitting.sitting)}: caught {sitting.caught} of {sitting.planted}"
             " planted wrong labels"
         )
         if sitting.recheck():
@@ -230,6 +231,10 @@ def _compare(session: ReviewSession, index: int) -> str:
         "<table><tr><th>pick</th><th>project</th><th>work type</th><th>confidence</th>"
         f"<th>summary</th></tr>{rows}</table>"
     )
+
+
+def _script_json(value: object) -> str:
+    return json.dumps(value).replace("<", "\\u003c")
 
 
 def _document(title: str, queue: str, body: str) -> str:

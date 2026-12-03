@@ -82,7 +82,7 @@ class Answer:
     accepted: bool = False
     at: datetime | None = None
     seconds: float = 0.0
-    session: str = ""
+    sitting: str = ""
 
 
 @dataclass(frozen=True)
@@ -136,7 +136,7 @@ def review_folder() -> Path:
 
 
 def session_path(queue: Queue, name: str = "") -> Path:
-    """Where a queue's session is saved; compare sessions are named for their results file."""
+    """Where a queue's session is saved, under the name given when there is one."""
     return review_folder() / (f"{queue.value}-{name}.json" if name else f"{queue.value}.json")
 
 
@@ -274,7 +274,7 @@ def _answer_document(answer: Answer) -> dict[str, object]:
         "accepted": answer.accepted,
         "at": answer.at.isoformat() if answer.at else None,
         "seconds": answer.seconds,
-        "session": answer.session,
+        "sitting": answer.sitting,
     }
 
 
@@ -289,5 +289,5 @@ def _answer(found: Any) -> Answer:
         accepted=bool(found["accepted"]),
         at=datetime.fromisoformat(found["at"]) if found["at"] else None,
         seconds=float(found["seconds"]),
-        session=str(found["session"]),
+        sitting=str(found["sitting"]),
     )

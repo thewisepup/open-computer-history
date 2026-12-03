@@ -11,7 +11,8 @@ app.py      review_app: the routes (the queue list, a queue's page, one key at a
   +-- review.js  the script: keys and clicks to commands, field focus, the search and note
                  prompts, the progress panel while Tab is held
 
-The command opens the queues and calls serve; tests drive review_app with FastAPI's test
+The command opens the queues and calls serve, importing this package only when it runs, since
+FastAPI and uvicorn come with the dev extra alone; tests drive review_app with FastAPI's test
 client.
 """
 

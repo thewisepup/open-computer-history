@@ -64,8 +64,7 @@ def draw_label_queue(
     clock: Callable[[], float],
     replace_saved: bool,
 ) -> DrawnQueue:
-    """Draw real windows, pre-label them and save them as the label queue, refusing to drop a
-    saved queue's labels unless asked."""
+    """Draw real windows, pre-label them and save them as the label queue."""
     path = session_path(Queue.LABEL)
     if path.exists() and not replace_saved:
         raise DrawRefused(

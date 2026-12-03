@@ -845,13 +845,8 @@ Labels are saved to ~/Library/Application Support/ComputerHistory-dev/eval/real_
 Review page: http://127.0.0.1:8742/ (Ctrl-C stops it)
 ```
 
-Keys (`computer_history/review_page/keymap.py`): Space accepts and goes on,
-Shift+Space accepts the run of same-looking windows, W/S move between the
-project and work type, A/D step the value, E searches projects or types a new
-one, Q copies the previous window's value, R undoes, F flags unsure, 1–4 mark
-an audit or pick a finalist, T writes a note, holding Tab shows progress and
-the time left, Esc goes back to the queue list. Every button works with the
-mouse too. When a queue ends, its report gives each sitting's planted checks
+The keys are listed on the page and in `computer_history/review_page/keymap.py`;
+every button works with the mouse too. When a queue ends, its report gives each sitting's planted checks
 caught (more than one missed asks for that sitting's windows to be checked
 again) and how often re-shown windows got a different label (over 10% says
 the definitions are fuzzy).

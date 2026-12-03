@@ -149,8 +149,7 @@ def read_window_file(path: Path) -> WindowFile:
 
 
 def window_sets(found: object) -> tuple[WindowSet, ...]:
-    """The window sets of a labelled-window document already in memory, refusing a malformed
-    one."""
+    """The window sets of a labelled-window document already in memory."""
     try:
         document = _object(found, "the document")
         return tuple(

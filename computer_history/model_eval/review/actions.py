@@ -55,7 +55,7 @@ class Moment:
 
     at: datetime
     seconds: float
-    session: str
+    sitting: str
 
 
 def apply_key(session: ReviewSession, key: Key, moment: Moment) -> None:
@@ -116,7 +116,7 @@ def _accept(session: ReviewSession, indexes: list[int], moment: Moment) -> None:
             accepted=True,
             at=moment.at,
             seconds=moment.seconds / len(indexes),
-            session=moment.session,
+            sitting=moment.sitting,
         )
     session.position = min(session.position + len(indexes), len(session.order))
 

@@ -28,7 +28,7 @@ from computer_history.classify import (
 from computer_history.cli import app as cli_app
 from computer_history.cli import dev_eval as cli_dev_eval
 from computer_history.model_eval import EVAL_API_KEY_SERVICE, read_window_file
-from computer_history.model_eval.drawing import PRELABEL_MODEL
+from computer_history.model_eval.drawing import PRELABEL_MODEL, REAL_DOMAIN
 from computer_history.model_eval.review import (
     PLANTED_SHARE,
     RESHOWN_WINDOWS,
@@ -78,7 +78,7 @@ def window(n: int, *, title: str = "main.py", text: str = "Chapter 3") -> Labell
 
 def real_set(windows: list[LabelledWindow]) -> WindowSet:
     return WindowSet(
-        domain="real",
+        domain=REAL_DOMAIN,
         brief="",
         projects=(
             ListedProject(1, "Thesis", None, ProjectStatus.CONFIRMED, False),
@@ -113,7 +113,7 @@ class Timer:
 
 
 def page(*, now: datetime = NOW, host: str = REVIEW_HOST) -> TestClient:
-    opened = open_review(results=None, finalists=[], now=now)
+    opened = open_review(profile=Profile.DEV, results=None, finalists=[], now=now)
     app = review_app(
         opened.sessions,
         opened.missing,

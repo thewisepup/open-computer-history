@@ -46,8 +46,7 @@ def review_app(
     clock: Callable[[], datetime],
     timer: Callable[[], float],
 ) -> FastAPI:
-    """The labelling page's routes over the opened queues, answering only requests addressed
-    to the loopback host and saving the session after every key."""
+    """The labelling page's routes over the opened queues, for requests to the loopback host."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(ALLOWED_HOSTS))
     shown: dict[Queue, tuple[int | None, float]] = {}

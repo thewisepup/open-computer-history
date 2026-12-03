@@ -16,7 +16,6 @@ from computer_history.cli import formatting
 from computer_history.cli.db import opened_store
 from computer_history.cli.key_prompt import hidden_key
 from computer_history.cli.timeline import date_arg
-from computer_history.failures import CommandFailed
 from computer_history.model_eval import (
     JEV_MODEL,
     MIN_DOMAIN_ACCURACY,
@@ -31,7 +30,7 @@ from computer_history.model_eval import (
 )
 from computer_history.model_eval.drawing import PRELABEL_MODEL, draw_label_queue
 from computer_history.model_eval.review import Queue, open_review, real_windows_path
-from computer_history.store import DATABASE_NAME, DB_ENV_VAR, Profile, Purpose
+from computer_history.store import DATABASE_NAME, DB_ENV_VAR, Purpose
 
 SYNTHETIC_WINDOWS = "synthetic"
 EVAL_KEY_PROMPT = "OpenRouter API key for the model eval (typing is hidden): "
@@ -51,10 +50,6 @@ COLUMNS = (
 MISSING = "-"
 DRAWN_WINDOWS = 100
 REVIEW_PORT = 8742
-
-
-class ReviewRefused(CommandFailed):
-    """The review page asked of the stable install, which never serves it."""
 
 
 def add_eval_commands(evaluation: argparse.ArgumentParser) -> None:
@@ -233,12 +228,12 @@ def cmd_eval_draw(args: argparse.Namespace) -> int:
 
 
 def cmd_eval_review(args: argparse.Namespace) -> int:
-    if args.profile is not Profile.DEV:
-        raise ReviewRefused("the review page serves only dev's eval folder; run it from a checkout")
+    now = formatting.utc_now()
+    opened = open_review(
+        profile=args.profile, results=args.results, finalists=args.finalist, now=now
+    )
     from computer_history.review_page import REVIEW_HOST, review_app, serve
 
-    now = formatting.utc_now()
-    opened = open_review(results=args.results, finalists=args.finalist, now=now)
     for queue, reason in opened.missing.items():
         print(f"{queue.value} queue: {reason}")
     if opened.reshown:

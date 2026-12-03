@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from computer_history.failures import CommandFailed
 from computer_history.model_eval.results import newest_results, read_results
 from computer_history.model_eval.review.queues import (
     add_reshows,
@@ -22,24 +24,30 @@ from computer_history.model_eval.window_files import (
     read_window_file,
     synthetic_windows_path,
 )
-from computer_history.store import live_folder, refuse_live
+from computer_history.store import Profile, live_folder, refuse_live
+
+REVIEW_SEED = 0
+
+
+class ReviewRefused(CommandFailed):
+    """The review page asked of the stable install, which never serves it."""
 
 
 @dataclass(frozen=True)
 class OpenedReview:
     """The queues ready to review, how many windows were re-shown, and why a queue is missing."""
 
-    sessions: dict[Queue, ReviewSession]
+    sessions: Mapping[Queue, ReviewSession]
     reshown: int
-    missing: dict[Queue, str]
+    missing: Mapping[Queue, str]
 
 
-REVIEW_SEED = 0
-
-
-def open_review(*, results: Path | None, finalists: list[str], now: datetime) -> OpenedReview:
-    """Each queue's saved session, or a new one where it can be built, refusing an eval folder
-    that resolves into the live folder."""
+def open_review(
+    *, profile: Profile, results: Path | None, finalists: list[str], now: datetime
+) -> OpenedReview:
+    """Each queue's saved session, or a new one where it can be built from dev's eval folder."""
+    if profile is not Profile.DEV:
+        raise ReviewRefused("the review page serves only dev's eval folder; run it from a checkout")
     refuse_live([eval_folder().resolve()], [live_folder().resolve()])
     sessions: dict[Queue, ReviewSession] = {}
     missing: dict[Queue, str] = {}

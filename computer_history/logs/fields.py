@@ -30,6 +30,8 @@ class Fields(TypedDict, total=False):
     bootstrap_finished: bool
     proposed: int
     proposals_refused: int
+    suggestions: int
+    dropped: int
     refused: str
     input_tokens: int
     output_tokens: int

@@ -1,24 +1,34 @@
 from __future__ import annotations
 
 import argparse
-import logging
+import json
+import shlex
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 
 from computer_history.classify import (
     ASK_ABOVE_USD,
     MAX_PROMPT_LINE_LENGTH,
+    SUGGEST_LOOKBACK,
     BootstrapEstimate,
     BootstrapOffer,
+    LeftOut,
+    OpenRouterClient,
+    SuggestionKind,
+    Suggestions,
+    WorkTypeSuggestion,
     add_new_work_types,
+    holding_run_lock,
     offer_bootstrap,
-    read_settings,
+    require_api_key,
+    suggest_work_types,
 )
 from computer_history.cli import formatting
-from computer_history.cli.db import store_unavailable
-from computer_history.logs import fields
-from computer_history.sources.capture_spool import agent_config_path
+from computer_history.cli.classify import classifier_settings
+from computer_history.cli.db import opened_store, store_unavailable
+from computer_history.host import COMMAND_NAME
 from computer_history.store import (
     ActiveWorkType,
     NewWorkType,
@@ -35,6 +45,21 @@ ADD_HELP = (
 )
 TYPES_DEST = "types"
 LIST_HELP = "List the active work types with their definition, includes and not."
+SUGGEST_HELP = (
+    "Ask the classifier's model once for work types that fit the last"
+    f" {SUGGEST_LOOKBACK.days} days of classified blocks (once types exist, only the blocks"
+    " none fits), each printed as a work-types add line to paste; stores nothing but the"
+    " call's cost, which counts against the spend cap."
+)
+LEFT_OUT_TEXT = {
+    LeftOut.UNDER_AN_HOUR: "under an hour",
+    LeftOut.PROJECT: "a project",
+    LeftOut.APP: "an app",
+    LeftOut.WEBSITE: "a website",
+    LeftOut.WORK_TYPE: "an existing or archived work type",
+    LeftOut.INVALID: "breaks the work-type rules",
+    LeftOut.OVER_LIMIT: "beyond the most shown",
+}
 OFFER_LINES = {
     BootstrapOffer.ALREADY_QUEUED: (),
     BootstrapOffer.QUEUED: ("Queued: it starts at the next classification run.",),
@@ -42,8 +67,6 @@ OFFER_LINES = {
         "Not queued: the next work-types add offers it again (--yes queues it without asking).",
     ),
 }
-
-log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -141,7 +164,9 @@ def add_work_types_commands(work_types: argparse.ArgumentParser) -> None:
         help=f"queue the bootstrap re-label without asking, even above ${ASK_ABOVE_USD:.2f}",
     )
     commands.add_parser("list", help=LIST_HELP, description=LIST_HELP)
-    for sub in (add, commands.choices["list"]):
+    suggest = commands.add_parser("suggest", help=SUGGEST_HELP, description=SUGGEST_HELP)
+    suggest.add_argument("--json", action="store_true", help="print the suggestions as JSON")
+    for sub in (add, commands.choices["list"], suggest):
         sub.add_argument("--db-path", default=argparse.SUPPRESS, help="SQLite database path")
 
 
@@ -158,9 +183,7 @@ def cmd_add(args: argparse.Namespace) -> int:
     conn = store.conn
     if conn is None:
         return store_unavailable(store)
-    settings = read_settings(agent_config_path(args.database))
-    for problem in settings.problems:
-        log.warning("classifier config problem", extra=fields(error=problem))
+    settings = classifier_settings(args.database)
     now = formatting.utc_now()
     with store:
         added = add_new_work_types(conn, requested, now=now)
@@ -237,7 +260,115 @@ def list_lines(found: list[ActiveWorkType]) -> list[str]:
     return lines
 
 
+def cmd_suggest(args: argparse.Namespace) -> int:
+    settings = classifier_settings(args.database)
+    with opened_store(args.database, Purpose.WRITE_EXISTING) as conn:
+        found = suggest_work_types(
+            conn,
+            OpenRouterClient(require_api_key(args.host, args.profile)),
+            now=formatting.utc_now(),
+            cap=settings.cap,
+            run_lock=partial(holding_run_lock, args.database),
+        )
+    if args.json:
+        print(json.dumps(suggestions_json(found), indent=2))
+    else:
+        for line in suggestion_lines(found):
+            print(line)
+    return 0
+
+
+def add_command(work_type: NewWorkType) -> str:
+    """The work-types add line that adds the type, quoted for the shell, each value after = so
+    one starting with - stays a value."""
+    argv = [COMMAND_NAME, "work-types", "add", f"--type={work_type.name}"]
+    argv.append(f"--definition={work_type.definition}")
+    if work_type.includes:
+        argv.append(f"--includes={', '.join(work_type.includes)}")
+    if work_type.excludes:
+        argv.append(f"--not={', '.join(work_type.excludes)}")
+    return shlex.join(argv)
+
+
+def suggestion_lines(found: Suggestions) -> list[str]:
+    read = formatting.duration(found.read.total_seconds())
+    blocks = f"{found.blocks} {formatting.plural('block', found.blocks)}"
+    days = f"the last {SUGGEST_LOOKBACK.days} days"
+    source = (
+        f"{read} of {days} that fits no work type ({blocks})"
+        if found.untyped_only
+        else f"{read} classified in {days} ({blocks})"
+    )
+    lines = [f"Work-type suggestions from {source}, run {found.run_id}, ${found.usage.cost:.4f}:"]
+    if not found.suggestions:
+        lines.append("  none: the model offered no candidate that could be kept")
+    for suggestion in found.suggestions:
+        lines += ["", *_suggestion_lines(suggestion)]
+    if found.left_out:
+        left = ", ".join(
+            f"{count} {LEFT_OUT_TEXT[reason]}" for reason, count in found.left_out.items()
+        )
+        lines += ["", f"Left out: {left}."]
+    lines.append("Nothing is stored until you run an add line.")
+    return lines
+
+
+def _suggestion_lines(suggestion: WorkTypeSuggestion) -> list[str]:
+    work_type = suggestion.work_type
+    spent = formatting.duration(suggestion.time.total_seconds())
+    examples = "; ".join(formatting.printable(e) for e in suggestion.examples)
+    shown = [f"    e.g. {examples}"] if examples else []
+    if suggestion.kind is SuggestionKind.WIDEN:
+        return [
+            f'  widen "{work_type.name}" ({spent}): add to its includes',
+            f"    {', '.join(work_type.includes)}",
+            *shown,
+        ]
+    return [
+        f"  {work_type.name} ({spent}): {work_type.definition}",
+        *shown,
+        f"    {add_command(work_type)}",
+    ]
+
+
+def suggestions_json(found: Suggestions) -> dict[str, object]:
+    return {
+        "untyped_only": found.untyped_only,
+        "blocks": found.blocks,
+        "hours_read": _hours(found.read.total_seconds()),
+        "run_id": found.run_id,
+        "cost_usd": found.usage.cost,
+        "suggestions": [_suggestion_json(s) for s in found.suggestions],
+        "left_out": {reason.value: count for reason, count in found.left_out.items()},
+    }
+
+
+def _suggestion_json(suggestion: WorkTypeSuggestion) -> dict[str, object]:
+    work_type = suggestion.work_type
+    shown: dict[str, object] = {"kind": suggestion.kind.value, "name": work_type.name}
+    if suggestion.kind is SuggestionKind.NEW:
+        shown |= {
+            "definition": work_type.definition,
+            "includes": list(work_type.includes),
+            "not": list(work_type.excludes),
+        }
+    else:
+        shown["add_includes"] = list(work_type.includes)
+    shown |= {
+        "hours": _hours(suggestion.time.total_seconds()),
+        "examples": list(suggestion.examples),
+    }
+    if suggestion.kind is SuggestionKind.NEW:
+        shown["command"] = add_command(work_type)
+    return shown
+
+
+def _hours(seconds: float) -> float:
+    return round(seconds / 3600, 2)
+
+
 WORK_TYPES_HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "add": cmd_add,
     "list": cmd_list,
+    "suggest": cmd_suggest,
 }

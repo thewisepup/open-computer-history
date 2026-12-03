@@ -35,5 +35,6 @@ def resolve_spool_path(
 
 
 def agent_config_path(db_path: Path) -> Path:
-    """The config file the agent and the watchdog read sits beside the database."""
+    """The config file the agent, the watchdog and the classifier read sits beside the
+    database."""
     return db_path.parent / AGENT_CONFIG_NAME

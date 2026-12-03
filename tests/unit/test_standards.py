@@ -442,6 +442,9 @@ BRANCH_COMPARES = (ast.Eq, ast.NotEq, ast.In, ast.NotIn)
 STREAM_NAME_SUFFIX = "_SOURCE"
 STRING_CONSTANTS_COMPARED = {
     "KEPT_STATUS": "screenshot statuses are spool values still waiting for their own Enum",
+    "NAME_PUNCTUATION": "a set of characters a project name may hold, checked one at a time",
+    "NEW_PROJECT": "a reserved reply word that a free-text project name must not take",
+    "NO_PROJECT": "a reserved reply word that a free-text project name must not take",
 }
 
 

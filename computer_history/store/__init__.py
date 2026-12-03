@@ -12,9 +12,9 @@ projects, work_types -> the projects and work types a window may be labelled wit
                         in the caller's transaction
 ledger               -> the classified frontier (one row per decided classification window,
                         its window label and missing streams, late_windows: those late data
-                        has reached) and classification_runs, written and read back;
-                        labelled_time_since, the labelled time since a moment; grid_floor,
-                        the window an instant falls in
+                        has reached) and classification_runs, written and read back, with
+                        what runs spent; labelled_time_since, the labelled time since a
+                        moment; grid_floor, the window an instant falls in
 calls                -> the call audit: each model call's prompt, reply, errors and cost,
                         pruned by age
 blocks               -> record_windows: ledger rows (replacing those taken again for late data)
@@ -57,6 +57,7 @@ from computer_history.store.db import (
 )
 from computer_history.store.ledger import (
     CLASSIFICATION_WINDOW,
+    CapLimit,
     DecidedWindow,
     LedgerRow,
     RunRecord,
@@ -65,6 +66,8 @@ from computer_history.store.ledger import (
     WindowLabel,
     WindowOutcome,
     WindowRecord,
+    capped_runs_since,
+    cost_per_sent_window,
     decided_window_starts,
     finish_run,
     grid_floor,
@@ -72,6 +75,9 @@ from computer_history.store.ledger import (
     late_windows,
     ledger_rows,
     recent_runs,
+    record_run_totals,
+    reopen_capped_windows,
+    run_cost_since,
     run_record,
     start_run,
     window_record,
@@ -172,6 +178,7 @@ __all__ = [
     "VERSIONS_FOLDER_NAME",
     "ActiveWorkType",
     "CallCounts",
+    "CapLimit",
     "ClassificationCall",
     "DatabaseCopy",
     "DatabaseExists",
@@ -215,10 +222,12 @@ __all__ = [
     "add_proposed_project",
     "backup_database",
     "blocks_between",
+    "capped_runs_since",
     "configured_db_path",
     "connect",
     "connect_immutable",
     "content_digest",
+    "cost_per_sent_window",
     "data_folder",
     "decided_window_starts",
     "default_db_path",
@@ -249,14 +258,17 @@ __all__ = [
     "rebuild_signals",
     "recent_runs",
     "record_correction",
+    "record_run_totals",
     "record_windows",
     "refuse_live",
     "refuse_live_in_dev",
+    "reopen_capped_windows",
     "replace_atomically",
     "resolve_db_path",
     "resolve_dev_db_path",
     "restore_database",
     "run_call_counts",
+    "run_cost_since",
     "run_record",
     "running_code",
     "schema_version",

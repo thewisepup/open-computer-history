@@ -38,9 +38,9 @@ from computer_history.store import (
     signals_between,
 )
 
-HORIZON = timedelta(days=14)
 STALLED_AFTER = timedelta(hours=2)
 STARTUP_WAIT = timedelta(minutes=30)
+HORIZON = timedelta(days=14)
 SETTLED_STREAMS = (WINDOW_SOURCE, AFK_SOURCE, WEB_SOURCE)
 MAX_TITLES_PER_APP = 8
 MAX_URLS_PER_APP = 8
@@ -137,10 +137,15 @@ class SettledSpan:
 
 
 def settled_range(
-    conn: sqlite3.Connection, now: datetime, health: SourceHealth, started: datetime | None
+    conn: sqlite3.Connection,
+    now: datetime,
+    health: SourceHealth,
+    started: datetime | None,
+    horizon: timedelta,
 ) -> SettledSpan | None:
-    """The whole windows every working stream has settled, with the missing streams in them, or
-    None when ActivityWatch has settled nothing."""
+    """The whole windows every working stream has settled, from where history begins but no
+    earlier than the horizon, with the missing streams in them, or None when ActivityWatch has
+    settled nothing."""
     settled = [
         (stream, progress.settled_until, progress.advanced_at)
         for stream in SETTLED_STREAMS
@@ -172,7 +177,7 @@ def settled_range(
             pass
     if health.agent_dead_since is not None:
         _miss(missing_since, list(captured), health.agent_dead_since)
-    start = max(grid_floor(first), grid_floor(now - HORIZON))
+    start = max(grid_floor(first), grid_floor(now - horizon))
     end = grid_floor(min(bounds))
     return SettledSpan(start, end, missing_since) if start < end else None
 

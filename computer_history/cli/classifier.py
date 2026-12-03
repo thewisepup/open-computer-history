@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import argparse
-import getpass
-import sys
 from collections.abc import Callable
 
-from computer_history.classify import ApiKeyNotStored, store_api_key
+from computer_history.classify import store_api_key
+from computer_history.cli.key_prompt import hidden_key
 
 KEY_PROMPT = "OpenRouter API key (typing is hidden): "
 
@@ -24,14 +23,7 @@ def cmd_classifier(args: argparse.Namespace) -> int:
 
 
 def cmd_set_key(args: argparse.Namespace) -> int:
-    try:
-        key = getpass.getpass(KEY_PROMPT)
-    except EOFError:
-        key = ""
-    except KeyboardInterrupt:
-        print(file=sys.stderr)
-        raise ApiKeyNotStored("interrupted, nothing stored") from None
-    service = store_api_key(args.host, args.profile, key)
+    service = store_api_key(args.host, args.profile, hidden_key(KEY_PROMPT))
     print(f'Stored the OpenRouter API key in the Keychain entry "{service}".')
     return 0
 

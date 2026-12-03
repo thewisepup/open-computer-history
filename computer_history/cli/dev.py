@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping
 from datetime import date
 from pathlib import Path
 
+from computer_history.cli.dev_eval import add_eval_commands, cmd_eval
 from computer_history.cli.formatting import copy_lines
 from computer_history.store import (
     DB_ENV_VAR,
@@ -61,6 +62,11 @@ def add_dev_commands(dev: argparse.ArgumentParser) -> None:
     snapshot.add_argument(
         "--force", action="store_true", help="replace the database already at that path"
     )
+    help_text = (
+        "The model eval: run scores models on labelled windows, set-key stores the eval's own"
+        " OpenRouter API key."
+    )
+    add_eval_commands(commands.add_parser("eval", help=help_text, description=help_text))
 
 
 def _add_dataset_inputs(build: argparse.ArgumentParser) -> None:
@@ -136,4 +142,5 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
 DEV_HANDLERS: Mapping[str, Callable[[argparse.Namespace], int]] = {
     "build-db": cmd_build_db,
     "snapshot": cmd_snapshot,
+    "eval": cmd_eval,
 }

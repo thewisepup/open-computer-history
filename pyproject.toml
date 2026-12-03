@@ -26,6 +26,7 @@ include = ["computer_history*"]
 [tool.setuptools.package-data]
 "computer_history.store" = ["migrations/*.sql"]
 "computer_history.scrub" = ["gitleaks.toml", "gitleaks-LICENSE.txt"]
+"computer_history.model_eval" = ["synthetic_windows.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -389,7 +389,7 @@ COMMANDS: dict[str, Command] = {
         Command(
             "dev",
             "Developer tools: build-db makes a database of synthetic history, snapshot copies the"
-            " live database into the dev folder.",
+            " live database into the dev folder, eval scores models on labelled windows.",
             cmd_dev,
             add_dev_commands,
         ),

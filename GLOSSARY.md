@@ -382,6 +382,14 @@ _Avoid_: Honeypot, trap, canary
 A real project left out of the list a model is given during an eval, so its windows test whether the model says no listed project fits.
 _Avoid_: Held-out project, unknown project
 
+**Eval gate**:
+A bar a candidate model must clear in the eval to be picked at all, whatever its accuracy: enough valid output, an endpoint with zero data retention and structured output, fast enough calls, and a projected monthly cost under the spend cap.
+_Avoid_: Threshold, requirement
+
+**Domain floor**:
+The least project accuracy a candidate model must reach on the synthetic labelled windows of every kind of work (research, sales, design, operations), so the model picked isn't fitted only to the user's own work.
+_Avoid_: Minimum score, cutoff
+
 ### Review
 
 **Weekly review**:

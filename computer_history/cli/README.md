@@ -479,7 +479,7 @@ never notifies. Everything down to `Backups:` is the given database's own, and
 without reading the key, shows where classification stands and what it spent
 against its spend cap (see `classify` below), and counts the active work
 types, or nudges toward adding some while there are none and toward
-suggestions once over a fifth of the last week fits none. The
+suggestions once too much of the last week fits none. The
 three `Stable` sections describe the stable install whichever profile runs.
 `Watchdog checks` are the watchdog's findings, judged now by its thresholds,
 in the same words as `Stable watchdog`. Gaps are unobserved time, never assumed
@@ -1032,14 +1032,15 @@ computer-history work-types suggest           # text, one add line per candidate
 computer-history work-types suggest --json    # the same suggestions as JSON
 ```
 
-One call to the classifier's model over the last 7 days of blocks (summary,
+One call to the classifier's model over the last week of blocks (summary,
 tags, project, top apps and domains, time). The model groups block ids into
-candidates; the code sums each one's time, picks up to 3 example summaries,
-and leaves out anything under an hour, anything named like a project, a top
-app or a work type you have (an archived type counts as rejected), and
-anything `work-types add` would refuse. Nothing is stored but the call's cost,
-which counts against the spend cap like a classification run (`classify runs`
-lists it). Real output through the CLI with the test suite's fake model:
+candidates; the code sums each one's time, picks a few example summaries,
+and leaves out anything too short, anything named like a project, a top app,
+a website or a work type you have (an archived type counts as rejected), and
+anything `work-types add` would refuse. Nothing is stored but the call's
+cost, which counts against the spend cap; `classify runs` lists the call as a
+`work-type suggestion`, and status's `last run` stays the last classification
+run. Real output through the CLI with the test suite's fake model:
 
 ```
 $ computer-history work-types suggest
@@ -1048,29 +1049,30 @@ Work-type suggestions from 5h classified in the last 7 days (4 blocks), run 5, $
 
   writing (3h): prose written for other people
     e.g. Wrote the spend cap section of the spec; Drafted the wedding toast
-    computer-history work-types add --type writing --definition 'prose written for other people' --includes 'docs prose, drafting'
+    computer-history work-types add --type=writing '--definition=prose written for other people' '--includes=docs prose, drafting'
 
-  code review (1h 30m): time spent on code review
+  code review (1h 30m): -reading someone else's change
     e.g. Reviewed the digest pull request
-    computer-history work-types add --type 'code review' --definition 'time spent on code review'
+    computer-history work-types add '--type=code review' '--definition=-reading someone else'"'"'s change'
 
-Left out: 1 a project, 1 an app, 1 an existing or archived work type, 1 breaks the work-type rules, 1 under an hour.
+Left out: 1 a project, 1 an app, 1 a website, 1 an existing or archived work type, 1 breaks the work-type rules, 1 under an hour.
 Nothing is stored until you run an add line.
 ```
 
-Once work types exist it reads only the blocks with none, and may offer to
-widen a type instead: the words to add to its includes, printed as text until
-a command can change a type. It makes no call under 4 classified hours (or
-under an untyped hour once types exist) or at the spend cap:
+Once work types exist it reads only the blocks with no active type, and may
+offer to widen a type instead: the words to add to its includes, printed as
+text until a command can change a type. It makes no call when the week holds
+too little classified (or untyped) time, or when the call, priced by its own
+size, would cross the spend cap:
 
 ```
 $ computer-history work-types suggest
 Profile dev (branch 295-work-types-suggest at 1a2b3c4), database .../ComputerHistory-dev/history.db
-work-types suggest failed: not enough activity yet: 3.9h classified in the last 7 days, suggestions need 4.0h
+work-types suggest failed: not enough activity yet: 3h 55m classified in the last 7 days, suggestions need 4h
 ```
 
-`status` points here once over a fifth of the last week's classified time
-has no work type.
+`status` points here once too much of the last week's classified time fits
+no work type.
 
 ## logs — what the commands did
 

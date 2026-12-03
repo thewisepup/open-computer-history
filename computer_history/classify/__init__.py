@@ -16,8 +16,9 @@ the day's blocks read back.
       |          records name the run and the call, never their text; a failed call in the
       |          first minutes after a start or wake raises its own failure
       +-- spend.py    the spend cap: what runs started this local day and month spent, a
-      |               call's estimate from the last week's cost per window, the limit a call
-      |               would cross, and whether a full call would cross one now
+      |               call's estimate from the last week's cost per window (or per token),
+      |               the limit a call would cross, and whether a full call would cross one
+      |               now
       +-- startup.py  the startup gate: for half an hour at most after the newest start
       |               or wake, wait while records from before it or the wake's own are in
       |               the spool, and until ActivityWatch has answered since
@@ -60,6 +61,7 @@ the day's blocks read back.
                       reading it) through the host adapter; with no key,
                       classification is off
 
+signals.py   refuse while the signals were projected by an older projection version
 run_lock.py  one run at a time: a lock file beside the database, which a second run waits
              up to a minute for and then gives up, and which the OS lets go when a run dies
 streak.py    each run counted on its own failure streak (a file beside the database):
@@ -81,15 +83,16 @@ audit.py     the call audit: calls past retention pruned (by the command, before
 work_types.py  the user's vocabulary: new work types checked (1-3 word names unique on the
                match key, one-line definitions, "not" naming known types, a prompt line of
                at most 300 characters) and stored together; each type's prompt line; the
-               last week's blocks and their untyped time; the status nudge while none
-               exist, and once over a fifth of the week fits none
-  +-- suggest.py  work-type suggestions: refused under 4 classified hours (or an untyped
-                  hour once types exist) or at the spend cap, else one call over the
-                  week's blocks (only untyped ones once types exist) with their top apps
-                  and domains, made as a run of its own so it counts against the cap;
-                  candidates kept only as add would take them (or as includes an active
-                  type gains), naming no project, app or known type, an hour or more of
-                  the blocks each was first to name, longest first, at most 12
+               last week's blocks, their untyped time and whether that is enough to
+               suggest from; the status nudge while none exist, and once too much of the
+               week fits none
+  +-- suggest.py  work-type suggestions: refused with too little of the week or when the
+                  call, priced by its own size, would cross the spend cap; else one call
+                  over the week's blocks with no active type, their top apps and domains
+                  beside them, made as a suggestion run (no digest version) so it counts
+                  against the cap; candidates kept only as add would take them (or as
+                  includes an active type gains), naming no project, app, website or known
+                  type, long enough over the blocks each was first to name, longest first
 
 Commands build an OpenRouterClient from the key and pass it down; tests pass the
 scripted fake model kept beside the fake host adapter.
@@ -137,7 +140,7 @@ from computer_history.classify.digest import window_key
 from computer_history.classify.frontier import FrontierState, Unsettled, frontier_state
 from computer_history.classify.run import RunReport, classify_once
 from computer_history.classify.run_lock import RUN_LOCK_NAME, RunBusy, holding_run_lock
-from computer_history.classify.settings import read_settings
+from computer_history.classify.settings import ClassifierSettings, read_settings
 from computer_history.classify.spend import (
     CapLimit,
     Capped,
@@ -154,6 +157,7 @@ from computer_history.classify.streak import (
     classify_streak,
 )
 from computer_history.classify.suggest import (
+    LeftOut,
     SuggestionKind,
     Suggestions,
     WorkTypeSuggestion,
@@ -188,9 +192,11 @@ __all__ = [
     "ApiKeyNotStored",
     "CapLimit",
     "Capped",
+    "ClassifierSettings",
     "DayTimeline",
     "FrontierState",
     "HttpAnswer",
+    "LeftOut",
     "Message",
     "ModelCallFailed",
     "ModelClient",

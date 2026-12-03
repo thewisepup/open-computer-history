@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import Enum
 
-from computer_history.classify.audit import stored_prompt
+from computer_history.classify.audit import record_call, stored_prompt
 from computer_history.classify.client import (
     MODEL,
     ModelCallFailed,
@@ -29,6 +29,7 @@ from computer_history.classify.labels import (
 )
 from computer_history.classify.prompt import MAX_BATCH_WINDOWS, Hint, build_request, project_choices
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN, Attribution, attribute
+from computer_history.classify.signals import require_current_signals
 from computer_history.classify.spend import (
     Capped,
     SpendCap,
@@ -57,12 +58,10 @@ from computer_history.classify.windows import (
 from computer_history.failures import CommandFailed
 from computer_history.host import Host, HostError
 from computer_history.logs import Fields, Outcome, fields, unit
-from computer_history.sources import projection_state
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
     ActiveWorkType,
     CapLimit,
-    ClassificationCall,
     DecidedWindow,
     ListedProject,
     ProjectStatus,
@@ -72,7 +71,6 @@ from computer_history.store import (
     WindowOutcome,
     active_work_types,
     finish_run,
-    insert_call,
     late_windows,
     ledger_rows,
     listed_projects,
@@ -87,11 +85,6 @@ FAILURES_AFTER_START = (ModelTimeout, ModelUnreachable)
 MAX_BATCH_GAP = timedelta(minutes=30)
 
 log = logging.getLogger(__name__)
-
-
-class SignalsOutdated(CommandFailed):
-    """Stored signals were projected before this code's projection version, so they may still
-    hold secrets."""
 
 
 class ClassifyFailed(CommandFailed):
@@ -229,17 +222,6 @@ def classify_once(
     if report.capped is not None and notify:
         _notify_capped(host, report.capped, cap)
     return report
-
-
-def require_current_signals(conn: sqlite3.Connection) -> None:
-    """Raise SignalsOutdated while the signals were projected by an older projection version."""
-    projection = projection_state(conn)
-    if not projection.current:
-        raise SignalsOutdated(
-            f"signals were projected with projection v{projection.stored}, before this code's"
-            f" v{projection.code}, and may still hold secrets; run `computer-history"
-            " rebuild-signals` first"
-        )
 
 
 def _classify_day(
@@ -550,22 +532,16 @@ class _CallAudit:
     ) -> int:
         """Record the call with its error, or with the windows its reply left unlabelled."""
         latency_ms = round((time.monotonic() - self._began) * 1000)
-        call_id = insert_call(
+        call_id = record_call(
             self._conn,
-            ClassificationCall(
-                self._run_id,
-                self._starts,
-                self._prompt,
-                reply,
-                tuple(rejected) if error is None else (f"{error}: {detail}" if detail else error,),
-                None if usage is None else usage.prompt_tokens,
-                None if usage is None else usage.completion_tokens,
-                None if usage is None else usage.cost,
-                latency_ms,
-                MODEL,
-                DIGEST_VERSION,
-                self._now,
-            ),
+            self._run_id,
+            self._starts,
+            self._prompt,
+            reply,
+            usage,
+            tuple(rejected) if error is None else (f"{error}: {detail}" if detail else error,),
+            latency_ms,
+            self._now,
         )
         record: Fields = {
             "classification_run": self._run_id,

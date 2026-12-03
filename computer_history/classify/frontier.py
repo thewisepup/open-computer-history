@@ -14,6 +14,7 @@ from computer_history.classify.windows import (
 )
 from computer_history.store import (
     FailedWindows,
+    RunKind,
     RunRecord,
     failed_windows,
     get_progress,
@@ -43,7 +44,7 @@ def frontier_state(
     conn: sqlite3.Connection, now: datetime, health: SourceHealth, horizon: timedelta
 ) -> FrontierState:
     """Read where classification stands, writing nothing."""
-    newest = recent_runs(conn, 1)
+    newest = recent_runs(conn, 1, RunKind.CLASSIFY)
     until, backlog, unsettled = None, None, None
     span = settled_range(conn, now, health, startup_gate(conn, now, health).since, horizon)
     if span is None:

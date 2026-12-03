@@ -6,13 +6,14 @@ import logging
 import sqlite3
 import time
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import cast
 
-from computer_history.classify.audit import stored_prompt
+from computer_history.classify.audit import record_call, stored_prompt
 from computer_history.classify.client import (
     MODEL,
     Message,
@@ -23,17 +24,16 @@ from computer_history.classify.client import (
     Role,
     Usage,
 )
-from computer_history.classify.digest import DIGEST_VERSION
 from computer_history.classify.labels import Rejection
-from computer_history.classify.prompt import MAX_BATCH_WINDOWS, fence_tag
-from computer_history.classify.run import require_current_signals
-from computer_history.classify.spend import SpendCap, call_estimate, current_cap
+from computer_history.classify.prompt import fence_tag
+from computer_history.classify.signals import require_current_signals
+from computer_history.classify.spend import SpendCap, cap_reached, token_estimate
+from computer_history.classify.text_budget import CHARS_PER_TOKEN
 from computer_history.classify.timeline import UNASSIGNED
 from computer_history.classify.work_types import (
     MAX_NAME_WORDS,
     MIN_SUGGESTION_TIME,
     SUGGEST_LOOKBACK,
-    SUGGEST_MIN_CLASSIFIED,
     WorkTypeRefused,
     addable_work_type,
     classified_time,
@@ -44,14 +44,11 @@ from computer_history.logs import Fields, Run, unit
 from computer_history.sources.activitywatch import WEB_SOURCE, WINDOW_SOURCE
 from computer_history.store import (
     ActiveWorkType,
-    ClassificationCall,
     NewWorkType,
     RunStatus,
     RunTotals,
     StoredBlock,
-    active_work_types,
     finish_run,
-    insert_call,
     project_for_name,
     signals_between,
     start_run,
@@ -60,14 +57,17 @@ from computer_history.store import (
 from computer_history.text import match_key
 
 SCHEMA_NAME = "work_type_suggestions"
-MIN_ASKED = 3
+PROMPT_MIN_CANDIDATES = 3
 MAX_SUGGESTIONS = 12
 MAX_EXAMPLES = 3
 TOP_PER_BLOCK = 3
 OUTPUT_TOKENS_BASE = 2000
 OUTPUT_TOKENS_PER_BLOCK = 4
+WEB_HOST_PREFIX = "www."
 
 log = logging.getLogger(__name__)
+
+RunLock = Callable[[], AbstractContextManager[object]]
 
 
 class SuggestRefused(CommandFailed):
@@ -86,12 +86,13 @@ class SuggestionKind(Enum):
 class LeftOut(Enum):
     """Why a candidate the model gave is not shown."""
 
-    UNDER_AN_HOUR = "under an hour"
-    PROJECT = "a project"
-    APP = "an app"
-    WORK_TYPE = "an existing or archived work type"
-    INVALID = "breaks the work-type rules"
-    OVER_LIMIT = f"beyond the {MAX_SUGGESTIONS} shown"
+    UNDER_AN_HOUR = "under-an-hour"
+    PROJECT = "project"
+    APP = "app"
+    WEBSITE = "website"
+    WORK_TYPE = "work-type"
+    INVALID = "invalid"
+    OVER_LIMIT = "over-limit"
 
 
 @dataclass(frozen=True)
@@ -129,61 +130,90 @@ class _Candidate:
 
 
 @dataclass(frozen=True)
+class _Kept:
+    candidate: _Candidate
+    work_type: NewWorkType
+
+
+@dataclass(frozen=True)
 class _BlockActivity:
     apps: tuple[str, ...]
     domains: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class _TakenNames:
+    """The names a candidate may not have: apps, websites and every work type, by match key."""
+
+    apps: frozenset[str]
+    websites: frozenset[str]
+    work_types: frozenset[str]
+
+    def reason(self, conn: sqlite3.Connection, name: str) -> LeftOut | None:
+        key = match_key(name)
+        if project_for_name(conn, name) is not None:
+            return LeftOut.PROJECT
+        if key in self.apps:
+            return LeftOut.APP
+        if key in self.websites:
+            return LeftOut.WEBSITE
+        if key in self.work_types:
+            return LeftOut.WORK_TYPE
+        return None
+
+
 def suggest_work_types(
-    conn: sqlite3.Connection, client: ModelClient, *, now: datetime, cap: SpendCap
+    conn: sqlite3.Connection,
+    client: ModelClient,
+    *,
+    now: datetime,
+    cap: SpendCap,
+    run_lock: RunLock,
 ) -> Suggestions:
-    """Ask the model once for work types that fit the last week's blocks (only the untyped ones
-    once types exist), keeping candidates of at least an hour that name no project, app or
-    known type."""
+    """Ask the model once for work types that fit the last week's blocks with no active type,
+    keeping candidates of at least an hour that name no project, app, website or known type."""
     require_current_signals(conn)
-    types = {match_key(w.name): w for w in active_work_types(conn)}
     week = classified_time(conn, now)
-    if week.total < SUGGEST_MIN_CLASSIFIED:
-        raise SuggestRefused(
-            f"not enough activity yet: {_hours(week.total)} classified in the last"
-            f" {SUGGEST_LOOKBACK.days} days, suggestions need {_hours(SUGGEST_MIN_CLASSIFIED)}"
-        )
-    if types and week.untyped < MIN_SUGGESTION_TIME:
-        raise SuggestRefused(
-            f"not enough activity yet without a work type: {_hours(week.untyped)} of the last"
-            f" {SUGGEST_LOOKBACK.days} days fits none, a suggestion needs"
-            f" {_hours(MIN_SUGGESTION_TIME)}"
-        )
-    capped = current_cap(conn, cap, now)
+    if (too_little := week.too_little()) is not None:
+        raise SuggestRefused(too_little)
+    blocks = {b.id: (b, t) for b, t in week.untyped_blocks}
+    activity = _block_activity(conn, [b for b, _ in blocks.values()], now)
+    request = _request(blocks, activity, week.active)
+    tokens = len(stored_prompt(request)) // CHARS_PER_TOKEN + request.max_tokens
+    estimate = token_estimate(conn, tokens, now)
+    capped = cap_reached(conn, cap, now, estimate)
     if capped is not None:
         raise SuggestRefused(
             f"capped: the {capped.limit.value} spend cap is reached until"
             f" {capped.until.astimezone():%Y-%m-%d %H:%M}"
         )
-    blocks = {b.id: (b, t) for b, t in week.blocks if not types or b.work_type is None}
-    activity = _block_activity(conn, [b for b, _ in blocks.values()], now)
-    request = _request(blocks, activity, list(types.values()))
     with unit(log, "work-type suggestion finished", failed=(SuggestFailed,)) as summary:
-        run_id = start_run(
-            conn,
-            started_at=now,
-            range_start=now - SUGGEST_LOOKBACK,
-            range_end=now,
-            model=MODEL,
-            digest_version=DIGEST_VERSION,
-        )
+        with run_lock():
+            run_id = start_run(
+                conn,
+                started_at=now,
+                range_start=now - SUGGEST_LOOKBACK,
+                range_end=now,
+                model=MODEL,
+                digest_version=None,
+            )
         summary.add(classification_run=run_id, blocks=len(blocks))
-        reply = _ask(conn, client, request, run_id, now, summary)
+        reply = _ask(conn, client, request, run_id, now, estimate, summary)
         candidates, invalid = _candidates(reply)
-        app_keys = {match_key(app) for found in activity.values() for app in found.apps}
-        kept, left_out = _kept(conn, candidates, types, app_keys)
+        found = list(activity.values())
+        taken = _TakenNames(
+            frozenset(match_key(app) for each in found for app in each.apps),
+            frozenset(name for each in found for d in each.domains for name in _website_names(d)),
+            frozenset(work_type_names(conn)),
+        )
+        kept, left_out = _kept(conn, candidates, week.active, taken)
         left_out[LeftOut.INVALID] += invalid
         suggestions = _counted(kept, blocks, left_out)
         summary.add(suggestions=len(suggestions), dropped=sum(left_out.values()))
     return Suggestions(
         tuple(suggestions),
         {reason: count for reason, count in left_out.items() if count},
-        bool(types),
+        bool(week.active),
         len(blocks),
         sum((t for _, t in blocks.values()), timedelta()),
         run_id,
@@ -197,10 +227,10 @@ def _ask(
     request: ModelRequest,
     run_id: int,
     now: datetime,
+    estimate: float,
     summary: Run,
 ) -> ModelReply:
-    """Make the call within its own run, so its cost counts against the spend cap, writing its
-    row in the call audit."""
+    """Make the call and record it, failing on a call or reply that brings back nothing."""
     began = time.monotonic()
     try:
         reply = client.complete(request)
@@ -208,19 +238,19 @@ def _ask(
         failed = exc if isinstance(exc, ModelCallFailed) else None
         usage = None if failed is None else failed.usage
         error = type(exc).__name__
-        summary.add(**_record(conn, run_id, request, now, began, None, usage, error))
+        summary.add(**_finish(conn, run_id, request, now, began, None, usage, error, estimate))
         if failed is not None:
             raise SuggestFailed(f"the model call failed: {failed}") from failed
         raise
     rejection = _rejection(reply)
     error = None if rejection is None else rejection.value
-    summary.add(**_record(conn, run_id, request, now, began, reply.text, reply.usage, error))
+    summary.add(**_finish(conn, run_id, request, now, began, reply.text, reply.usage, error, 0))
     if error is not None:
         raise SuggestFailed(f"the model's reply could not be read ({error})")
     return reply
 
 
-def _record(
+def _finish(
     conn: sqlite3.Connection,
     run_id: int,
     request: ModelRequest,
@@ -229,33 +259,18 @@ def _record(
     reply: str | None,
     usage: Usage | None,
     error: str | None,
+    unpriced: float,
 ) -> Fields:
-    """Write the call's row and finish its run, a call that reported no cost counted at the
-    estimate of a full classification call, and return the fields its summary record gains."""
+    """Write the call's row and finish its run, returning its summary fields."""
     latency_ms = round((time.monotonic() - began) * 1000)
-    cost = call_estimate(conn, MAX_BATCH_WINDOWS, now) if usage is None else usage.cost
-    call_id = insert_call(
-        conn,
-        ClassificationCall(
-            run_id,
-            (),
-            stored_prompt(request),
-            reply,
-            () if error is None else (error,),
-            None if usage is None else usage.prompt_tokens,
-            None if usage is None else usage.completion_tokens,
-            None if usage is None else usage.cost,
-            latency_ms,
-            MODEL,
-            DIGEST_VERSION,
-            now,
-        ),
-    )
+    errors = () if error is None else (error,)
+    prompt = stored_prompt(request)
+    call_id = record_call(conn, run_id, (), prompt, reply, usage, errors, latency_ms, now)
     totals = RunTotals(
         {},
         0 if usage is None else usage.prompt_tokens,
         0 if usage is None else usage.completion_tokens,
-        cost,
+        unpriced if usage is None else usage.cost,
     )
     finish_run(
         conn,
@@ -269,7 +284,7 @@ def _record(
         "call": call_id,
         "input_tokens": totals.input_tokens,
         "output_tokens": totals.output_tokens,
-        "cost_usd": cost,
+        "cost_usd": totals.cost,
     }
     if error is not None:
         record["error"] = error
@@ -301,11 +316,14 @@ def _candidate(item: object) -> _Candidate | None:
     if not isinstance(item, dict):
         return None
     found = cast(dict[str, object], item)
-    kind, name, definition = found.get("kind"), found.get("name"), found.get("definition")
+    try:
+        kind = SuggestionKind(found.get("kind"))
+    except ValueError:
+        return None
+    name, definition = found.get("name"), found.get("definition")
     includes, excludes, blocks = (_list(found.get(key)) for key in ("includes", "not", "blocks"))
     if (
-        kind not in {k.value for k in SuggestionKind}
-        or not isinstance(name, str)
+        not isinstance(name, str)
         or not isinstance(definition, str)
         or includes is None
         or excludes is None
@@ -315,7 +333,7 @@ def _candidate(item: object) -> _Candidate | None:
     ):
         return None
     return _Candidate(
-        SuggestionKind(kind),
+        kind,
         name,
         definition,
         tuple(cast(list[str], includes)),
@@ -331,82 +349,92 @@ def _list(value: object) -> list[object] | None:
 def _kept(
     conn: sqlite3.Connection,
     candidates: Sequence[_Candidate],
-    types: Mapping[str, ActiveWorkType],
-    app_keys: set[str],
-) -> tuple[list[tuple[_Candidate, SuggestionKind, NewWorkType]], Counter[LeftOut]]:
-    """The candidates as add would take them, or as the includes a type would gain, without
-    those naming a project, an app or a known type."""
+    active: Sequence[ActiveWorkType],
+    taken: _TakenNames,
+) -> tuple[list[_Kept], Counter[LeftOut]]:
+    """The candidates as add would take them, or as the includes an active type would gain."""
     left_out: Counter[LeftOut] = Counter()
-    known = work_type_names(conn)
-    active = {key: w.name for key, w in types.items()}
-    kept: list[tuple[_Candidate, SuggestionKind, NewWorkType]] = []
+    by_key = {match_key(w.name): w for w in active}
+    names = {key: w.name for key, w in by_key.items()}
+    kept: list[_Kept] = []
     seen: set[str] = set()
     for candidate in candidates:
-        key = match_key(candidate.name)
         if candidate.kind is SuggestionKind.WIDEN:
-            widened = _widened(candidate, types.get(key))
-            if widened is None or key in seen:
-                left_out[LeftOut.INVALID] += 1
-                continue
-            seen.add(key)
-            kept.append((candidate, SuggestionKind.WIDEN, widened))
-            continue
-        try:
-            work_type = addable_work_type(_requested(candidate, active), active)
-        except WorkTypeRefused:
-            left_out[LeftOut.INVALID] += 1
-            continue
-        key = match_key(work_type.name)
-        if project_for_name(conn, work_type.name) is not None:
-            left_out[LeftOut.PROJECT] += 1
-        elif key in app_keys:
-            left_out[LeftOut.APP] += 1
-        elif key in known:
-            left_out[LeftOut.WORK_TYPE] += 1
-        elif key in seen:
-            left_out[LeftOut.INVALID] += 1
+            work_type, reason = _widened(conn, candidate, by_key, taken)
         else:
-            seen.add(key)
-            kept.append((candidate, SuggestionKind.NEW, work_type))
+            work_type, reason = _new(conn, candidate, names, taken)
+        if work_type is not None and match_key(work_type.name) in seen:
+            work_type, reason = None, LeftOut.INVALID
+        if work_type is None:
+            left_out[reason or LeftOut.INVALID] += 1
+            continue
+        seen.add(match_key(work_type.name))
+        kept.append(_Kept(candidate, work_type))
     return kept, left_out
 
 
-def _requested(candidate: _Candidate, active: Mapping[str, str]) -> NewWorkType:
-    """The candidate as an add request: includes without commas, which add splits on, and only
-    the active types it says not."""
+def _new(
+    conn: sqlite3.Connection,
+    candidate: _Candidate,
+    active: Mapping[str, str],
+    taken: _TakenNames,
+) -> tuple[NewWorkType | None, LeftOut | None]:
+    """The new type as add would store it, or why it is left out."""
     own = match_key(candidate.name)
-    excludes = tuple(
-        active[match_key(name)]
-        for name in candidate.excludes
-        if match_key(name) in active and match_key(name) != own
-    )
-    return NewWorkType(
+    excludes = [active[match_key(n)] for n in candidate.excludes if match_key(n) in active]
+    requested = NewWorkType(
         candidate.name,
         candidate.definition,
         tuple(item.replace(",", " ") for item in candidate.includes),
-        tuple(dict.fromkeys(excludes)),
+        tuple(dict.fromkeys(name for name in excludes if match_key(name) != own)),
     )
+    try:
+        work_type = addable_work_type(requested, active)
+    except WorkTypeRefused:
+        return None, LeftOut.INVALID
+    reason = taken.reason(conn, work_type.name)
+    return (None, reason) if reason is not None else (work_type, None)
 
 
-def _widened(candidate: _Candidate, work_type: ActiveWorkType | None) -> NewWorkType | None:
-    """The active type with only the includes it does not have yet, or None when it is not an
-    active type or would gain none."""
+def _widened(
+    conn: sqlite3.Connection,
+    candidate: _Candidate,
+    active: Mapping[str, ActiveWorkType],
+    taken: _TakenNames,
+) -> tuple[NewWorkType | None, LeftOut | None]:
+    """The active type with only the includes it would gain, or why it is left out."""
+    work_type = active.get(match_key(candidate.name))
     if work_type is None:
-        return None
+        return None, LeftOut.INVALID
     has = {match_key(item) for item in work_type.includes}
     added: dict[str, str] = {}
+    reason: LeftOut | None = None
     for item in candidate.includes:
-        cleaned = " ".join(item.replace(",", " ").split())
-        key = match_key(cleaned)
-        if cleaned.isprintable() and key and key not in has and key not in added:
-            added[key] = cleaned
+        word = " ".join(item.replace(",", " ").split())
+        key = match_key(word)
+        if not key or key in has or key in added:
+            continue
+        reason = taken.reason(conn, word)
+        if reason is None:
+            added[key] = word
     if not added:
-        return None
-    return NewWorkType(work_type.name, work_type.definition, tuple(added.values()))
+        return None, reason
+    widened = NewWorkType(
+        work_type.name,
+        work_type.definition,
+        (*work_type.includes, *added.values()),
+        work_type.excludes,
+    )
+    try:
+        checked = addable_work_type(widened, {match_key(w): w for w in work_type.excludes})
+    except WorkTypeRefused:
+        return None, LeftOut.INVALID
+    gained = tuple(item for item in checked.includes if match_key(item) not in has)
+    return NewWorkType(work_type.name, work_type.definition, gained), None
 
 
 def _counted(
-    kept: Sequence[tuple[_Candidate, SuggestionKind, NewWorkType]],
+    kept: Sequence[_Kept],
     blocks: Mapping[int, tuple[StoredBlock, timedelta]],
     left_out: Counter[LeftOut],
 ) -> list[WorkTypeSuggestion]:
@@ -414,8 +442,8 @@ def _counted(
     its longest ones, under an hour left out, the longest first."""
     claimed: set[int] = set()
     found: list[WorkTypeSuggestion] = []
-    for candidate, kind, work_type in kept:
-        own = [b for b in dict.fromkeys(candidate.blocks) if b in blocks and b not in claimed]
+    for each in kept:
+        own = [b for b in dict.fromkeys(each.candidate.blocks) if b in blocks and b not in claimed]
         claimed.update(own)
         total = sum((blocks[b][1] for b in own), timedelta())
         if total < MIN_SUGGESTION_TIME:
@@ -424,10 +452,17 @@ def _counted(
         longest = sorted(own, key=lambda b: (-blocks[b][1], blocks[b][0].started_at))
         summaries = [s for b in longest if (s := blocks[b][0].summary)]
         examples = tuple(dict.fromkeys(summaries))[:MAX_EXAMPLES]
-        found.append(WorkTypeSuggestion(kind, work_type, total, examples))
+        found.append(WorkTypeSuggestion(each.candidate.kind, each.work_type, total, examples))
     found.sort(key=lambda s: (-s.time, s.work_type.name))
     left_out[LeftOut.OVER_LIMIT] += max(0, len(found) - MAX_SUGGESTIONS)
     return found[:MAX_SUGGESTIONS]
+
+
+def _website_names(domain: str) -> set[str]:
+    """The names a website goes by: its host without www., and its site name (github)."""
+    host = domain.lower().removeprefix(WEB_HOST_PREFIX)
+    labels = host.split(".")
+    return {match_key(host), match_key(labels[-2] if len(labels) > 1 else host)}
 
 
 def _block_activity(
@@ -476,8 +511,8 @@ def _request(
         "A work type is a kind of labor (writing, code review, meetings, email, admin, gaming),"
         " never a project (the outcome the time went toward) and never an app or website."
         " Leisure counts as work types too.",
-        f"Give {MIN_ASKED} to {MAX_SUGGESTIONS} candidates. Each names the ids of the blocks it"
-        " covers in blocks; a block belongs to one candidate at most.",
+        f"Give {PROMPT_MIN_CANDIDATES} to {MAX_SUGGESTIONS} candidates. Each names the ids of the"
+        " blocks it covers in blocks; a block belongs to one candidate at most.",
         f"name: 1 to {MAX_NAME_WORDS} lowercase words. definition: one short line saying what"
         " the type covers. includes: other words for it. not: listed work types it must not be"
         " taken for.",
@@ -543,7 +578,3 @@ def _schema(kinds: Sequence[str]) -> dict[str, object]:
         "required": ["candidates"],
         "additionalProperties": False,
     }
-
-
-def _hours(span: timedelta) -> str:
-    return f"{span.total_seconds() / 3600:.1f}h"

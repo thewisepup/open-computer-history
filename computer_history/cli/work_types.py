@@ -2,29 +2,28 @@ from __future__ import annotations
 
 import argparse
 import json
-import logging
 import shlex
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 
 from computer_history.classify import (
     MAX_PROMPT_LINE_LENGTH,
     SUGGEST_LOOKBACK,
+    LeftOut,
     OpenRouterClient,
     SuggestionKind,
     Suggestions,
     WorkTypeSuggestion,
     add_new_work_types,
     holding_run_lock,
-    read_settings,
     require_api_key,
     suggest_work_types,
 )
 from computer_history.cli import formatting
+from computer_history.cli.classify import classifier_settings
 from computer_history.cli.db import opened_store, store_unavailable
 from computer_history.host import COMMAND_NAME
-from computer_history.logs import fields
-from computer_history.sources.capture_spool import agent_config_path
 from computer_history.store import (
     ActiveWorkType,
     NewWorkType,
@@ -47,8 +46,15 @@ SUGGEST_HELP = (
     " none fits), each printed as a work-types add line to paste; stores nothing but the"
     " call's cost, which counts against the spend cap."
 )
-
-log = logging.getLogger(__name__)
+LEFT_OUT_TEXT = {
+    LeftOut.UNDER_AN_HOUR: "under an hour",
+    LeftOut.PROJECT: "a project",
+    LeftOut.APP: "an app",
+    LeftOut.WEBSITE: "a website",
+    LeftOut.WORK_TYPE: "an existing or archived work type",
+    LeftOut.INVALID: "breaks the work-type rules",
+    LeftOut.OVER_LIMIT: "beyond the most shown",
+}
 
 
 @dataclass
@@ -196,15 +202,15 @@ def list_lines(found: list[ActiveWorkType]) -> list[str]:
 
 
 def cmd_suggest(args: argparse.Namespace) -> int:
-    settings = read_settings(agent_config_path(args.database))
-    for problem in settings.problems:
-        log.warning("classifier config problem", extra=fields(error=problem))
-    with (
-        holding_run_lock(args.database),
-        opened_store(args.database, Purpose.WRITE_EXISTING) as conn,
-    ):
-        client = OpenRouterClient(require_api_key(args.host, args.profile))
-        found = suggest_work_types(conn, client, now=formatting.utc_now(), cap=settings.cap)
+    settings = classifier_settings(args.database)
+    with opened_store(args.database, Purpose.WRITE_EXISTING) as conn:
+        found = suggest_work_types(
+            conn,
+            OpenRouterClient(require_api_key(args.host, args.profile)),
+            now=formatting.utc_now(),
+            cap=settings.cap,
+            run_lock=partial(holding_run_lock, args.database),
+        )
     if args.json:
         print(json.dumps(suggestions_json(found), indent=2))
     else:
@@ -214,13 +220,14 @@ def cmd_suggest(args: argparse.Namespace) -> int:
 
 
 def add_command(work_type: NewWorkType) -> str:
-    """The work-types add line that adds the type, quoted for the shell."""
-    argv = [COMMAND_NAME, "work-types", "add", "--type", work_type.name]
-    argv += ["--definition", work_type.definition]
+    """The work-types add line that adds the type, quoted for the shell, each value after = so
+    one starting with - stays a value."""
+    argv = [COMMAND_NAME, "work-types", "add", f"--type={work_type.name}"]
+    argv.append(f"--definition={work_type.definition}")
     if work_type.includes:
-        argv += ["--includes", ", ".join(work_type.includes)]
+        argv.append(f"--includes={', '.join(work_type.includes)}")
     if work_type.excludes:
-        argv += ["--not", ", ".join(work_type.excludes)]
+        argv.append(f"--not={', '.join(work_type.excludes)}")
     return shlex.join(argv)
 
 
@@ -239,7 +246,9 @@ def suggestion_lines(found: Suggestions) -> list[str]:
     for suggestion in found.suggestions:
         lines += ["", *_suggestion_lines(suggestion)]
     if found.left_out:
-        left = ", ".join(f"{count} {reason.value}" for reason, count in found.left_out.items())
+        left = ", ".join(
+            f"{count} {LEFT_OUT_TEXT[reason]}" for reason, count in found.left_out.items()
+        )
         lines += ["", f"Left out: {left}."]
     lines.append("Nothing is stored until you run an add line.")
     return lines
@@ -249,15 +258,16 @@ def _suggestion_lines(suggestion: WorkTypeSuggestion) -> list[str]:
     work_type = suggestion.work_type
     spent = formatting.duration(suggestion.time.total_seconds())
     examples = "; ".join(formatting.printable(e) for e in suggestion.examples)
+    shown = [f"    e.g. {examples}"] if examples else []
     if suggestion.kind is SuggestionKind.WIDEN:
         return [
             f'  widen "{work_type.name}" ({spent}): add to its includes',
             f"    {', '.join(work_type.includes)}",
-            f"    e.g. {examples}",
+            *shown,
         ]
     return [
         f"  {work_type.name} ({spent}): {work_type.definition}",
-        f"    e.g. {examples}",
+        *shown,
         f"    {add_command(work_type)}",
     ]
 
@@ -270,7 +280,7 @@ def suggestions_json(found: Suggestions) -> dict[str, object]:
         "run_id": found.run_id,
         "cost_usd": found.usage.cost,
         "suggestions": [_suggestion_json(s) for s in found.suggestions],
-        "left_out": {reason.name.lower(): count for reason, count in found.left_out.items()},
+        "left_out": {reason.value: count for reason, count in found.left_out.items()},
     }
 
 

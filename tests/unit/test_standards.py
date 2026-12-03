@@ -638,6 +638,31 @@ def test_every_log_extra_is_built_by_fields(path: Path) -> None:
     assert not bad, f"{_rel(path)}: pass extra=fields(...) so pyright checks the keys: {bad}"
 
 
+def _hand_written_summaries(tree: ast.Module) -> list[int]:
+    return [
+        call.lineno
+        for call in _log_calls(tree, _logger_names(tree))
+        if call.args
+        and isinstance(call.args[0], ast.Constant)
+        and isinstance(call.args[0].value, str)
+        and call.args[0].value.endswith(" finished")
+    ]
+
+
+def test_the_summary_check_flags_a_hand_written_finished_record() -> None:
+    tree = ast.parse(
+        "import logging\nlog = logging.getLogger(__name__)\n"
+        "log.info('backfill finished')\nlog.info('backfill started')\n"
+    )
+    assert _hand_written_summaries(tree) == [3]
+
+
+@pytest.mark.parametrize("path", UNCONFIGURED, ids=_ids(UNCONFIGURED))
+def test_a_unit_writes_its_summary_through_the_unit_helper(path: Path) -> None:
+    bad = _hand_written_summaries(_tree(path))
+    assert not bad, f"{_rel(path)}: write a unit's summary with logs.unit(...): lines {bad}"
+
+
 @pytest.mark.parametrize("path", SOURCES, ids=_ids(SOURCES))
 def test_a_handler_that_logs_does_not_reraise(path: Path) -> None:
     tree = _tree(path)

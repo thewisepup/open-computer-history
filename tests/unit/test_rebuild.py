@@ -507,6 +507,7 @@ def test_cli_rebuild_logs_its_start_and_its_end_with_the_counts(
     [started] = logged(caplog, "rebuild started")
     assert started["allow_shrink"] is False
     [finished] = logged(caplog, "rebuild finished")
+    assert finished["levelno"] == logging.INFO and finished["exc_info"] is None
     assert (finished["outcome"], finished["signals_before"], finished["signals_after"]) == (
         "ok",
         7,
@@ -532,6 +533,7 @@ def test_cli_rebuild_logs_an_abort_as_an_error_then_its_end(
     failed = aborted["failed"]
     assert aborted["levelno"] == logging.ERROR and isinstance(failed, int) and failed > 0
     assert aborted["outcome"] == "aborted" and aborted["exc_info"] is None
+    assert aborted["shrink"] is False and isinstance(aborted["error"], str)
     assert aborted["name"] == projection.__name__
 
 
@@ -554,6 +556,30 @@ def test_cli_rebuild_logs_a_database_failure_with_its_traceback(
     [failed] = logged(caplog, "rebuild finished")
     assert failed["levelno"] == logging.ERROR and failed["exc_info"] is not None
     assert failed["outcome"] == "failed"
+
+
+@pytest.mark.parametrize(
+    ("raised", "outcome"), [(KeyboardInterrupt, "interrupted"), (RuntimeError, "crashed")]
+)
+def test_rebuild_logs_an_interrupt_or_a_crash_as_an_error_without_a_traceback(
+    ingested: sqlite3.Connection,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    raised: type[BaseException],
+    outcome: str,
+) -> None:
+    def stopped(*args: Any, **kwargs: Any) -> None:
+        raise raised
+
+    monkeypatch.setattr(projection, "rebuild_signals", stopped)
+
+    with pytest.raises(raised):
+        projection.reproject_signals(ingested, monotonic=iter([10.0, 10.25]).__next__)
+
+    [finished] = logged(caplog, "rebuild finished")
+    assert finished["levelno"] == logging.ERROR and finished["exc_info"] is None
+    assert (finished["outcome"], finished["duration_ms"]) == (outcome, 250)
+    assert "signals_after" not in finished
 
 
 def test_cli_rebuild_on_a_locked_database_fails_with_the_busy_hint(

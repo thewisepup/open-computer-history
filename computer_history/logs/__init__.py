@@ -6,8 +6,9 @@ rotation.py    the JSON log file, size-rotated, shared by every running process
 formatters.py  a record as one JSON line or one text line, control characters escaped
      |
 query.py       the JSON lines read back across the rotated files, filtered
-units.py       what every unit of work's records share: outcomes, progress cadence
 fields.py      the typed field names a record's extra= may carry
+units.py       what every unit of work's records share: one summary record
+               (`unit`), outcomes, progress cadence
 """
 
 from computer_history.logs.config import (
@@ -35,7 +36,7 @@ from computer_history.logs.formatters import (
 )
 from computer_history.logs.query import LEVELS, LogRecords, log_files
 from computer_history.logs.rotation import SharedRotatingFileHandler
-from computer_history.logs.units import PROGRESS_RECORDS, Outcome, progress_step
+from computer_history.logs.units import PROGRESS_RECORDS, Outcome, progress_step, unit
 
 __all__ = [
     "DEV_LOG_FOLDER_NAME",
@@ -65,4 +66,5 @@ __all__ = [
     "resolve_level",
     "resolve_log_dir",
     "text_line",
+    "unit",
 ]

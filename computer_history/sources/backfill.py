@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from enum import Enum
 from typing import NamedTuple
 
-from computer_history.logs import Outcome, fields, progress_step
+from computer_history.logs import Fields, fields, progress_step, unit
 from computer_history.sources.commit import (
     StrayObservation,
     StreamFailure,
@@ -32,6 +32,8 @@ __all__ = [
 ]
 
 BACKFILL_CHUNK = timedelta(days=7)
+
+_FAILURES = (SourceUnavailable, sqlite3.Error, UnclaimedSource, StrayObservation)
 
 log = logging.getLogger(__name__)
 
@@ -215,7 +217,6 @@ def run_backfill(
     total = sum(len(plan.chunks) for plan in plans)
     step = progress_step(total)
     began = clock()
-    outcome = Outcome.CRASHED
     planned = [plan for plan in plans if plan.chunks]
     log.info(
         "backfill started",
@@ -255,45 +256,46 @@ def run_backfill(
             on_chunk(done)
 
     try:
-        for plan in plans:
-            if not plan.chunks:
-                continue
-            stream = plan.stream
-            results.append(BackfillResult(plan))
-            _backfill_stream(conn, source, project, results[-1], clock, chunk_done)
-            if on_stream is not None:
-                on_stream(results[-1])
-        outcome = Outcome.OK
-    except (SourceUnavailable, sqlite3.Error, UnclaimedSource, StrayObservation) as exc:
-        outcome = Outcome.FAILED
-        log.exception("backfill failed", extra=fields(stream=stream))
+        with unit(
+            log,
+            "backfill finished",
+            failed=_FAILURES,
+            monotonic=lambda: clock().timestamp(),
+        ) as run:
+            try:
+                for plan in plans:
+                    if not plan.chunks:
+                        continue
+                    stream = plan.stream
+                    results.append(BackfillResult(plan))
+                    _backfill_stream(conn, source, project, results[-1], clock, chunk_done)
+                    if on_stream is not None:
+                        on_stream(results[-1])
+            finally:
+                run.add(**_totals(results, total))
+    except _FAILURES as exc:
         return BackfillRun(_committed(results), failure_of(stream, exc))
     except KeyboardInterrupt:
-        outcome = Outcome.INTERRUPTED
-        log.warning("backfill interrupted", extra=fields(stream=stream))
         return BackfillRun(_committed(results), interrupted=True)
-    finally:
-        log.info(
-            "backfill finished",
-            extra=fields(
-                outcome=outcome,
-                chunks_done=sum(result.chunks_done for result in results),
-                chunks=total,
-                inserted=sum(result.inserted for result in results),
-                skipped=sum(result.skipped for result in results),
-                held_back=sum(result.held_back for result in results),
-                duration_ms=round((clock() - began).total_seconds() * 1000),
-                streams={
-                    result.stream: {
-                        "chunks_done": result.chunks_done,
-                        "inserted": result.inserted,
-                        "progress": None if result.progress is None else result.progress.value,
-                    }
-                    for result in results
-                },
-            ),
-        )
     return BackfillRun(tuple(results))
+
+
+def _totals(results: list[BackfillResult], total: int) -> Fields:
+    return {
+        "chunks_done": sum(result.chunks_done for result in results),
+        "chunks": total,
+        "inserted": sum(result.inserted for result in results),
+        "skipped": sum(result.skipped for result in results),
+        "held_back": sum(result.held_back for result in results),
+        "streams": {
+            result.stream: {
+                "chunks_done": result.chunks_done,
+                "inserted": result.inserted,
+                "progress": None if result.progress is None else result.progress.value,
+            }
+            for result in results
+        },
+    }
 
 
 def _committed(results: list[BackfillResult]) -> tuple[BackfillResult, ...]:

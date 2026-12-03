@@ -78,7 +78,8 @@ Preconditions:
 - **JSON.** Run `$C cli status --json`. Stdout is one object with the keys
   `generated_at`, `database`, `activitywatch`, `ingest`, `watchdog_checks`,
   `sources`, `coverage_gaps`, `capture_agent`, `screenshots`, `rows`,
-  `backups`, `stable_install`, `launch_agents`, `stable_watchdog`; the
+  `signals_projection`, `classification`, `backups`, `stable_install`,
+  `launch_agents`, `stable_watchdog`; the
   `Profile` line goes to stderr, so stdout parses as JSON.
 - **ActivityWatch down.** Run `$C cli status --aw-url http://127.0.0.1:9/api/0`
   (the later flag wins). After the `Profile` line, stdout has `!! ActivityWatch

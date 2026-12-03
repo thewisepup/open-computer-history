@@ -12,6 +12,7 @@ from hypothesis import HealthCheck, settings
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
 from computer_history.cli import update as cli_update
+from computer_history.cli import work_types as cli_work_types
 from computer_history.host import GIT_LOCATION_VARS, NOTIFY_ENV_VAR
 from computer_history.logs import LOG_DIR_ENV_VAR, LOG_LEVEL_ENV_VAR
 from computer_history.logs import reset as reset_logging
@@ -65,6 +66,7 @@ def no_live_host(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def no_live_model(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli_classify, "OpenRouterClient", NoLiveModel)
+    monkeypatch.setattr(cli_work_types, "OpenRouterClient", NoLiveModel)
 
 
 @pytest.fixture(autouse=True)

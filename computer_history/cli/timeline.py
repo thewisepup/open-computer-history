@@ -4,12 +4,11 @@ import argparse
 import json
 from datetime import date, datetime
 
-from computer_history.classify import DayTimeline, TimelineEntry, day_timeline
+from computer_history.classify import UNASSIGNED, DayTimeline, TimelineEntry, day_timeline
 from computer_history.cli import formatting
 from computer_history.cli.db import store_unavailable
 from computer_history.store import Purpose, WindowOutcome, open_store, utc_iso
 
-UNASSIGNED = "Unassigned"
 STRETCH_NAMES = {
     WindowOutcome.AFK: "AFK",
     WindowOutcome.EMPTY: "nothing in front",

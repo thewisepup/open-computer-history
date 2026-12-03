@@ -12,9 +12,10 @@ projects, work_types -> the projects and work types a window may be labelled wit
                         in the caller's transaction
 ledger               -> the classified frontier (one row per decided classification window,
                         its window label and missing streams, late_windows: those late data
-                        has reached) and classification_runs, written and read back, with
-                        what runs spent; labelled_time_since, the labelled time since a
-                        moment; grid_floor, the window an instant falls in
+                        has reached) and classification_runs (classification and
+                        work-type suggestion runs), written and read back, with what runs
+                        spent per window and per token; grid_floor, the window an instant
+                        falls in
 calls                -> the call audit: each model call's prompt, reply, errors and cost,
                         pruned by age
 blocks               -> record_windows: ledger rows (replacing those taken again for late data)
@@ -33,7 +34,12 @@ from computer_history.store.backup import (
     restore_database,
     snapshot_database,
 )
-from computer_history.store.blocks import blocks_between, record_correction, record_windows
+from computer_history.store.blocks import (
+    StoredBlock,
+    blocks_between,
+    record_correction,
+    record_windows,
+)
 from computer_history.store.calls import (
     CallCounts,
     ClassificationCall,
@@ -62,6 +68,7 @@ from computer_history.store.ledger import (
     DecidedWindow,
     FailedWindows,
     LedgerRow,
+    RunKind,
     RunRecord,
     RunStatus,
     RunTotals,
@@ -70,12 +77,12 @@ from computer_history.store.ledger import (
     WindowRecord,
     capped_runs_since,
     cost_per_sent_window,
+    cost_per_token,
     decided_window_starts,
     failed_window_count,
     failed_windows,
     finish_run,
     grid_floor,
-    labelled_time_since,
     late_windows,
     ledger_rows,
     recent_runs,
@@ -211,6 +218,7 @@ __all__ = [
     "RebuildAborted",
     "RebuildDatabaseError",
     "RebuildResult",
+    "RunKind",
     "RunRecord",
     "RunStatus",
     "RunTotals",
@@ -221,6 +229,7 @@ __all__ = [
     "SourceSummary",
     "SpoolHold",
     "StoreState",
+    "StoredBlock",
     "StoredCall",
     "UnclaimedSource",
     "WindowLabel",
@@ -236,6 +245,7 @@ __all__ = [
     "connect_immutable",
     "content_digest",
     "cost_per_sent_window",
+    "cost_per_token",
     "data_folder",
     "decided_window_starts",
     "default_db_path",
@@ -251,7 +261,6 @@ __all__ = [
     "insert_call",
     "insert_observations",
     "insert_work_types",
-    "labelled_time_since",
     "late_windows",
     "latest_payload_value",
     "ledger_rows",

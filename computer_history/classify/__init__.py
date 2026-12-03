@@ -22,8 +22,9 @@ the day's blocks read back.
       |               from where history begins and their most cost, the cap they count
       |               against, and the failed windows --retry-failed would clear
       +-- spend.py    the spend cap: what runs started this local day and month spent, a
-      |               call's estimate from the last week's cost per window, the limit a call
-      |               would cross, and whether a full call would cross one now
+      |               call's estimate from the last week's cost per window (or per token),
+      |               the limit a call would cross, and whether a full call would cross one
+      |               now
       +-- startup.py  the startup gate: for half an hour at most after the newest start
       |               or wake, wait while records from before it or the wake's own are in
       |               the spool, and until ActivityWatch has answered since
@@ -66,6 +67,7 @@ the day's blocks read back.
                       reading it) through the host adapter; with no key,
                       classification is off
 
+signals.py   refuse while the signals were projected by an older projection version
 run_lock.py  one run at a time: a lock file beside the database, which a second run waits
              up to a minute for and then gives up, and which the OS lets go when a run dies;
              a backfill marks it, and the hourly run skips at once instead of waiting
@@ -92,7 +94,16 @@ audit.py     the call audit: calls past retention pruned (by the command, before
 work_types.py  the user's vocabulary: new work types checked (1-3 word names unique on the
                match key, one-line definitions, "not" naming known types, a prompt line of
                at most 300 characters) and stored together; each type's prompt line; the
-               status nudge while none exist
+               last week's blocks, their untyped time and whether that is enough to
+               suggest from; the status nudge while none exist, and once too much of the
+               week fits none
+  +-- suggest.py  work-type suggestions: refused with too little of the week or when the
+                  call, priced by its own size, would cross the spend cap; else one call
+                  over the week's blocks with no active type, their top apps and domains
+                  beside them, made as a suggestion run (no digest version) so it counts
+                  against the cap; candidates kept only as add would take them (or as
+                  includes an active type gains), naming no project, app, website or known
+                  type, long enough over the blocks each was first to name, longest first
 
 Commands build an OpenRouterClient from the key and pass it down; tests pass the
 scripted fake model kept beside the fake host adapter.
@@ -174,10 +185,19 @@ from computer_history.classify.streak import (
     classify_health_file,
     classify_streak,
 )
-from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_timeline
+from computer_history.classify.suggest import (
+    LeftOut,
+    SuggestionKind,
+    Suggestions,
+    WorkTypeSuggestion,
+    suggest_work_types,
+)
+from computer_history.classify.timeline import UNASSIGNED, DayTimeline, TimelineEntry, day_timeline
 from computer_history.classify.windows import SourceHealth
 from computer_history.classify.work_types import (
     MAX_PROMPT_LINE_LENGTH,
+    SUGGEST_LOOKBACK,
+    UNTYPED_SHARE_FOR_NUDGE,
     WorkTypeNudge,
     add_new_work_types,
     work_type_nudge,
@@ -196,6 +216,9 @@ __all__ = [
     "OPENROUTER_URL",
     "PROVIDER_ROUTING",
     "RUN_LOCK_NAME",
+    "SUGGEST_LOOKBACK",
+    "UNASSIGNED",
+    "UNTYPED_SHARE_FOR_NUDGE",
     "ApiKeyNotStored",
     "BackfillRunning",
     "CapLimit",
@@ -204,6 +227,7 @@ __all__ = [
     "DayTimeline",
     "FrontierState",
     "HttpAnswer",
+    "LeftOut",
     "Message",
     "ModelCallFailed",
     "ModelClient",
@@ -224,11 +248,14 @@ __all__ = [
     "Spend",
     "SpendCap",
     "StartupGate",
+    "SuggestionKind",
+    "Suggestions",
     "TimelineEntry",
     "Unsettled",
     "Usage",
     "WindowAudit",
     "WorkTypeNudge",
+    "WorkTypeSuggestion",
     "add_new_work_types",
     "api_key_set",
     "classify_counted",
@@ -255,6 +282,7 @@ __all__ = [
     "require_api_key",
     "spend",
     "store_api_key",
+    "suggest_work_types",
     "window_key",
     "work_type_nudge",
 ]

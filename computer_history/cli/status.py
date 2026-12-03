@@ -9,6 +9,8 @@ from socket import gethostname
 
 from computer_history.classify import (
     NO_API_KEY,
+    SUGGEST_LOOKBACK,
+    UNTYPED_SHARE_FOR_NUDGE,
     FrontierState,
     Unsettled,
     WorkTypeNudge,
@@ -280,6 +282,12 @@ def _work_types(active: int, nudge: WorkTypeNudge | None) -> str:
             return (
                 "none yet. Run `computer-history work-types suggest` to get candidates from"
                 " your activity."
+            )
+        case WorkTypeNudge.UNTYPED:
+            return (
+                f"{active} active, but over {UNTYPED_SHARE_FOR_NUDGE:.0%} of the last"
+                f" {SUGGEST_LOOKBACK.days} days fits none. Run `computer-history work-types"
+                " suggest` for new types or wider ones."
             )
         case None:
             return f"{active} active (`computer-history work-types list`)"

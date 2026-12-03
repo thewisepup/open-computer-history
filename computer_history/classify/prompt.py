@@ -70,7 +70,7 @@ def build_request(
     model_written = _model_written(projects)
     digests = [digest(a, captures.get(a.start, ()), text_budget) for a in batch]
     fenced = "\n\n".join([*model_written, *digests])
-    tag = _fence_tag(fenced)
+    tag = fence_tag(fenced)
     confirmed = {c: p for c, p in projects.items() if p.status is not ProjectStatus.PROPOSED}
     system = [
         *RULES,
@@ -160,7 +160,7 @@ def _fenced_description(project: ListedProject) -> str | None:
     return project.description[:MAX_DESCRIPTION_LENGTH]
 
 
-def _fence_tag(fenced: str) -> str:
+def fence_tag(fenced: str) -> str:
     while True:
         tag = f"data-{token_hex(FENCE_TAG_BYTES)}"
         if tag not in fenced:

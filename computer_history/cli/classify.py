@@ -5,6 +5,7 @@ import logging
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from functools import partial
+from pathlib import Path
 
 from computer_history.classify import (
     BackfillRunning,
@@ -35,6 +36,7 @@ from computer_history.sources.capture_spool import agent_config_path
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
     Purpose,
+    RunKind,
     RunRecord,
     StoredCall,
     WindowOutcome,
@@ -114,10 +116,16 @@ def cmd_classify(args: argparse.Namespace) -> int:
     return CLASSIFY_HANDLERS[command or "--once"](args)
 
 
-def cmd_classify_once(args: argparse.Namespace) -> int:
-    settings = read_settings(agent_config_path(args.database))
+def classifier_settings(database: Path) -> ClassifierSettings:
+    """The classifier section of the config file beside the database, its problems logged."""
+    settings = read_settings(agent_config_path(database))
     for problem in settings.problems:
         log.warning("classifier config problem", extra=fields(error=problem))
+    return settings
+
+
+def cmd_classify_once(args: argparse.Namespace) -> int:
+    settings = classifier_settings(args.database)
     try:
         report = _classify_once(args, settings)
     except BackfillRunning as exc:
@@ -368,6 +376,7 @@ def _call_lines(stored: StoredCall, *, show_prompt: bool) -> list[str]:
 
 def _run_line(audit: RunAudit) -> str:
     run = audit.run
+    did = "work-type suggestion" if run.kind is RunKind.SUGGEST else _decided(run)
     if audit.calls is None:
         calls = "calls pruned"
     else:
@@ -376,7 +385,7 @@ def _run_line(audit: RunAudit) -> str:
             f" {audit.calls.failed} failed"
         )
     return (
-        f"  run {run.id}  {formatting.when(run.started_at)}  {_status(run)}  {_decided(run)}"
+        f"  run {run.id}  {formatting.when(run.started_at)}  {_status(run)}  {did}"
         f"  {calls}"
         f"  ${run.totals.cost:.4f}"
     )

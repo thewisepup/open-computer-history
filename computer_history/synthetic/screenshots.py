@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import NamedTuple
 
-from computer_history.sources.capture_spool import CAPTURE_KIND, DUPLICATE_STATUS, KEPT_STATUS
+from computer_history.sources.capture_spool import DUPLICATE_STATUS, KEPT_STATUS, RecordKind
 from computer_history.synthetic.captures import Capture
 
 REMEMBERED_WINDOWS = 12
@@ -44,7 +44,7 @@ def agent_screenshots(captures: list[Capture]) -> list[Screenshot]:
     last_kept: OrderedDict[Window, Capture] = OrderedDict()
     for capture in captures:
         stretch = capture.stretch
-        if capture.kind != CAPTURE_KIND or stretch is None:
+        if capture.kind is not RecordKind.CAPTURE or stretch is None:
             continue
         window = (stretch.app, stretch.title)
         kept = last_kept.get(window)

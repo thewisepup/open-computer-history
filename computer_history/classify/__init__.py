@@ -2,30 +2,43 @@
 the day's blocks read back.
 
     run.py       classify_once: refuse while signals are behind the projection version,
-      |          then per local day (newest first, each oldest first) the windows without
-      |          a ledger row, then those late data has reached (their old rows kept until
-      |          replaced), each marked with its missing streams: decided without a call
-      |          (afk, empty, unobserved) or labelled in batches of up to six, each call's
-      |          row written to the call audit, each batch's ledger rows and rebuilt blocks
-      |          written in one transaction; log records name the run and the call, never
-      |          their text
+      |          wait while the startup gate is shut, then per local day (newest first,
+      |          each oldest first) the windows without a ledger row, then those late
+      |          data has reached (their old rows kept until replaced), each marked with
+      |          its missing streams: decided without a call (afk, empty, unobserved) or
+      |          labelled in batches of up to six, retried as the glossary's window
+      |          attempt says (the run ending when every call for a batch times out),
+      |          each call's row written to the call audit, each batch's ledger rows and
+      |          rebuilt blocks written in one transaction; log records name the run and
+      |          the call, never their text; a failed call in the first minutes after a
+      |          start or wake raises its own failure
+      +-- startup.py  the startup gate: for half an hour at most after the newest start
+      |               or wake, wait while records from before it or the wake's own are in
+      |               the spool, and until ActivityWatch has answered since
+      +-- awake.py    whether the Mac was awake long enough between two instants: asleep
+      |               from each slept record until the next record
       +-- windows.py  the settled span on the 5-minute grid (each working ActivityWatch
       |               stream's settled-until, finished spool files waiting, the 14-day
       |               horizon) and its missing streams (stalled streams, a dead capture
-      |               agent, records still in the spool), the windows still to do, and what
-      |               each holds: attended, AFK and unobserved time (captures standing in
-      |               where there is no AFK verdict or window focus), apps ranked by
-      |               attended time
-      +-- digest.py   one window as text: its coverage header and apps with titles and domains
-      +-- prompt.py   one call's request: the rules, confirmed projects and work types
-      |               (each type's line from work_types.py), then fenced under a tag new
-      |               for every call, proposed projects by handle (#12), descriptions
-      |               the model wrote, and the digests
+      |               agent, records still in the spool; stall clocks count awake time),
+      |               the windows still to do, and what each holds: attended, AFK and
+      |               unobserved time (captures standing in where there is no AFK
+      |               verdict or window focus), apps ranked by attended time, and the
+      |               window and recognized text captured outside AFK time
+      +-- digest.py   one window as text: its coverage header and apps with titles, URLs
+      |               (domain and path) and captured text
+      |   +-- text_budget.py  only 8-word runs the window had not shown yet (window text
+      |                       first), cut to the window's token budget shared by attended
+      |                       time, each cut marked with the tokens it dropped
+      +-- prompt.py   one call's request: the rules, the confirmed projects and work types
+      |               (each type's line from work_types.py), a hint with the last window's
+      |               label, then fenced under a tag new for every call, proposed projects
+      |               by handle (#12), descriptions the model wrote, and the digests
       +-- labels.py   the reply's strict schema, and its validation into window labels:
-      |               rejected whole when a window is missing, repeated or unknown, or a
-      |               project is neither listed, "new" nor "none"
-      +-- proposals.py
-      |               each label's project: none below confidence 0.5, a listed one, or
+      |               malformed when cut off, not JSON, the wrong shape or naming a window
+      |               outside the batch; otherwise a window missing, repeated or breaking
+      |               the rules fails alone, and an unknown work type becomes none
+      +-- proposals.py  each label's project: none below confidence 0.5, a listed one, or
       |               a "new" name checked against the name rules and resolved on its
       |               match key (through merges, archived ones too), else stored as a
       |               proposed project while the run has made fewer than 3
@@ -104,6 +117,7 @@ from computer_history.classify.digest import window_key
 from computer_history.classify.frontier import FrontierState, Unsettled, frontier_state
 from computer_history.classify.run import RunReport, classify_once
 from computer_history.classify.run_lock import RUN_LOCK_NAME, RunBusy, holding_run_lock
+from computer_history.classify.startup import StartupGate
 from computer_history.classify.streak import (
     FAILED_RUNS_BEFORE_ALERT,
     classify_counted,
@@ -148,6 +162,7 @@ __all__ = [
     "RunBusy",
     "RunReport",
     "SourceHealth",
+    "StartupGate",
     "TimelineEntry",
     "Unsettled",
     "Usage",

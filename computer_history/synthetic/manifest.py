@@ -111,7 +111,7 @@ def true_answers(
 
 
 def _captures(records: list[Capture]) -> CaptureCounts:
-    kinds = Counter(record.kind for record in records)
+    kinds = Counter(record.kind.value for record in records)
     triggers = Counter(record.trigger for record in records if record.trigger is not None)
     apps = Counter(record.stretch.app for record in records if record.stretch is not None)
     return CaptureCounts(*(dict(sorted(found.items())) for found in (kinds, triggers, apps)))

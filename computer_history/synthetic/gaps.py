@@ -6,13 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from computer_history.sources.activitywatch import AFK_SOURCE, WINDOW_SOURCE
-from computer_history.sources.capture_spool import (
-    CAPTURE_TOLERANCE,
-    EXCLUDED_KIND,
-    PAUSED_KIND,
-    SLEPT_KIND,
-    WINDOW_TEXT_SOURCE,
-)
+from computer_history.sources.capture_spool import CAPTURE_TOLERANCE, WINDOW_TEXT_SOURCE, RecordKind
 from computer_history.store import Gap
 from computer_history.synthetic.afk import ReportedAfk
 from computer_history.synthetic.captures import Capture
@@ -20,7 +14,7 @@ from computer_history.synthetic.spans import Span, intersect, merge, outside
 from computer_history.synthetic.timeline import FaultKind, Timeline, observed_periods
 
 SHORTEST_GAP = timedelta(seconds=1)
-EXPLAINED_KINDS = {FaultKind.PAUSED: PAUSED_KIND, FaultKind.EXCLUDED: EXCLUDED_KIND}
+EXPLAINED_KINDS = {FaultKind.PAUSED: RecordKind.PAUSED, FaultKind.EXCLUDED: RecordKind.EXCLUDED}
 
 
 @dataclass(frozen=True)
@@ -55,11 +49,11 @@ def explained(
     starts = [start for start, _ in merge((s.start, s.end) for s in afk if not s.afk)]
     times = [record.at for record in records]
     faults = timeline.faults_of(*EXPLAINED_KINDS)
-    gaps = [ExplainedGap(f.start, f.end, EXPLAINED_KINDS[f.kind]) for f in faults]
+    gaps = [ExplainedGap(f.start, f.end, EXPLAINED_KINDS[f.kind].value) for f in faults]
     for record in records:
-        if record.kind == SLEPT_KIND:
+        if record.kind is RecordKind.SLEPT:
             end = _silent_until(timeline, record, times, starts)
-            gaps.append(ExplainedGap(record.at, end, SLEPT_KIND))
+            gaps.append(ExplainedGap(record.at, end, RecordKind.SLEPT.value))
     return tuple(sorted(gaps, key=lambda gap: (gap.start, gap.end)))
 
 
@@ -86,7 +80,7 @@ def _explained_until(
     timeline: Timeline, record: Capture, times: Sequence[datetime], starts: Sequence[datetime]
 ) -> datetime:
     tolerance = record.at + CAPTURE_TOLERANCE
-    if record.kind not in (PAUSED_KIND, SLEPT_KIND):
+    if record.kind not in (RecordKind.PAUSED, RecordKind.SLEPT):
         return tolerance
     return max(tolerance, _silent_until(timeline, record, times, starts))
 
@@ -97,7 +91,7 @@ def _silent_until(
     later = bisect_right(times, record.at)
     until = times[later] if later < len(times) else timeline.end
     awake = bisect_right(starts, record.at)
-    if record.kind == SLEPT_KIND and awake < len(starts):
+    if record.kind is RecordKind.SLEPT and awake < len(starts):
         until = min(until, starts[awake])
     return until
 

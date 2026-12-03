@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -8,7 +9,9 @@ from datetime import UTC, datetime, timedelta
 from enum import Enum
 from pathlib import Path
 from typing import TypeVar
+from urllib.parse import urlsplit
 
+from computer_history.classify.awake import awake_for
 from computer_history.sources.activitywatch import (
     AFK_SOURCE,
     WEB_SOURCE,
@@ -18,7 +21,9 @@ from computer_history.sources.activitywatch import (
 )
 from computer_history.sources.capture_spool import (
     CAPTURE_TOLERANCE,
+    SCREENSHOT_SOURCE,
     SPOOL_STREAMS,
+    WINDOW_TEXT_SOURCE,
     SpoolError,
     spool_backlog,
 )
@@ -35,10 +40,23 @@ from computer_history.store import (
 
 HORIZON = timedelta(days=14)
 STALLED_AFTER = timedelta(hours=2)
+STARTUP_WAIT = timedelta(minutes=30)
 SETTLED_STREAMS = (WINDOW_SOURCE, AFK_SOURCE, WEB_SOURCE)
 MAX_TITLES_PER_APP = 8
-MAX_DOMAINS_PER_APP = 8
+MAX_URLS_PER_APP = 8
+MAX_PATH_SEGMENTS = 4
+MAX_SEGMENT_CHARS = 40
+MIN_TOKEN_CHARS = 16
+MIN_DIGITLESS_TOKEN_CHARS = 20
+TOKEN_UPPER_SHARE = (0.25, 0.75)
 UNNAMED_APP = "(no name)"
+ELIDED = "…"
+REDACTED_SEGMENT = "[id]"
+WEB_SCHEMES = frozenset({"http", "https"})
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_RUN = re.compile(rf"[A-Za-z0-9_-]{{{MIN_TOKEN_CHARS},}}")
+_ALNUM_RUN = re.compile(rf"[A-Za-z0-9]{{{MIN_TOKEN_CHARS},}}")
+_HEX_RUN = re.compile(r"[0-9A-Fa-f-]+")
 
 Interval = tuple[datetime, datetime]
 Timed = TypeVar("Timed")
@@ -46,13 +64,13 @@ Timed = TypeVar("Timed")
 
 @dataclass(frozen=True)
 class AppTime:
-    """One app's attended time in a classification window, with its titles and domains ranked by
-    time."""
+    """One app's attended time in a classification window, with its titles and URLs (domain and
+    path) ranked by time."""
 
     app: str
     seconds: float
     titles: tuple[tuple[str, float], ...]
-    domains: tuple[tuple[str, float], ...]
+    urls: tuple[tuple[str, float], ...]
 
 
 @dataclass(frozen=True)
@@ -65,15 +83,42 @@ class WindowActivity:
     unobserved_seconds: float
     apps: tuple[AppTime, ...]
     outcome: WindowOutcome | None
+    afk_spans: tuple[Interval, ...]
+
+
+class TextKind(Enum):
+    WINDOW = "window"
+    RECOGNIZED = "recognized"
+
+
+@dataclass(frozen=True)
+class CapturedText:
+    """Text captured from an app the window attended, at an instant outside AFK time."""
+
+    at: datetime
+    app: str
+    kind: TextKind
+    text: str
+
+
+@dataclass(frozen=True)
+class BatchCaptures:
+    """The text captured in a batch's windows, and how many captures were left out because their
+    app was not in front."""
+
+    by_window: Mapping[datetime, Sequence[CapturedText]]
+    unmatched: int
 
 
 @dataclass(frozen=True)
 class SourceHealth:
-    """Where the spool is and what the running watchdog last judged of the sources."""
+    """Where the spool is, and what the running watchdog last judged of the sources and since when
+    it has run without a break."""
 
     spool: Path
     agent_dead_since: datetime | None = None
     activitywatch_down: bool = False
+    watching_since: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -92,7 +137,7 @@ class SettledSpan:
 
 
 def settled_range(
-    conn: sqlite3.Connection, now: datetime, health: SourceHealth
+    conn: sqlite3.Connection, now: datetime, health: SourceHealth, started: datetime | None
 ) -> SettledSpan | None:
     """The whole windows every working stream has settled, with the missing streams in them, or
     None when ActivityWatch has settled nothing."""
@@ -108,7 +153,7 @@ def settled_range(
     missing_since: dict[str, datetime] = {}
     bounds = [now]
     for stream, until, moved_at in settled:
-        if health.activitywatch_down and now - moved_at >= STALLED_AFTER:
+        if health.activitywatch_down and _stalled(conn, moved_at, now, started, health):
             _miss(missing_since, [stream], until)
         else:
             bounds.append(until)
@@ -118,7 +163,7 @@ def settled_range(
         if (progress := get_progress(conn, stream)) is not None
     }
     newest = max((at for at in captured.values() if at is not None), default=first)
-    match _spool_state(health.spool, now):
+    match _spool_state(conn, now, health):
         case _Spool.WAITING:
             bounds.append(newest)
         case _Spool.STALLED | _Spool.OPEN:
@@ -132,6 +177,27 @@ def settled_range(
     return SettledSpan(start, end, missing_since) if start < end else None
 
 
+def _stalled(
+    conn: sqlite3.Connection,
+    moved_at: datetime,
+    now: datetime,
+    started: datetime | None,
+    health: SourceHealth,
+) -> bool:
+    """Whether a stream that last moved at the instant has stalled: two awake hours since, or
+    silent through the first half hour after the newest start or wake."""
+    if started is not None and moved_at < started and now - started >= STARTUP_WAIT:
+        return True
+    return _awake_two_hours(conn, moved_at, now, health)
+
+
+def _awake_two_hours(
+    conn: sqlite3.Connection, since: datetime, now: datetime, health: SourceHealth
+) -> bool:
+    since = max(since, now - HORIZON)
+    return awake_for(conn, since, now, STALLED_AFTER, health.watching_since)
+
+
 def _miss(missing_since: dict[str, datetime], streams: Iterable[str], since: datetime) -> None:
     for stream in streams:
         missing_since[stream] = min(since, missing_since.get(stream, since))
@@ -139,7 +205,7 @@ def _miss(missing_since: dict[str, datetime], streams: Iterable[str], since: dat
 
 class _Spool(Enum):
     """Unstored records: none, only in the agent's open file, in finished files waiting, or in
-    finished files waiting longer than STALLED_AFTER or a spool that cannot be read."""
+    finished files waiting two awake hours or a spool that cannot be read."""
 
     EMPTY = "empty"
     OPEN = "open"
@@ -147,14 +213,14 @@ class _Spool(Enum):
     STALLED = "stalled"
 
 
-def _spool_state(folder: Path, now: datetime) -> _Spool:
+def _spool_state(conn: sqlite3.Connection, now: datetime, health: SourceHealth) -> _Spool:
     try:
-        backlog = spool_backlog(folder)
+        backlog = spool_backlog(health.spool)
     except SpoolError:
         return _Spool.STALLED
     if backlog.waiting:
         finished = backlog.oldest_finished_at
-        stuck = finished is not None and now - finished >= STALLED_AFTER
+        stuck = finished is not None and _awake_two_hours(conn, finished, now, health)
         return _Spool.STALLED if stuck else _Spool.WAITING
     return _Spool.OPEN if backlog.unstored else _Spool.EMPTY
 
@@ -223,7 +289,77 @@ def _activity(
         outcome = WindowOutcome.AFK
     elif not apps:
         outcome = WindowOutcome.EMPTY
-    return WindowActivity(start, attended, away, unobserved, apps, outcome)
+    return WindowActivity(start, attended, away, unobserved, apps, outcome, tuple(afk))
+
+
+def captured_text(conn: sqlite3.Connection, activities: Sequence[WindowActivity]) -> BatchCaptures:
+    """The window text and recognized text captured in each window, oldest first, keeping text
+    from apps the window attended and dropping text captured while AFK."""
+    if not activities:
+        return BatchCaptures({}, 0)
+    by_start = {activity.start: activity for activity in activities}
+    start, end = min(by_start), max(by_start) + CLASSIFICATION_WINDOW
+    kinds = {WINDOW_TEXT_SOURCE: TextKind.WINDOW, SCREENSHOT_SOURCE: TextKind.RECOGNIZED}
+    found: dict[datetime, list[CapturedText]] = defaultdict(list)
+    unmatched = 0
+    for signal in signals_between(conn, tuple(kinds), start, end):
+        activity = by_start.get(grid_floor(signal.started_at))
+        if activity is None or not signal.text or not signal.app:
+            continue
+        if any(a <= signal.started_at < b for a, b in activity.afk_spans):
+            continue
+        named = signal.app.casefold()
+        app = next((a.app for a in activity.apps if a.app.casefold() == named), None)
+        if app is None:
+            unmatched += 1
+            continue
+        found[activity.start].append(
+            CapturedText(signal.started_at, app, kinds[signal.source], signal.text)
+        )
+    return BatchCaptures(found, unmatched)
+
+
+def _short_url(url: str | None, domain: str | None) -> str | None:
+    """A web page's address as its site and path, with no query or fragment, segments that look
+    like tokens or ids redacted and a long path collapsed."""
+    if not url:
+        return domain
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return domain
+    if parts.scheme.lower() not in WEB_SCHEMES or not host:
+        return None
+    segments = [_short_segment(s) for s in parts.path.split("/") if s]
+    if len(segments) > MAX_PATH_SEGMENTS:
+        segments = [*segments[: MAX_PATH_SEGMENTS - 2], ELIDED, segments[-1]]
+    site = f"{host}:{port}" if port is not None and host in LOOPBACK_HOSTS else host
+    return site + ("/" + "/".join(segments) if segments else "")
+
+
+def _short_segment(segment: str) -> str:
+    if _token_like(segment):
+        return REDACTED_SEGMENT
+    return segment if len(segment) <= MAX_SEGMENT_CHARS else segment[:MAX_SEGMENT_CHARS] + ELIDED
+
+
+def _token_like(segment: str) -> bool:
+    for run in _RUN.findall(segment):
+        mixed_case = any(c.isupper() for c in run) and any(c.islower() for c in run)
+        if any(c.isdigit() for c in run):
+            if mixed_case or _HEX_RUN.fullmatch(run) or _ALNUM_RUN.search(run):
+                return True
+        elif len(run) >= MIN_DIGITLESS_TOKEN_CHARS and _random_case(run):
+            return True
+    return False
+
+
+def _random_case(run: str) -> bool:
+    letters = [c for c in run if c.isalpha()]
+    share = sum(c.isupper() for c in letters) / len(letters)
+    low, high = TOKEN_UPPER_SHARE
+    return low <= share <= high
 
 
 def _capture_focus(captures: Sequence[SignalSpan], focused: Sequence[Interval]) -> list[SignalSpan]:
@@ -259,21 +395,24 @@ def _app_times(
         if signal.title and attended:
             titles[app][signal.title] += _seconds(attended)
             titled.append((app, signal.title, attended))
-    domains: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    urls: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for signal in signals:
-        if signal.source != WEB_SOURCE or not signal.domain or not signal.title:
+        if signal.source != WEB_SOURCE or not signal.title:
+            continue
+        shown = _short_url(signal.url, signal.domain)
+        if not shown:
             continue
         tab = _clip([(signal.started_at, signal.ended_at)], start, end)
         for app, title, attended in titled:
             overlap = _seconds(_intersect(tab, attended)) if signal.title in title else 0
             if overlap:
-                domains[app][signal.domain] += overlap
+                urls[app][shown] += overlap
     apps = [
         AppTime(
             app,
             _seconds(_union(intervals)),
             _ranked(titles[app], MAX_TITLES_PER_APP),
-            _ranked(domains[app], MAX_DOMAINS_PER_APP),
+            _ranked(urls[app], MAX_URLS_PER_APP),
         )
         for app, intervals in focus.items()
     ]

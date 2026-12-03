@@ -8,6 +8,7 @@ from pathlib import Path
 
 from computer_history.classify.client import ModelClient
 from computer_history.classify.run import RunReport, classify_once
+from computer_history.classify.startup import StartupGate
 from computer_history.classify.windows import SourceHealth
 from computer_history.failures import LIBRARY_FAILURES, named
 from computer_history.logs import fields
@@ -40,7 +41,7 @@ def classify_counted(
     *,
     now: datetime,
     health: SourceHealth,
-) -> RunReport | None:
+) -> RunReport | StartupGate | None:
     """Run classify_once and count it on the failure streak."""
     newest = recent_runs(conn, 1)
     before = newest[0].id if newest else 0

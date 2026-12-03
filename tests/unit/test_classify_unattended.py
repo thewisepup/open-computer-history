@@ -35,10 +35,16 @@ from computer_history.classify import (
 )
 from computer_history.classify import run_lock as classify_run_lock
 from computer_history.classify import streak as classify_streak_module
-from computer_history.classify.run import BATCH_ATTEMPTS, MAX_BATCH_WINDOWS, ClassifyFailed
+from computer_history.classify.run import (
+    BATCH_ATTEMPTS,
+    MAX_BATCH_WINDOWS,
+    ClassifyFailed,
+    FailedAfterStart,
+)
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
 from computer_history.sources import FailureStreak, HealthFile, StreakAlert
+from computer_history.sources.capture_spool import RecordKind
 from computer_history.store import (
     DecidedWindow,
     Profile,
@@ -127,6 +133,7 @@ def counted(
         health=SourceHealth(db_path.parent / "spool"),
         horizon=settings.horizon,
         cap=settings.cap,
+        text_budget=settings.text_budget,
     )
 
 
@@ -329,6 +336,42 @@ def test_a_run_that_makes_no_call_neither_counts_nor_ends_the_streak(
     with pytest.raises(ClassifyFailed):
         counted(conn, timing_out(), streak, db_path)
     assert [alert.message for alert in alerts] == [FAILING]
+
+
+class AnswersOnceThenTimesOut(ModelClient):
+    def __init__(self) -> None:
+        self.labelling = LabellingModel()
+
+    def complete(self, request: ModelRequest) -> ModelReply:
+        if self.labelling.requests:
+            raise timed_out()
+        return self.labelling.complete(request)
+
+
+@pytest.mark.parametrize(
+    ("model", "failures"),
+    [(timing_out, FAILED_RUNS_BEFORE_ALERT - 1), (AnswersOnceThenTimesOut, 0)],
+    ids=["no-call-answered", "a-call-answered"],
+)
+def test_a_run_failing_in_the_first_minutes_after_a_wake_counts_only_an_answer(
+    conn: sqlite3.Connection, db_path: Path, model: Callable[[], ModelClient], failures: int
+) -> None:
+    alerts: list[StreakAlert] = []
+    streak = classify_streak(db_path, alerts.append)
+    for _ in range(FAILED_RUNS_BEFORE_ALERT - 1):
+        streak.failed(NOW, "ClassifyFailed: a model call failed (ModelTimeout)")
+    woken = History(conn, NOW - timedelta(hours=1))
+    woken.active(0, 10)
+    woken.active(45, 55)
+    woken.moment(57, RecordKind.WOKE)
+    woken.ingested = NOW
+    woken.settle(55)
+
+    with pytest.raises(FailedAfterStart):
+        counted(conn, model(), streak, db_path)
+
+    assert streak.failures == failures
+    assert alerts == []
 
 
 @pytest.fixture

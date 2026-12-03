@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from computer_history.classify.client import ModelClient
-from computer_history.classify.run import RunReport, classify_once
+from computer_history.classify.run import FailedAfterStart, RunReport, classify_once
 from computer_history.classify.spend import SpendCap
 from computer_history.classify.startup import StartupGate
 from computer_history.classify.windows import SourceHealth
@@ -46,12 +46,26 @@ def classify_counted(
     health: SourceHealth,
     horizon: timedelta,
     cap: SpendCap,
+    text_budget: int,
 ) -> RunReport | StartupGate | None:
-    """Run classify_once and count it on the failure streak."""
+    """Run classify_once and count it on the failure streak. A run that fails in the first
+    minutes after a start or wake never counts as failed, only as a success if a call answered."""
     newest = recent_runs(conn, 1)
     before = newest[0].id if newest else 0
     try:
-        report = classify_once(conn, client, host, now=now, health=health, horizon=horizon, cap=cap)
+        report = classify_once(
+            conn,
+            client,
+            host,
+            now=now,
+            health=health,
+            horizon=horizon,
+            cap=cap,
+            text_budget=text_budget,
+        )
+    except FailedAfterStart:
+        _count_safely(conn, streak, before, now, None, failures_count=False)
+        raise
     except Exception as exc:
         _count_safely(conn, streak, before, now, named(exc))
         raise
@@ -65,11 +79,13 @@ def _count_safely(
     before: int,
     now: datetime,
     error: str | None,
+    *,
+    failures_count: bool = True,
 ) -> None:
     """Count the run, logging a run it could not count rather than raising over the run's own
     outcome."""
     try:
-        _count(conn, streak, before, now, error)
+        _count(conn, streak, before, now, error, failures_count=failures_count)
     except LIBRARY_FAILURES as exc:
         log.warning("classification run not counted", extra=fields(error=named(exc)))
 
@@ -80,9 +96,11 @@ def _count(
     before: int,
     now: datetime,
     error: str | None,
+    *,
+    failures_count: bool,
 ) -> None:
     counts = [c for run_id, c in run_call_counts(conn, now).items() if run_id > before]
     if any(c.answered for c in counts):
         streak.succeeded(now)
-    elif error is not None or counts:
+    elif failures_count and (error is not None or counts):
         streak.failed(now, error or NO_CALL_ANSWERED)

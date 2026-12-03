@@ -63,7 +63,8 @@ run_lock.py  one run at a time: a lock file beside the database, which a second 
              up to a minute for and then gives up, and which the OS lets go when a run dies
 streak.py    each run counted on its own failure streak (a file beside the database):
              failed when no model call brought back a reply, ok once one did, neither
-             when it made no call; the streak notifies after 3 failed runs in a row
+             when it made no call or failed in the first minutes after a start or wake;
+             the streak notifies after 3 failed runs in a row
 frontier.py  for status: the last run, where settled time stops being classified, the
              windows still to do or why none are, and the failed windows no run tries again
 

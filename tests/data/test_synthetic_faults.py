@@ -197,8 +197,8 @@ def test_the_messy_scenario_places_every_happening_on_its_one_day() -> None:
     assert sorted(kind.value for kind in faults) == sorted(kind.value for kind in FaultKind)
     assert len(timeline.faults) == len(FaultKind)
     outage = faults[FaultKind.AW_DOWN]
-    assert outage.end - outage.start >= timedelta(hours=2)
-    assert time(9, 30) <= _local(outage.start) and _local(outage.end) <= time(12, 0)
+    assert outage.end - outage.start >= timedelta(hours=3)
+    assert time(9, 30) <= _local(outage.start) and _local(outage.end) <= time(13, 30)
     assert [(s.start, s.end, s.app) for s in timeline.stretches if s.app == "1Password"] == [
         (excluded.start, excluded.end, "1Password")
     ]

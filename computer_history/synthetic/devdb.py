@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from computer_history.failures import LIBRARY_FAILURES, named
 from computer_history.sources.capture_spool import configured_spool_path
@@ -41,8 +43,12 @@ class OutputExists(FileExistsError):
 
 @dataclass(frozen=True)
 class DevDatabase:
+    """The dataset copied out, its files, and how many windows its build had the answer key
+    label."""
+
     dataset: CachedDataset
     copied: tuple[Path, ...]
+    answered_from_key: int
 
 
 def _live_folders(explicit_db: str | os.PathLike[str] | None, profile: Profile) -> tuple[Path, ...]:
@@ -81,11 +87,18 @@ def make_dev_database(
                 shutil.rmtree(path)
             else:
                 path.unlink()
-        return DevDatabase(dataset, copy_dataset(dataset, target))
+        copied = copy_dataset(dataset, target)
+        return DevDatabase(dataset, copied, answered_from_key(dataset.manifest_path))
     except (LiveDatabaseRefused, OutputExists, OutputNotAFolder):
         raise
     except LIBRARY_FAILURES as exc:
         raise BuildFailed(named(exc)) from exc
+
+
+def answered_from_key(manifest: Path) -> int:
+    """How many windows the dataset's build had the answer key label, from its manifest."""
+    found: object = json.loads(manifest.read_text(encoding="utf-8"))["classification"]
+    return int(cast(Mapping[str, int], found)["answered_from_key"])
 
 
 def _refuse_existing(out: Path, in_the_way: Sequence[Path], force: bool) -> None:

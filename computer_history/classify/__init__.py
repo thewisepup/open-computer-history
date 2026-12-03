@@ -27,10 +27,11 @@ the day's blocks read back.
       |               stream's settled-until, finished spool files waiting, the 14-day
       |               horizon) and its missing streams (stalled streams, a dead capture
       |               agent, records still in the spool; stall clocks count awake time),
-      |               the windows still to do, and what each holds: attended, AFK and
-      |               unobserved time (captures standing in where there is no AFK
-      |               verdict or window focus), apps ranked by attended time, and the
-      |               window and recognized text captured outside AFK time
+      |               the windows still to do, and what each holds (from stored spans,
+      |               or from spans a caller gives): attended, AFK and unobserved time
+      |               (captures standing in where there is no AFK verdict or window
+      |               focus), apps ranked by attended time, and the window and
+      |               recognized text captured outside AFK time
       +-- digest.py   one window as text: its coverage header and apps with titles, URLs
       |               (domain and path) and captured text
       |   +-- text_budget.py  only 8-word runs the window had not shown yet (window text

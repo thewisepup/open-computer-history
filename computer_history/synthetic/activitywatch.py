@@ -41,8 +41,9 @@ class RenderedActivityWatch:
         return {BUCKETS[bucket][2]: len(found) for bucket, found in self.events.items()}
 
     def feed(self, folder: Path) -> Feed:
-        adapter = ActivityWatch(ServedAW(self.buckets, self.events))
-        return Feed(adapter, adapter)
+        served = ServedAW(self.buckets, self.events)
+        adapter = ActivityWatch(served)
+        return Feed(adapter, adapter, served.show)
 
 
 class ActivityWatchRenderer:

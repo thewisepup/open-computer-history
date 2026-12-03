@@ -11,6 +11,7 @@ from computer_history.sources.activitywatch import WEB_SOURCE, WINDOW_SOURCE
 from computer_history.store import Gap
 from computer_history.synthetic.afk import reported_afk
 from computer_history.synthetic.captures import Capture, agent_captures
+from computer_history.synthetic.classified import Classification, expected_classification
 from computer_history.synthetic.gaps import ExplainedGap, explained, unobserved
 from computer_history.synthetic.generate import DatasetInputs
 from computer_history.synthetic.renderer import RenderedSource
@@ -27,7 +28,7 @@ from computer_history.synthetic.timeline import (
 )
 from computer_history.text import extract_domain
 
-GENERATOR_VERSION = 6
+GENERATOR_VERSION = 7
 
 Piece = tuple[datetime, datetime, str]
 
@@ -63,6 +64,7 @@ class Manifest:
     screenshots: ScreenshotCounts
     unobserved: Mapping[str, tuple[Gap, ...]]
     explained: tuple[ExplainedGap, ...]
+    classification: Classification
     content_digest: str
 
     def to_json(self) -> str:
@@ -74,6 +76,8 @@ def true_answers(
     timeline: Timeline,
     rendered: Iterable[RenderedSource],
     content_digest: str,
+    *,
+    answered_from_key: int = 0,
 ) -> Manifest:
     afk = reported_afk(timeline)
     records = agent_captures(timeline)
@@ -106,6 +110,7 @@ def true_answers(
         screenshots=screenshot_counts(agent_screenshots(records)),
         unobserved=unobserved(timeline, afk, records),
         explained=explained(timeline, records, afk),
+        classification=expected_classification(timeline, afk, records, answered_from_key),
         content_digest=content_digest,
     )
 

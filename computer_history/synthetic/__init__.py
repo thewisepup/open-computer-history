@@ -18,9 +18,17 @@ generate.py         the inputs (persona, scenario, tier, heavy, seed) -> one tim
       |             captures.py: the records the agent writes, by its schedule
       |             screenshots.py: the screenshot each capture takes, kept or a duplicate
       |
-  build.py          render, backfill and poll into a new database, at a fixed now
+  build.py          render, then backfill and poll into a new database as far as each
+      |             classification run had read each source, adding the timeline's work types
+      |             and running each classification run, ending at a fixed now
+      |             runs.py: the runs the faults call for (two hours into an ActivityWatch
+      |             outage, the end of an unread spool, a tiny spend cap) and the final one
+      |             answer_key.py: the fake model, labelling each window from the timeline's
+      |             truth and naming a project from the request's list or proposing it
   manifest.py       the true answers, from the timeline and never the database
       |             gaps.py: the stretches each source leaves unobserved, and explained gaps
+      |             classified.py: each window's outcome from what the sources report, the
+      |             answer key's labels and the blocks they make, and the runs
       |
   cache.py          built datasets per user, keyed by inputs and code, renamed into place
   devdb.py          a cached dataset copied out for local use, never over the live database

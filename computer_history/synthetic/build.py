@@ -4,26 +4,33 @@ import shutil
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
+from computer_history.classify import SourceHealth, SpendCap, add_new_work_types, classify_once
+from computer_history.classify.settings import DAILY_CAP, MONTHLY_CAP
 from computer_history.failures import CommandFailed
 from computer_history.sources import plan_all_backfills, poll, run_backfill
-from computer_history.sources.activitywatch import (
-    AFK_STABILITY_MARGIN_SECONDS,
-    STABILITY_MARGIN_SECONDS,
+from computer_history.store import (
+    CLASSIFICATION_WINDOW,
+    DATABASE_NAME,
+    connect,
+    content_digest,
+    sidecars,
 )
-from computer_history.store import DATABASE_NAME, connect, content_digest, sidecars
 from computer_history.synthetic.activitywatch import ActivityWatchRenderer
+from computer_history.synthetic.answer_key import AnswerKeyModel
 from computer_history.synthetic.generate import DatasetInputs, generate_timeline
 from computer_history.synthetic.manifest import Manifest, true_answers
 from computer_history.synthetic.renderer import Feed, RenderedSource, Renderer
+from computer_history.synthetic.runs import RunKind, finished_at, scheduled_runs, work_types
 from computer_history.synthetic.seeds import part_random
 from computer_history.synthetic.spool import INGEST_FOLDER, SpoolRenderer
 from computer_history.synthetic.timeline import Timeline
 
 RENDERERS: tuple[Renderer, ...] = (ActivityWatchRenderer(), SpoolRenderer())
-SETTLE_AFTER = timedelta(seconds=max(STABILITY_MARGIN_SECONDS, AFK_STABILITY_MARGIN_SECONDS) + 60)
+UNCAPPED = SpendCap(DAILY_CAP.default, MONTHLY_CAP.default)
+CAPPED = SpendCap(0.0, MONTHLY_CAP.default)
 MANIFEST_NAME = "manifest.json"
 
 
@@ -40,6 +47,7 @@ class Dataset:
     feeds: tuple[Feed, ...]
     manifest: Manifest
     now: datetime
+    classified: Classified
 
 
 def build_dataset(inputs: DatasetInputs, folder: Path) -> Dataset:
@@ -57,17 +65,22 @@ def build_timeline(
     if db_path.exists():
         raise FileExistsError(f"{db_path} already exists")
     rendered = render_sources(timeline, seed)
-    feeds = tuple(source.feed(folder) for source in rendered.values())
-    now = timeline.end + SETTLE_AFTER
+    feeds = {name: source.feed(folder) for name, source in rendered.items()}
+    now = finished_at(timeline)
     try:
         conn = connect(db_path)
         try:
-            backfill_feeds(conn, feeds, start=timeline.start, now=now)
-            poll_feeds(conn, feeds, now=now)
+            classified = _ingest_and_classify(conn, timeline, feeds, folder / INGEST_FOLDER, now)
             digest = content_digest(conn)
         finally:
             conn.close()
-        manifest = true_answers(inputs, timeline, rendered.values(), digest)
+        manifest = true_answers(
+            inputs,
+            timeline,
+            rendered.values(),
+            digest,
+            answered_from_key=classified.answered,
+        )
         manifest_path.write_text(manifest.to_json(), encoding="utf-8")
     except BaseException:
         for leftover in (db_path, manifest_path, *sidecars(db_path)):
@@ -75,7 +88,62 @@ def build_timeline(
         raise
     finally:
         shutil.rmtree(folder / INGEST_FOLDER, ignore_errors=True)
-    return Dataset(db_path, manifest_path, timeline, rendered, feeds, manifest, now)
+    return Dataset(
+        db_path, manifest_path, timeline, rendered, tuple(feeds.values()), manifest, now, classified
+    )
+
+
+@dataclass(frozen=True)
+class Classified:
+    """How many windows the answer key labelled in the dataset's classification runs, and the
+    notifications the runs showed."""
+
+    answered: int
+    notifications: tuple[str, ...]
+
+
+class _Notifications:
+    def __init__(self) -> None:
+        self.shown: list[str] = []
+
+    def notify(self, message: str) -> None:
+        self.shown.append(message)
+
+
+def _ingest_and_classify(
+    conn: sqlite3.Connection,
+    timeline: Timeline,
+    feeds: Mapping[str, Feed],
+    spool: Path,
+    now: datetime,
+) -> Classified:
+    """Ingest each source as far as it had been read by each scheduled run, then run it, after
+    adding the timeline's work types."""
+    added = work_types(timeline)
+    if added:
+        add_new_work_types(conn, added, now=timeline.start)
+    model, notifier = AnswerKeyModel(conn, timeline), _Notifications()
+    read: dict[str, datetime] = {}
+    horizon = now - timeline.start + CLASSIFICATION_WINDOW
+    for run in scheduled_runs(timeline):
+        final = run.kind is RunKind.FINAL
+        for name, feed in feeds.items():
+            until = run.spool_read if name == SpoolRenderer.name else run.activitywatch_read
+            if until > read.get(name, timeline.start):
+                feed.show(None if final else until)
+                if name not in read and feed.history is not None:
+                    backfill_feeds(conn, [feed], start=timeline.start, now=until)
+                poll_feeds(conn, [feed], now=until)
+                read[name] = until
+            feed.show(None if final else run.at)
+        health = SourceHealth(
+            spool,
+            agent_dead_since=run.agent_dead_since,
+            activitywatch_down=run.activitywatch_down,
+        )
+        cap = CAPPED if run.capped else UNCAPPED
+        classify_once(conn, model, notifier, now=run.at, health=health, horizon=horizon, cap=cap)
+    return Classified(model.answered, tuple(notifier.shown))
 
 
 def render_sources(timeline: Timeline, seed: int) -> dict[str, RenderedSource]:

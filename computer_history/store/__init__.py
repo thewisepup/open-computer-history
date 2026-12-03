@@ -7,10 +7,12 @@ rebuild_signals      -> signals re-projected from stored observations, and their
                         signals_between, the signals over a span
 status, screenshots  -> read queries
 projects, work_types -> the projects and work types a window may be labelled with;
-                        add_work_types, the user's new work types in one transaction
+                        insert_work_types, the user's new work types, in the caller's
+                        transaction
 ledger               -> the classified frontier (one row per decided classification window,
                         its window label) and classification_runs, written and read back,
-                        with what runs spent
+                        with what runs spent; labelled_time_since, the labelled time since a
+                        moment
 calls                -> the call audit: each model call's prompt, reply, errors and cost,
                         pruned by age
 blocks               -> record_windows: ledger rows + blocks rebuilt from window labels, one
@@ -145,7 +147,7 @@ from computer_history.store.work_types import (
     ActiveWorkType,
     NewWorkType,
     active_work_types,
-    add_work_types,
+    insert_work_types,
     work_type_names,
 )
 
@@ -203,7 +205,6 @@ __all__ = [
     "WindowOutcome",
     "WindowRecord",
     "active_work_types",
-    "add_work_types",
     "backup_database",
     "blocks_between",
     "capped_runs_since",
@@ -223,6 +224,7 @@ __all__ = [
     "get_progress",
     "insert_call",
     "insert_observations",
+    "insert_work_types",
     "labelled_time_since",
     "latest_payload_value",
     "ledger_rows",

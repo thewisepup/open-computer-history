@@ -21,6 +21,7 @@ ADD_HELP = (
     f" is a duplicate, names an unknown type in --not, or renders a prompt line over"
     f" {MAX_PROMPT_LINE_LENGTH} characters."
 )
+TYPES_DEST = "types"
 LIST_HELP = "List the active work types with their definition, includes and not."
 
 
@@ -79,7 +80,7 @@ class _ExtendList(argparse.Action):
 def _last_draft(
     parser: argparse.ArgumentParser, namespace: argparse.Namespace, option_string: str | None
 ) -> _Draft:
-    drafts: list[_Draft] | None = getattr(namespace, "types", None)
+    drafts: list[_Draft] | None = getattr(namespace, TYPES_DEST, None)
     if not drafts:
         parser.error(f"{option_string} must follow the --type it belongs to")
     return drafts[-1]
@@ -90,7 +91,7 @@ def add_work_types_commands(work_types: argparse.ArgumentParser) -> None:
     add = commands.add_parser("add", help=ADD_HELP, description=ADD_HELP)
     add.add_argument(
         "--type",
-        dest="types",
+        dest=TYPES_DEST,
         action=_StartType,
         required=True,
         metavar="NAME",
@@ -125,7 +126,7 @@ def cmd_work_types(args: argparse.Namespace) -> int:
 def cmd_add(args: argparse.Namespace) -> int:
     requested = [
         NewWorkType(d.name, d.definition or "", tuple(d.includes), tuple(d.excludes))
-        for d in args.types
+        for d in getattr(args, TYPES_DEST)
     ]
     store = open_store(args.database, Purpose.WRITE_EXISTING)
     conn = store.conn

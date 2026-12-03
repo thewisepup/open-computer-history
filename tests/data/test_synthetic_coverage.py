@@ -30,12 +30,14 @@ from computer_history.synthetic.manifest import true_answers
 
 TABLE_EXEMPTIONS: Mapping[str, str] = {
     "projects": "classification (M5) proposes projects; nothing fills it until M5 defines them",
-    "work_types": "classification (M5) picks from the active work types; nothing fills it until M5",
+    "work_types": "only work-types add fills it (insert_work_types, checked against"
+    " work_type_names), and the synthetic datasets add no work types until synthetic coverage"
+    " for classification (#296)",
     "blocks": "classification (M5) assembles blocks; nothing fills it until M5",
     "block_tags": "classification (M5) tags blocks; nothing fills it until M5",
     "classification_runs": "classification (M5) records its runs; nothing fills it until M5",
-    "classification_windows": "the classification ledger: synthetic coverage for"
-    " classification (#296) fills it",
+    "classification_windows": "the classification ledger, read back by ledger_rows and"
+    " labelled_time_since: synthetic coverage for classification (#296) fills it",
     "classification_calls": "classify --once writes one row per model call, and the synthetic"
     " datasets run no classification until synthetic coverage for classification (#296)",
     "reviews": "the weekly review (M7) stores reviews; nothing fills it until M7",

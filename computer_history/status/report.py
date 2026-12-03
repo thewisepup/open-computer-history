@@ -232,6 +232,7 @@ def _classification(
         return ClassificationDetails(
             service, key, settings.cap, api_key_error=error, config_problems=settings.problems
         )
+    active = len(active_work_types(conn))
     return ClassificationDetails(
         service,
         key,
@@ -240,8 +241,8 @@ def _classification(
         current_cap(conn, settings.cap, now),
         error,
         settings.problems,
-        len(active_work_types(conn)),
-        work_type_nudge(conn, now=now),
+        active,
+        work_type_nudge(conn, active, now=now),
     )
 
 

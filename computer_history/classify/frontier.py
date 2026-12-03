@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 
+from computer_history.classify.startup import startup_gate
 from computer_history.classify.windows import (
     HORIZON,
     SETTLED_STREAMS,
@@ -43,7 +44,7 @@ def frontier_state(conn: sqlite3.Connection, now: datetime, health: SourceHealth
     """Read where classification stands, writing nothing."""
     newest = recent_runs(conn, 1)
     until, backlog, unsettled = None, None, None
-    span = settled_range(conn, now, health)
+    span = settled_range(conn, now, health, startup_gate(conn, now, health).since)
     if span is None:
         unsettled = _unsettled(conn, now)
     else:

@@ -34,7 +34,7 @@ from computer_history.classify import (
 )
 from computer_history.classify import run_lock as classify_run_lock
 from computer_history.classify import streak as classify_streak_module
-from computer_history.classify.run import ClassifyFailed
+from computer_history.classify.run import BATCH_ATTEMPTS, MAX_BATCH_WINDOWS, ClassifyFailed
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
 from computer_history.sources import HealthFile, StreakAlert
@@ -110,6 +110,16 @@ class FakeClock:
     def sleep(self, seconds: float) -> None:
         self.slept.append(seconds)
         self.now += seconds
+
+
+def timing_out() -> FakeModel:
+    """A model whose every call for a batch times out, retries included, so the run fails."""
+    return FakeModel(*[timed_out() for _ in range(BATCH_ATTEMPTS + 1)])
+
+
+def rejecting() -> FakeModel:
+    """A model that answers every call, retries and split batches included, with no labels."""
+    return FakeModel(*[labels_reply() for _ in range(BATCH_ATTEMPTS + MAX_BATCH_WINDOWS)])
 
 
 def test_a_second_run_waits_a_minute_for_the_lock_then_gives_up(db_path: Path) -> None:
@@ -208,7 +218,7 @@ def test_hourly_runs_with_no_answered_call_notify_once_at_the_third(
 ) -> None:
     for hour in range(FAILED_RUNS_BEFORE_ALERT + 3):
         pin_now(NOW + timedelta(hours=hour))
-        assert cli("classify", "--once", model=FakeModel(timed_out()))[0] == 1
+        assert cli("classify", "--once", model=timing_out())[0] == 1
         assert host.notifications == ([FAILING] if hour + 1 >= FAILED_RUNS_BEFORE_ALERT else [])
 
     assert host.notifications == [FAILING]
@@ -224,7 +234,7 @@ def test_an_ok_run_ends_the_streak_and_says_so_once_it_had_notified(
     cli: Cli, db_path: Path, morning: History, host: FakeHost
 ) -> None:
     for _ in range(FAILED_RUNS_BEFORE_ALERT):
-        cli("classify", "--once", model=FakeModel(timed_out()))
+        cli("classify", "--once", model=timing_out())
 
     assert cli("classify", "--once", model=LabellingModel())[0] == 0
 
@@ -238,12 +248,12 @@ def test_a_run_whose_reply_was_rejected_is_not_a_failed_run(
     cli: Cli, db_path: Path, morning: History, host: FakeHost
 ) -> None:
     for _ in range(FAILED_RUNS_BEFORE_ALERT - 1):
-        cli("classify", "--once", model=FakeModel(timed_out()))
+        cli("classify", "--once", model=timing_out())
 
-    assert cli("classify", "--once", model=FakeModel(labels_reply()))[0] == 0
+    assert cli("classify", "--once", model=rejecting())[0] == 0
     morning.active(10, 15)
     morning.settle(15)
-    cli("classify", "--once", model=FakeModel(timed_out()))
+    cli("classify", "--once", model=timing_out())
 
     assert host.notifications == []
     saved = classify_health_file(db_path).read()
@@ -279,7 +289,7 @@ def test_a_run_that_makes_no_call_neither_counts_nor_ends_the_streak(
         with pytest.raises(ClassifyFailed):
             classify_counted(
                 conn,
-                FakeModel(timed_out()),
+                timing_out(),
                 streak,
                 now=NOW,
                 health=SourceHealth(db_path.parent / "spool"),
@@ -312,7 +322,7 @@ def test_a_run_that_makes_no_call_neither_counts_nor_ends_the_streak(
     with pytest.raises(ClassifyFailed):
         classify_counted(
             conn,
-            FakeModel(timed_out()),
+            timing_out(),
             streak,
             now=NOW,
             health=SourceHealth(db_path.parent / "spool"),
@@ -350,7 +360,7 @@ def test_status_shows_the_last_run_how_far_time_is_classified_and_what_failed(
     fail_window_for_good(conn, datetime(2026, 11, 16, 18, 35, tzinfo=UTC))
     morning.active(10, 25)
     morning.settle(25)
-    assert cli("classify", "--once", model=FakeModel(timed_out()))[0] == 1
+    assert cli("classify", "--once", model=timing_out())[0] == 1
 
     assert section(status(), "Classification:") == [
         f'  api key       set (Keychain entry "{API_KEY_SERVICES[Profile.DEV]}")',
@@ -413,7 +423,7 @@ def test_a_run_that_cannot_be_counted_still_fails_with_its_own_error(
 
     monkeypatch.setattr(classify_streak_module, "run_call_counts", broken)
 
-    code, _, err = cli("classify", "--once", model=FakeModel(timed_out()))
+    code, _, err = cli("classify", "--once", model=timing_out())
 
     assert code == 1
     assert "a model call failed (ModelTimeout)" in err

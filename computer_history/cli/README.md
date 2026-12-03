@@ -827,11 +827,12 @@ computer-history classify runs --limit 5
 $ computer-history classify runs
 Profile dev (branch 286-classify-inspect-runs at 1a2b3c4)
 Recent classification runs, newest first:
-  run 2  2026-11-17 12:00  failed (ModelTimeout)  7 windows (7 unobserved)  1 call, 1 failed  $0.0000
+  run 2  2026-11-17 12:00  failed (ModelRateLimited)  7 windows (7 unobserved)  1 call, 1 failed  $0.0000
   run 1  2026-11-17 11:00  completed  5 windows (3 labelled, 2 afk)  1 call, 0 failed  $0.0004
 ```
 
-A failed call is one whose reply was rejected or that brought nothing back.
+A failed call is one whose reply, or the label for one of its windows, was
+rejected, or that brought nothing back; a timed-out call is asked again.
 A run older than 30 days shows `calls pruned` once its calls are gone.
 
 ## timeline — where a day went

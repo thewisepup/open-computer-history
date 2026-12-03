@@ -148,6 +148,7 @@ def test_every_attempt_keeps_its_row_with_its_errors(
     assert json.loads(str(timed["validation_errors"])) == [
         "ModelTimeout: OpenRouter did not answer within 120s"
     ]
+    assert (failed["reply"], failed["input_tokens"], failed["cost"]) == (None, None, None)
     assert json.loads(str(failed["validation_errors"])) == [
         "ModelRateLimited: OpenRouter is rate-limiting calls: Rate limit exceeded"
     ]

@@ -12,8 +12,7 @@ from computer_history.classify.windows import (
     SourceHealth,
 )
 from computer_history.sources.capture_spool import (
-    SLEPT_KIND,
-    WOKE_KIND,
+    RecordKind,
     SpoolBacklog,
     SpoolError,
     newest_stored,
@@ -59,7 +58,7 @@ def startup_gate(conn: sqlite3.Connection, now: datetime, health: SourceHealth) 
         backlog = None
     spooled_wake = None
     newest = None if backlog is None else backlog.newest
-    if newest is not None and newest[1] == WOKE_KIND and newest[0] <= now:
+    if newest is not None and newest[1] == RecordKind.WOKE and newest[0] <= now:
         spooled_wake = newest[0]
     since = _started_at(conn, now, health, spooled_wake)
     ends: dict[GateWait, datetime] = {}
@@ -81,7 +80,7 @@ def _started_at(
     """The newest start or wake: a woke record, stored in the last two hours or newest in the
     spool, or the running watchdog's start."""
     recent = stored_records(conn, now - STALLED_AFTER, now)
-    stored_wake = max((r.at for r in recent if r.kind == WOKE_KIND), default=None)
+    stored_wake = max((r.at for r in recent if r.kind == RecordKind.WOKE), default=None)
     found = [at for at in (stored_wake, spooled_wake, health.watching_since) if at is not None]
     return max(found, default=None)
 
@@ -97,7 +96,7 @@ def _spool_wait_from(
     if backlog is None or not backlog.unstored:
         return None
     stored = newest_stored(conn, until=now)
-    if stored is not None and stored[1] == SLEPT_KIND:
+    if stored is not None and stored[1] == RecordKind.SLEPT:
         return max(stored[0], since or stored[0])
     if spooled_wake is not None:
         return spooled_wake

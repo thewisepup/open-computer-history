@@ -17,9 +17,9 @@ from computer_history.sources import PROJECTION_VERSION
 from computer_history.sources.activitywatch import AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE
 from computer_history.sources.capture_spool import (
     KEPT_STATUS,
-    SCREENSHOT_KIND,
     SCREENSHOT_SOURCE,
     WINDOW_TEXT_SOURCE,
+    RecordKind,
 )
 from computer_history.store import (
     Observation,
@@ -82,7 +82,7 @@ class History:
         self._capture(
             SCREENSHOT_SOURCE,
             minute,
-            SCREENSHOT_KIND,
+            RecordKind.SCREENSHOT,
             app_name=app,
             window_title=title,
             text=text,
@@ -98,7 +98,7 @@ class History:
             timed_out=None,
         )
 
-    def moment(self, minute: float, kind: str) -> None:
+    def moment(self, minute: float, kind: RecordKind) -> None:
         """A slept or woke record the capture agent wrote at the minute."""
         self._capture(WINDOW_TEXT_SOURCE, minute, kind)
 
@@ -131,9 +131,15 @@ class History:
             now=self.ingested,
         )
 
-    def _capture(self, stream: str, minute: float, *args: str, **fields: object) -> None:
+    def _capture(
+        self,
+        stream: str,
+        minute: float,
+        kind: RecordKind = RecordKind.CAPTURE,
+        **fields: object,
+    ) -> None:
         when, record_id = self.at(minute), next(self._ids)
-        line = spool_line(record_id, when, *args, **fields)
+        line = spool_line(record_id, when, kind, **fields)
         insert_observations(
             self.conn,
             [Observation(stream, str(record_id), when, when, line)],

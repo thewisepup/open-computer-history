@@ -134,7 +134,7 @@ per keep-after limit while its text is read. All on Brandon's Mac.
 - [ ] Spend cap: $20 a calendar month plus $2 a day, from the cost OpenRouter
       reports per call; a capped run stops cleanly, notifies once, and
       `status` shows spend today and this month.
-- [ ] Projects: new names create `proposed` rows, at most 3 a run; names
+- [x] Projects: new names create `proposed` rows, at most 3 a run; names
       resolve on the match key; a merged row forwards to its survivor; an
       archived row gets the label and stays archived.
 - [ ] Work types: selected from active list only; unknown value rejected →

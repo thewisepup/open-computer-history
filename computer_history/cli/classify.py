@@ -9,6 +9,7 @@ from computer_history.classify import (
     OpenRouterClient,
     RunAudit,
     RunReport,
+    SourceHealth,
     WindowAudit,
     classify_once,
     inspect_window,
@@ -22,6 +23,7 @@ from computer_history.classify import (
 from computer_history.cli import formatting
 from computer_history.cli.db import db_path_after_command, opened_store
 from computer_history.logs import fields
+from computer_history.sources import resolve_spool_path
 from computer_history.sources.capture_spool import agent_config_path
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
@@ -31,6 +33,7 @@ from computer_history.store import (
     WindowOutcome,
     WindowRecord,
 )
+from computer_history.watchdog import Check, Finding, Verdict, WatchdogFile, WatchdogState, stopped
 
 DEFAULT_RUNS_SHOWN = 20
 
@@ -101,17 +104,38 @@ def cmd_classify_once(args: argparse.Namespace) -> int:
     settings = read_settings(agent_config_path(args.database))
     for problem in settings.problems:
         log.warning("classifier config problem", extra=fields(error=problem))
+    watchdog, _ = WatchdogFile.beside(args.database).read()
+    problems = _problems(watchdog, now)
+    agent = problems.get(Check.CAPTURE_AGENT)
+    health = SourceHealth(
+        resolve_spool_path(args.spool_path, args.database, args.profile),
+        agent_dead_since=None if agent is None else agent.last_seen,
+        activitywatch_down=Check.ACTIVITYWATCH in problems,
+    )
     with opened_store(args.database, Purpose.WRITE_EXISTING) as conn:
         prune_expired_calls(conn, now)
         client = OpenRouterClient(require_api_key(args.host, args.profile))
         report = classify_once(
-            conn, client, args.host, now=now, horizon=settings.horizon, cap=settings.cap
+            conn,
+            client,
+            args.host,
+            now=now,
+            health=health,
+            horizon=settings.horizon,
+            cap=settings.cap,
         )
     for line in report_lines(report):
         print(line)
     for problem in settings.problems:
         print(f"  config problem: {problem}")
     return 0
+
+
+def _problems(watchdog: WatchdogState, now: datetime) -> dict[Check, Finding]:
+    """The running watchdog's findings of a problem, by check."""
+    if stopped(watchdog, now):
+        return {}
+    return {found.check: found for found in watchdog.findings if found.verdict is Verdict.PROBLEM}
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:
@@ -150,6 +174,16 @@ def report_lines(report: RunReport | None) -> list[str]:
     lines = [
         f"Classified {windows} {formatting.plural('window', windows)} from {span}"
         f" (run {report.run_id}): {_counts(report.windows)}",
+    ]
+    if report.taken_again:
+        again = len(report.taken_again)
+        lines.append(f"  {again} {formatting.plural('window', again)} taken again for late data")
+    if report.without:
+        lines.append(
+            "  decided without "
+            + ", ".join(f"{stream} ({count})" for stream, count in sorted(report.without.items()))
+        )
+    lines += [
         f"  {report.calls} model {formatting.plural('call', report.calls)},"
         f" {report.input_tokens} input and {report.output_tokens} output tokens,"
         f" ${report.cost:.4f}",
@@ -209,8 +243,8 @@ def _ledger_lines(record: WindowRecord | None) -> list[str]:
     if record is None:
         return ["Ledger: no row, so the window is still to do"]
     lines = [f"Ledger: {record.outcome.value} by run {record.run_id}, attempt {record.attempts}"]
-    if record.missing_sources:
-        lines.append(f"  missing sources: {formatting.printable(record.missing_sources)}")
+    if record.missing_streams:
+        lines.append(f"  decided without: {', '.join(record.missing_streams)}")
     label = record.label
     if label is None:
         return lines

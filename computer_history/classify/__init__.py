@@ -2,8 +2,10 @@
 the day's blocks read back.
 
     run.py       classify_once: refuse while signals are behind the projection version,
-      |          then per local day, the windows without a ledger row (capped ones taken
-      |          again): decided without a call (afk, empty, unobserved) or labelled in
+      |          then per local day (newest first, each oldest first) the windows without
+      |          a ledger row (capped ones taken again), then those late data has reached
+      |          (their old rows kept until replaced), each marked with its missing
+      |          streams: decided without a call (afk, empty, unobserved) or labelled in
       |          batches of up to six, each call's row written to the call audit, each
       |          batch's ledger rows and rebuilt blocks written in one transaction; from
       |          the first batch that would cross the spend cap the run makes no call,
@@ -13,9 +15,13 @@ the day's blocks read back.
       +-- spend.py    the spend cap: what runs started this local day and month spent, a
       |               call's estimate from the last week's cost per window, the limit a call
       |               would cross, and whether a full call would cross one now
-      +-- windows.py  the settled span on the 5-minute grid (ActivityWatch's settled-until,
-      |               the 14-day horizon), the windows still to do, and what each holds:
-      |               attended, AFK and unobserved time, apps ranked by attended time
+      +-- windows.py  the settled span on the 5-minute grid (each working ActivityWatch
+      |               stream's settled-until, finished spool files waiting, the 14-day
+      |               horizon) and its missing streams (stalled streams, a dead capture
+      |               agent, records still in the spool), the windows still to do, and what
+      |               each holds: attended, AFK and unobserved time (captures standing in
+      |               where there is no AFK verdict or window focus), apps ranked by
+      |               attended time
       +-- digest.py   one window as text: its coverage header and apps with titles and domains
       +-- prompt.py   one call's request: the rules, confirmed projects and work types
       |               (each type's line from work_types.py), then fenced under a tag new
@@ -106,6 +112,7 @@ from computer_history.classify.spend import (
     spend,
 )
 from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_timeline
+from computer_history.classify.windows import SourceHealth
 from computer_history.classify.work_types import (
     MAX_PROMPT_LINE_LENGTH,
     WorkTypeNudge,
@@ -139,6 +146,7 @@ __all__ = [
     "Role",
     "RunAudit",
     "RunReport",
+    "SourceHealth",
     "Spend",
     "SpendCap",
     "TimelineEntry",

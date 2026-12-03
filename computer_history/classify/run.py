@@ -5,7 +5,7 @@ import sqlite3
 import time
 from collections import Counter
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 from computer_history.classify.audit import stored_prompt
@@ -25,6 +25,8 @@ from computer_history.classify.spend import (
     spend,
 )
 from computer_history.classify.windows import (
+    SettledSpan,
+    SourceHealth,
     WindowActivity,
     observe_windows,
     pending_windows,
@@ -46,6 +48,7 @@ from computer_history.store import (
     active_work_types,
     finish_run,
     insert_call,
+    late_windows,
     listed_projects,
     record_run_totals,
     record_windows,
@@ -69,12 +72,13 @@ class ClassifyFailed(CommandFailed):
 
 @dataclass
 class RunReport:
-    """What one run took and decided, and what it cost."""
+    """What one run took, decided and cost."""
 
-    start: datetime
-    end: datetime
+    span: SettledSpan
     run_id: int | None = None
     windows: Counter[WindowOutcome] = field(default_factory=Counter[WindowOutcome])
+    taken_again: frozenset[datetime] = frozenset()
+    without: Counter[str] = field(default_factory=Counter[str])
     calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
@@ -91,6 +95,14 @@ class RunReport:
             self.cost += usage.cost
 
     @property
+    def start(self) -> datetime:
+        return self.span.start
+
+    @property
+    def end(self) -> datetime:
+        return self.span.end
+
+    @property
     def totals(self) -> RunTotals:
         return RunTotals(self.windows, self.input_tokens, self.output_tokens, self.cost)
 
@@ -101,11 +113,12 @@ def classify_once(
     host: Host,
     *,
     now: datetime,
+    health: SourceHealth,
     horizon: timedelta,
     cap: SpendCap,
 ) -> RunReport | None:
-    """Label every settled classification window without a ledger row, every capped one still to
-    do again unless the cap still holds, and return the run's report, or None when nothing has
+    """Label the settled windows still to do (capped ones again unless the cap still holds), then
+    those late data has reached, and return the run's report, or None when nothing has
     settled."""
     projection = projection_state(conn)
     if not projection.current:
@@ -117,18 +130,19 @@ def classify_once(
     capped = current_cap(conn, cap, now)
     if capped is None:
         reopen_capped_windows(conn)
-    span = settled_range(conn, now, horizon)
+    span = settled_range(conn, now, health, horizon)
     if span is None:
         return None
-    report = RunReport(*span, capped=capped)
-    pending = pending_windows(conn, *span)
-    if not pending:
+    fresh = pending_windows(conn, span.start, span.end)
+    late = late_windows(conn, span.start, span.end)
+    report = RunReport(span, taken_again=frozenset(late), capped=capped)
+    if not fresh and not late:
         return report
     report.run_id = start_run(
         conn,
         started_at=now,
-        range_start=span[0],
-        range_end=span[1],
+        range_start=span.start,
+        range_end=span.end,
         model=MODEL,
         digest_version=DIGEST_VERSION,
     )
@@ -136,8 +150,9 @@ def classify_once(
     status, error, notify = RunStatus.FAILED, None, False
     with unit(log, "classification run finished", failed=(ClassifyFailed,)) as summary:
         try:
-            for day in _local_days(pending):
-                _classify_day(conn, client, report, day, now, cap)
+            for work in (fresh, late):
+                for day in reversed(list(_local_days(work))):
+                    _classify_day(conn, client, report, day, now, cap)
             status = RunStatus.COMPLETED
             if report.capped is not None:
                 notify = first_cap_of_period(conn, report.capped.limit, now)
@@ -160,8 +175,8 @@ def classify_once(
             summary.add(**_run_summary(report, status, error))
         if status is RunStatus.FAILED:
             raise ClassifyFailed(
-                f"a model call failed ({error}); {report.windows.total()} of {len(pending)}"
-                " windows decided, the rest left for the next run"
+                f"a model call failed ({error}); {report.windows.total()} of"
+                f" {len(fresh) + len(late)} windows decided, the rest left for the next run"
             )
     if report.capped is not None and notify:
         _notify_capped(host, report.capped, cap)
@@ -364,8 +379,15 @@ def _record(
 ) -> None:
     if report.run_id is None:
         raise RuntimeError("windows recorded outside a run")
-    report.blocks += record_windows(conn, report.run_id, windows, now=now)
+    windows = [
+        replace(window, missing_streams=report.span.missing_streams(window.start))
+        for window in windows
+    ]
+    report.blocks += record_windows(
+        conn, report.run_id, windows, now=now, replacing=report.taken_again
+    )
     report.windows.update(window.outcome for window in windows)
+    report.without.update(stream for window in windows for stream in window.missing_streams)
     record_run_totals(conn, report.run_id, report.totals)
 
 
@@ -415,6 +437,7 @@ def _run_summary(report: RunReport, status: RunStatus, error: str | None) -> Fie
         "unobserved": report.windows[WindowOutcome.UNOBSERVED],
         "failed": report.windows[WindowOutcome.FAILED],
         "capped": report.windows[WindowOutcome.CAPPED],
+        "taken_again": len(report.taken_again),
         "blocks": report.blocks,
         "calls": report.calls,
         "proposed": report.proposed,

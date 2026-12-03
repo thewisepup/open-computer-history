@@ -23,12 +23,17 @@ the day's blocks read back.
       |               agent, records still in the spool; stall clocks count awake time),
       |               the windows still to do, and what each holds: attended, AFK and
       |               unobserved time (captures standing in where there is no AFK
-      |               verdict or window focus), apps ranked by attended time
-      +-- digest.py   one window as text: its coverage header and apps with titles and domains
-      +-- prompt.py   one call's request: the rules, confirmed projects and work types
-      |               (each type's line from work_types.py), then fenced under a tag new
-      |               for every call, proposed projects by handle (#12), descriptions
-      |               the model wrote, and the digests
+      |               verdict or window focus), apps ranked by attended time, and the
+      |               window and recognized text captured outside AFK time
+      +-- digest.py   one window as text: its coverage header and apps with titles, URLs
+      |               (domain and path) and captured text
+      |   +-- text_budget.py  only 8-word runs the window had not shown yet (window text
+      |                       first), cut to the window's token budget shared by attended
+      |                       time, each cut marked with the tokens it dropped
+      +-- prompt.py   one call's request: the rules, the confirmed projects and work types
+      |               (each type's line from work_types.py), a hint with the last window's
+      |               label, then fenced under a tag new for every call, proposed projects
+      |               by handle (#12), descriptions the model wrote, and the digests
       +-- labels.py   the reply's strict schema, and its validation into window labels:
       |               malformed when cut off, not JSON, the wrong shape or naming a window
       |               outside the batch; otherwise a window missing, repeated or breaking

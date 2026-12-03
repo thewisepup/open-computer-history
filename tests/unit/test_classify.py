@@ -683,8 +683,8 @@ def test_a_web_tab_counts_only_toward_the_browser_window_showing_it(
 
     [window] = observe_windows(conn, [morning.at(0)])
 
-    assert {app.app: app.domains for app in window.apps} == {
-        "Google Chrome": (("github.com", 120.0),),
+    assert {app.app: app.urls for app in window.apps} == {
+        "Google Chrome": (("github.com/acme/api/pull/1", 120.0),),
         "Cursor": (),
     }
 

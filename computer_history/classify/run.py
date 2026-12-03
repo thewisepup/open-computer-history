@@ -18,8 +18,15 @@ from computer_history.classify.client import (
     Usage,
 )
 from computer_history.classify.digest import DIGEST_VERSION, window_key
-from computer_history.classify.labels import InvalidReply, ParsedLabel, Rejection, parse_labels
-from computer_history.classify.prompt import build_request, project_choices
+from computer_history.classify.labels import (
+    NO_PROJECT,
+    NO_WORK_TYPE,
+    InvalidReply,
+    ParsedLabel,
+    Rejection,
+    parse_labels,
+)
+from computer_history.classify.prompt import Hint, build_request, project_choices
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN, Attribution, attribute
 from computer_history.classify.startup import (
     STARTUP_GRACE,
@@ -27,10 +34,12 @@ from computer_history.classify.startup import (
     StartupGate,
     startup_gate,
 )
+from computer_history.classify.text_budget import DEFAULT_TEXT_BUDGET
 from computer_history.classify.windows import (
     SettledSpan,
     SourceHealth,
     WindowActivity,
+    captured_text,
     observe_windows,
     pending_windows,
     settled_range,
@@ -40,8 +49,11 @@ from computer_history.logs import Fields, fields, unit
 from computer_history.sources import projection_state
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
+    ActiveWorkType,
     ClassificationCall,
     DecidedWindow,
+    ListedProject,
+    ProjectStatus,
     RunStatus,
     RunTotals,
     WindowLabel,
@@ -50,6 +62,7 @@ from computer_history.store import (
     finish_run,
     insert_call,
     late_windows,
+    ledger_rows,
     listed_projects,
     record_windows,
     start_run,
@@ -113,7 +126,12 @@ class RunReport:
 
 
 def classify_once(
-    conn: sqlite3.Connection, client: ModelClient, *, now: datetime, health: SourceHealth
+    conn: sqlite3.Connection,
+    client: ModelClient,
+    *,
+    now: datetime,
+    health: SourceHealth,
+    text_budget: int = DEFAULT_TEXT_BUDGET,
 ) -> RunReport | StartupGate | None:
     """Label the settled windows still to do, then those late data has reached, and return the
     run's report, the startup gate while it waits, or None when nothing has settled."""
@@ -150,6 +168,7 @@ def classify_once(
         range_end=span.end,
         model=MODEL,
         digest_version=DIGEST_VERSION,
+        text_budget=text_budget,
     )
     began = time.monotonic()
     status, error = RunStatus.FAILED, None
@@ -157,7 +176,7 @@ def classify_once(
         try:
             for work in (fresh, late):
                 for day in reversed(list(_local_days(work))):
-                    _classify_day(conn, client, report, day, now)
+                    _classify_day(conn, client, report, day, now, text_budget)
             status = RunStatus.COMPLETED
         except ModelCallFailed as exc:
             report.add_usage(exc.usage)
@@ -195,12 +214,13 @@ def _classify_day(
     report: RunReport,
     day: Sequence[datetime],
     now: datetime,
+    text_budget: int,
 ) -> None:
     activities = observe_windows(conn, day)
     without_call = [DecidedWindow(a.start, a.outcome) for a in activities if a.outcome]
     _record(conn, report, without_call, now)
     for batch in _batches([a for a in activities if a.outcome is None]):
-        _label_batch(conn, client, report, batch, now)
+        _label_batch(conn, client, report, batch, now, text_budget)
 
 
 def _label_batch(
@@ -209,10 +229,11 @@ def _label_batch(
     report: RunReport,
     batch: Sequence[WindowActivity],
     now: datetime,
+    text_budget: int,
 ) -> None:
     """Record the batch's windows, each labelled or failed after the retries the glossary's
     window attempt describes."""
-    asker = _Asker(conn, client, report, now)
+    asker = _Asker(conn, client, report, now, text_budget)
     for attempt in range(BATCH_ATTEMPTS):
         answer = asker.ask(batch, retry_left=attempt < BATCH_ATTEMPTS - 1 or len(batch) > 1)
         if isinstance(answer, list):
@@ -249,11 +270,17 @@ class _Asker:
     before any of them answered."""
 
     def __init__(
-        self, conn: sqlite3.Connection, client: ModelClient, report: RunReport, now: datetime
+        self,
+        conn: sqlite3.Connection,
+        client: ModelClient,
+        report: RunReport,
+        now: datetime,
+        text_budget: int,
     ) -> None:
         if report.run_id is None:
             raise RuntimeError("a model call outside a run")
         self._conn, self._client, self._report, self._now = conn, client, report, now
+        self._text_budget = text_budget
         self._run_id = report.run_id
         self._choices = project_choices(listed_projects(conn))
         self._work_types = active_work_types(conn)
@@ -263,7 +290,24 @@ class _Asker:
         self, windows: Sequence[WindowActivity], *, retry_left: bool
     ) -> list[DecidedWindow] | _Miss:
         """The windows decided from one call, or why it decided none."""
-        request = build_request(windows, self._choices, self._work_types)
+        captures = captured_text(self._conn, windows)
+        if captures.unmatched:
+            log.debug(
+                "captured text skipped: its app was not in front",
+                extra=fields(
+                    classification_run=self._run_id,
+                    windows=len(windows),
+                    skipped=captures.unmatched,
+                ),
+            )
+        request = build_request(
+            windows,
+            captures.by_window,
+            self._choices,
+            self._work_types,
+            text_budget=self._text_budget,
+            hint=_previous_label(self._conn, windows[0].start, self._choices, self._work_types),
+        )
         audit = _CallAudit(self._conn, self._run_id, windows, stored_prompt(request), self._now)
         self._report.calls += 1
         try:
@@ -374,6 +418,29 @@ def _log_labelled(report: RunReport, call_id: int, key: str, label: WindowLabel)
             work_type_id=label.work_type_id,
         ),
     )
+
+
+def _previous_label(
+    conn: sqlite3.Connection,
+    start: datetime,
+    projects: Mapping[str, ListedProject],
+    work_types: Sequence[ActiveWorkType],
+) -> Hint | None:
+    """The project and work type of the last window labelled in the half hour before the start,
+    each left out unless it is still listed, and a project left out unless it is confirmed."""
+    rows = ledger_rows(conn, start - MAX_BATCH_GAP, start)
+    label = next((row.label for row in reversed(rows) if row.label is not None), None)
+    if label is None:
+        return None
+    project_names = {
+        p.id: choice for choice, p in projects.items() if p.status is ProjectStatus.CONFIRMED
+    }
+    type_names = {w.id: w.name for w in work_types}
+    hint = Hint(
+        NO_PROJECT if label.project_id is None else project_names.get(label.project_id),
+        NO_WORK_TYPE if label.work_type_id is None else type_names.get(label.work_type_id),
+    )
+    return None if hint.project is None and hint.work_type is None else hint
 
 
 def _count_proposal(report: RunReport, attribution: Attribution, call_id: int, key: str) -> None:

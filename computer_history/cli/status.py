@@ -11,6 +11,7 @@ from computer_history.classify import (
     NO_API_KEY,
     SUGGEST_LOOKBACK,
     UNTYPED_SHARE_FOR_NUDGE,
+    BootstrapProgress,
     FrontierState,
     Unsettled,
     WorkTypeNudge,
@@ -256,7 +257,20 @@ def _frontier_lines(frontier: FrontierState, now: datetime) -> list[str]:
             f" {MAX_WINDOW_ATTEMPTS} attempts (oldest {when(failed.oldest)}), see"
             " `computer-history classify inspect --window <time>`"
         )
+    bootstrap = frontier.bootstrap
+    if bootstrap is not None:
+        lines.append(f"bootstrap     {_bootstrap(bootstrap)}")
     return lines
+
+
+def _bootstrap(progress: BootstrapProgress) -> str:
+    if progress.days_done is None or progress.days_total is None:
+        where = "re-label queued, starts at the next run"
+    else:
+        where = f"{progress.days_done} of {progress.days_total} days done"
+    if progress.starved:
+        return f"{where}; paused: the spend cap leaves nothing past the fresh-window reserve"
+    return where
 
 
 def _classified(frontier: FrontierState) -> str:

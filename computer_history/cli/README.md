@@ -1192,6 +1192,7 @@ it really starts or ends.
 computer-history work-types add \
   --type coding --definition "writing, changing or debugging code" --includes "programming, debugging" \
   --type "code review" --definition "reading someone else's change" --not coding
+computer-history work-types add --type writing --definition "prose" --yes   # queue the bootstrap re-label without asking
 computer-history work-types list
 ```
 
@@ -1199,6 +1200,8 @@ computer-history work-types list
 $ computer-history work-types add --type coding --definition "writing, changing or debugging code" --includes "programming, debugging" --type "code review" --definition "reading someone else's change" --not coding
 Profile dev (branch 293-work-types at 1a2b3c4), database .../ComputerHistory-dev/history.db
 Added 2 work types: coding, code review
+Bootstrap re-label of all history: 0 windows, about $0.00, 0 days at the spend cap.
+Queued: it starts at the next classification run.
 $ computer-history work-types list
 Profile dev (branch 293-work-types at 1a2b3c4), database .../ComputerHistory-dev/history.db
 Work types (2 active):
@@ -1221,6 +1224,32 @@ Only you add work types; the classifier picks one of the active ones per
 window, or `none`. Each `--type NAME` opens a type that the `--definition`,
 `--includes` and `--not` after it fill (`work-types add --help` has each
 one's rules); `--not` may name a type added in the same command.
+
+### The bootstrap re-label
+
+The first `add` also offers the [bootstrap re-label](../../GLOSSARY.md)
+(DESIGN.md §3.3 has when it asks and how it runs) and prints its estimate;
+`--yes` queues it without asking. Output from the tests, fake model, the
+second with the typed answer shown:
+
+```
+$ computer-history work-types add --type coding --definition "writing code" --yes
+Profile dev (branch 294-bootstrap-relabel at 1a2b3c4), database .../ComputerHistory-dev/history.db
+Added 1 work type: coding
+Bootstrap re-label of all history: 1,000 windows, 3,300,000 input and 300,000 output tokens, about $2.50, 2 days at the spend cap.
+Queued: it starts at the next classification run.
+$ computer-history work-types add --type coding --definition "writing code"
+Profile dev (branch 294-bootstrap-relabel at 1a2b3c4), database .../ComputerHistory-dev/history.db
+Added 1 work type: coding
+Bootstrap re-label of all history: 1,000 windows, 3,300,000 input and 300,000 output tokens, about $2.50, 2 days at the spend cap.
+Queue it? [y/N] n
+Not queued: the next work-types add offers it again (--yes queues it without asking).
+```
+
+While it runs, `classify --once` counts the windows it labelled again and
+`status` shows `bootstrap     20 of 21 days done`, adding `; paused: the
+spend cap leaves nothing past the fresh-window reserve` when the cap is too
+small for it to move.
 
 ## work-types suggest — candidates from your activity
 

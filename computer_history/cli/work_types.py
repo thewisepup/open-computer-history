@@ -3,13 +3,17 @@ from __future__ import annotations
 import argparse
 import json
 import shlex
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 
 from computer_history.classify import (
+    ASK_ABOVE_USD,
     MAX_PROMPT_LINE_LENGTH,
     SUGGEST_LOOKBACK,
+    BootstrapEstimate,
+    BootstrapOffer,
     LeftOut,
     OpenRouterClient,
     SuggestionKind,
@@ -17,6 +21,7 @@ from computer_history.classify import (
     WorkTypeSuggestion,
     add_new_work_types,
     holding_run_lock,
+    offer_bootstrap,
     require_api_key,
     suggest_work_types,
 )
@@ -54,6 +59,13 @@ LEFT_OUT_TEXT = {
     LeftOut.WORK_TYPE: "an existing or archived work type",
     LeftOut.INVALID: "breaks the work-type rules",
     LeftOut.OVER_LIMIT: "beyond the most shown",
+}
+OFFER_LINES = {
+    BootstrapOffer.ALREADY_QUEUED: (),
+    BootstrapOffer.QUEUED: ("Queued: it starts at the next classification run.",),
+    BootstrapOffer.DECLINED: (
+        "Not queued: the next work-types add offers it again (--yes queues it without asking).",
+    ),
 }
 
 
@@ -146,6 +158,11 @@ def add_work_types_commands(work_types: argparse.ArgumentParser) -> None:
         help="work types this one must not be taken for, existing or added here,"
         " comma-separated (repeatable)",
     )
+    add.add_argument(
+        "--yes",
+        action="store_true",
+        help=f"queue the bootstrap re-label without asking, even above ${ASK_ABOVE_USD:.2f}",
+    )
     commands.add_parser("list", help=LIST_HELP, description=LIST_HELP)
     suggest = commands.add_parser("suggest", help=SUGGEST_HELP, description=SUGGEST_HELP)
     suggest.add_argument("--json", action="store_true", help="print the suggestions as JSON")
@@ -166,11 +183,53 @@ def cmd_add(args: argparse.Namespace) -> int:
     conn = store.conn
     if conn is None:
         return store_unavailable(store)
+    settings = classifier_settings(args.database)
+    now = formatting.utc_now()
     with store:
-        added = add_new_work_types(conn, requested, now=formatting.utc_now())
-    names = ", ".join(formatting.printable(w.name) for w in added)
-    print(f"Added {len(added)} work {formatting.plural('type', len(added))}: {names}")
+        added = add_new_work_types(conn, requested, now=now)
+        names = ", ".join(formatting.printable(w.name) for w in added)
+        print(f"Added {len(added)} work {formatting.plural('type', len(added))}: {names}")
+        offer = offer_bootstrap(
+            conn,
+            settings.cap,
+            now,
+            announce=lambda estimate: print(estimate_line(estimate)),
+            confirm=_confirmed,
+            yes=args.yes,
+        )
+    for line in OFFER_LINES[offer]:
+        print(line)
     return 0
+
+
+def estimate_line(estimate: BootstrapEstimate) -> str:
+    windows = estimate.windows
+    tokens = (
+        ""
+        if estimate.input_tokens is None or estimate.output_tokens is None
+        else f" {estimate.input_tokens:,} input and {estimate.output_tokens:,} output tokens,"
+    )
+    days = estimate.days_at_cap
+    taking = (
+        "never at the current spend cap"
+        if days is None
+        else f"{days} {formatting.plural('day', days)} at the spend cap"
+    )
+    return (
+        f"Bootstrap re-label of all history: {windows:,} {formatting.plural('window', windows)},"
+        f"{tokens} about ${estimate.cost_usd:.2f}, {taking}."
+    )
+
+
+def _confirmed() -> bool:
+    if not sys.stdin.isatty():
+        return False
+    try:
+        answer = input("Queue it? [y/N] ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    return answer.strip().lower() in ("y", "yes")
 
 
 def cmd_list(args: argparse.Namespace) -> int:

@@ -12,7 +12,11 @@ the day's blocks read back.
       |          ledger rows and rebuilt blocks written in one transaction; from the first
       |          batch that would cross the spend cap the run makes no call, marking
       |          windows that need one capped, with one notification per capped day or
-      |          month; capped windows are taken again once the cap no longer holds; log
+      |          month; capped windows are taken again once the cap no longer holds; then,
+      |          the bootstrap re-label's windows a local day at a time from the newest
+      |          (started by the first run after it was queued), pausing before a call
+      |          would eat into the cap's reserve for fresh windows, each window keeping
+      |          its old label until a new one replaces it; log
       |          records name the run and the call, never their text; a failed call in the
       |          first minutes after a start or wake raises its own failure;
       |          classify_range runs the same over a range past the horizon (no late
@@ -23,8 +27,9 @@ the day's blocks read back.
       |               against, and the failed windows --retry-failed would clear
       +-- spend.py    the spend cap: what runs started this local day and month spent, a
       |               call's estimate from the last week's cost per window (or per token),
-      |               the limit a call would cross, and whether a full call would cross one
-      |               now
+      |               the limit a call would cross, whether a full call would cross one
+      |               now, and the lower limits a re-label stops at, keeping a day of fresh
+      |               windows and a full call in reserve
       +-- startup.py  the startup gate: for half an hour at most after the newest start
       |               or wake, wait while records from before it or the wake's own are in
       |               the spool, and until ActivityWatch has answered since
@@ -80,7 +85,12 @@ streak.py    each run counted on its own failure streak (a file beside the datab
              not reach OpenRouter in the first minutes after a start or wake; the streak
              notifies after 3 failed runs in a row
 frontier.py  for status: the last run, where settled time stops being classified, the
-             windows still to do or why none are, and the failed windows no run tries again
+             windows still to do or why none are, the failed windows no run tries again, and
+             the bootstrap re-label's days done
+bootstrap.py the bootstrap re-label work-types add offers: queued once, at most $2 at once
+             and above that only when confirmed, after its estimate (windows, tokens and cost
+             from the last week's mean per window sent, days within what the cap leaves it);
+             its progress in local days
 needs_you.py  the needs-you items, derived from the store: windows past the horizon still
               to do (with the backfill command and its cost) and the monthly cap hit in 2
               of the last 3 months; the hourly run notifies each once, remembered in a file
@@ -131,6 +141,13 @@ from computer_history.classify.audit import (
     prompt_messages,
     prune_expired_calls,
     recent_run_audits,
+)
+from computer_history.classify.bootstrap import (
+    ASK_ABOVE_USD,
+    BootstrapEstimate,
+    BootstrapOffer,
+    BootstrapProgress,
+    offer_bootstrap,
 )
 from computer_history.classify.client import (
     CALL_TIMEOUT_SECONDS,
@@ -245,6 +262,7 @@ from computer_history.classify.work_types import (
 __all__ = [
     "API_KEY_ACCOUNT",
     "API_KEY_SERVICES",
+    "ASK_ABOVE_USD",
     "CALL_RETENTION",
     "CALL_TIMEOUT_SECONDS",
     "CHARS_PER_TOKEN",
@@ -275,6 +293,9 @@ __all__ = [
     "ApiKeyNotStored",
     "AppTime",
     "BackfillRunning",
+    "BootstrapEstimate",
+    "BootstrapOffer",
+    "BootstrapProgress",
     "CapLimit",
     "Capped",
     "CapturedText",
@@ -337,6 +358,7 @@ __all__ = [
     "needs_you_text",
     "notify_needs_you",
     "observe_windows",
+    "offer_bootstrap",
     "parse_labels",
     "plan_past_horizon",
     "post_json",

@@ -30,10 +30,32 @@ from computer_history.synthetic.build import render_sources
 from computer_history.synthetic.manifest import true_answers
 
 TABLE_EXEMPTIONS: Mapping[str, str] = {
+    "bootstrap_relabel": "only the first work-types add queues the bootstrap re-label, and the"
+    " synthetic datasets add no work types through it; checked in"
+    " tests/unit/test_bootstrap_relabel.py",
     "reviews": "the weekly review (M7) stores reviews; nothing fills it until M7",
     "suggestions": "the weekly review (M7) stores suggestions; nothing fills it until M7",
 }
-STORE_FUNCTION_EXEMPTIONS: Mapping[str, tuple[str, str]] = {}
+STORE_FUNCTION_EXEMPTIONS: Mapping[str, tuple[str, str]] = {
+    "queue_bootstrap": (
+        "bootstrap_relabel",
+        "queues the bootstrap re-label from work-types add; checked in"
+        " tests/unit/test_bootstrap_relabel.py",
+    ),
+    "bootstrap_relabel": (
+        "bootstrap_relabel",
+        "reads the bootstrap re-label, empty in every synthetic dataset",
+    ),
+    "start_bootstrap": (
+        "bootstrap_relabel",
+        "starts the queued bootstrap re-label in a classification run; checked in"
+        " tests/unit/test_bootstrap_relabel.py",
+    ),
+    "bootstrap_done_from": (
+        "bootstrap_relabel",
+        "moves the bootstrap re-label's progress; checked in tests/unit/test_bootstrap_relabel.py",
+    ),
+}
 FIELD_EXEMPTIONS: Mapping[tuple[type, str], str] = {}
 PROBES: Mapping[tuple[type, str], object] = {
     (Fault, "sources"): (WINDOW_SOURCE,),

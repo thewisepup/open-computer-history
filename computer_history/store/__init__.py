@@ -22,6 +22,9 @@ blocks               -> record_windows: ledger rows (replacing those taken again
                         + blocks rebuilt from window labels around locked time, one transaction;
                         record_correction: a corrected block + the blocks it lands on rebuilt,
                         one transaction; blocks_between for the timeline
+bootstrap            -> the bootstrap re-label: queued once, started over the labelled windows
+                        decided until then, and how far it is done; relabel_windows, the
+                        labelled windows a re-label takes, outside corrected blocks
 backup, contents -> copies and digests
 paths, spool_hold    -> database location, live-folder refusal, atomic swaps, the spool hold file
 """
@@ -40,6 +43,15 @@ from computer_history.store.blocks import (
     blocks_between,
     record_correction,
     record_windows,
+)
+from computer_history.store.bootstrap import (
+    BootstrapRelabel,
+    bootstrap_done_from,
+    bootstrap_relabel,
+    queue_bootstrap,
+    relabel_extent,
+    relabel_windows,
+    start_bootstrap,
 )
 from computer_history.store.calls import (
     CallCounts,
@@ -73,11 +85,11 @@ from computer_history.store.ledger import (
     RunRecord,
     RunStatus,
     RunTotals,
+    SentWindowMeans,
     WindowLabel,
     WindowOutcome,
     WindowRecord,
     capped_runs_since,
-    cost_per_sent_window,
     cost_per_token,
     decided_window_starts,
     failed_window_count,
@@ -92,6 +104,8 @@ from computer_history.store.ledger import (
     reopen_failed_windows,
     run_cost_since,
     run_record,
+    sent_window_means,
+    sent_windows_since,
     start_run,
     window_record,
     windows_to_do,
@@ -193,6 +207,7 @@ __all__ = [
     "STATUS_WINDOW",
     "VERSIONS_FOLDER_NAME",
     "ActiveWorkType",
+    "BootstrapRelabel",
     "CallCounts",
     "CapLimit",
     "ClassificationCall",
@@ -225,6 +240,7 @@ __all__ = [
     "RunStatus",
     "RunTotals",
     "RunningCode",
+    "SentWindowMeans",
     "Signal",
     "SignalSpan",
     "SourceCoverage",
@@ -241,12 +257,13 @@ __all__ = [
     "add_proposed_project",
     "backup_database",
     "blocks_between",
+    "bootstrap_done_from",
+    "bootstrap_relabel",
     "capped_runs_since",
     "configured_db_path",
     "connect",
     "connect_immutable",
     "content_digest",
-    "cost_per_sent_window",
     "cost_per_token",
     "data_folder",
     "decided_window_starts",
@@ -276,6 +293,7 @@ __all__ = [
     "project_for_name",
     "projection_version",
     "prune_calls",
+    "queue_bootstrap",
     "rebuild_signals",
     "recent_runs",
     "record_correction",
@@ -283,6 +301,8 @@ __all__ = [
     "record_windows",
     "refuse_live",
     "refuse_live_in_dev",
+    "relabel_extent",
+    "relabel_windows",
     "reopen_capped_windows",
     "reopen_failed_windows",
     "replace_atomically",
@@ -295,11 +315,14 @@ __all__ = [
     "running_code",
     "schema_version",
     "screenshot_totals",
+    "sent_window_means",
+    "sent_windows_since",
     "sidecars",
     "signals_between",
     "snapshot_database",
     "source_summary",
     "spool_hold_path",
+    "start_bootstrap",
     "start_run",
     "status_reads",
     "stored_schema_version",

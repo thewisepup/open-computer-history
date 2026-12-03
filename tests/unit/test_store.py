@@ -33,6 +33,7 @@ TABLES = {
     "classification_calls",
     "observation_lengths",
     "signals_projection",
+    "bootstrap_relabel",
 }
 VIEWS = {"block_evidence_v"}
 DEFAULT_TAIL = Path("Application Support", "ComputerHistory-dev", "history.db")

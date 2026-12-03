@@ -351,7 +351,7 @@ The classifier labelling again the uncorrected blocks of the last two weeks afte
 _Avoid_: Reclassify, refresh
 
 **Bootstrap re-label**:
-The one-time re-label of every uncorrected block, over all history, queued when the user adds their first work type and started at the next classification run.
+The one-time re-label of every labelled window, over all history, that a run decided before it started, leaving out windows inside corrected blocks. Offered by the first `work-types add` (a declined one is offered again by the next), started at the next classification run, and done a local day at a time from the newest, after each run's fresh windows and within what the spend cap leaves once a day of fresh windows is kept back.
 _Avoid_: Backfill, classification backfill
 
 **Spend cap**:

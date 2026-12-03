@@ -38,8 +38,11 @@ from computer_history.store import (
     prune_calls,
     recent_runs,
     record_correction,
+    relabel_extent,
+    relabel_windows,
     run_call_counts,
     run_record,
+    sent_windows_since,
     window_calls,
     window_record,
 )
@@ -321,3 +324,21 @@ def test_a_dataset_with_no_faults_is_classified_by_the_final_run_alone(tmp_path:
     assert [(run.started_at, run.status) for run in runs] == [(dataset.now, RunStatus.COMPLETED)]
     assert outcomes == expected_outcomes(dataset.manifest)
     assert blocks == expected_blocks(dataset.manifest)
+
+
+def test_a_re_label_takes_every_labelled_window_and_the_week_sent_counts_failed_ones_too(
+    messy: Dataset, conn: sqlite3.Connection
+) -> None:
+    outcomes = sorted(expected_outcomes(messy.manifest).items())
+    labelled = [at for at, outcome in outcomes if outcome is WindowOutcome.LABELLED]
+    sent = [
+        at for at, outcome in outcomes if outcome in (WindowOutcome.LABELLED, WindowOutcome.FAILED)
+    ]
+    final = _run_of(conn, messy, RunReason.FINAL)
+    span = (messy.manifest.start - CLASSIFICATION_WINDOW, messy.now)
+
+    for extent in (relabel_extent(conn), relabel_extent(conn, final.id)):
+        assert (extent.windows, extent.oldest) == (len(labelled), labelled[0])
+    assert [w.start for w in relabel_windows(conn, final.id, *span)] == labelled
+    week = sent_windows_since(conn, span[0])
+    assert (week.count, week.earliest) == (len(sent), sent[0])

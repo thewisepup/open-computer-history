@@ -155,9 +155,8 @@ per keep-after limit while its text is read. All on Brandon's Mac.
       section in `status`.
 - [x] POC (`history.py` / `history_mcp.py` and its tests) deleted on
       2026-12-01.
-- [ ] Its `poc` CI job removed too; until then it stays as a placeholder
-      ([#244](https://github.com/thewisepup/computer-history/issues/244),
-      `docs/agents/checks.md`).
+- [x] Its `poc` CI job removed on 2026-12-03
+      ([#244](https://github.com/thewisepup/computer-history/issues/244)).
 - [ ] A day of multi-source activity → labelled blocks within an hour;
       re-running the same range changes nothing.
 - [ ] Verification: a `verify-classification` skill whose feature map has

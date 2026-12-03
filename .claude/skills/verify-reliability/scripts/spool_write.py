@@ -9,18 +9,12 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from computer_history.sources.capture_spool import (
-    CAPTURE_KIND,
-    PAUSED_KIND,
-    RESUMED_KIND,
-    SLEPT_KIND,
-    WOKE_KIND,
-)
+from computer_history.sources.capture_spool import RecordKind
 
 FIXTURE = Path(__file__).resolve().parents[4] / "fixtures" / "spool" / "records.jsonl"
 OFFSET = re.compile(r"^([+-]?\d+)([smhd])$")
 UNITS = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
-TEXTLESS_KINDS = (SLEPT_KIND, WOKE_KIND, PAUSED_KIND, RESUMED_KIND)
+TEXTLESS_KINDS = (RecordKind.SLEPT, RecordKind.WOKE, RecordKind.PAUSED, RecordKind.RESUMED)
 
 
 def parse_offset(text: str) -> timedelta:
@@ -34,10 +28,10 @@ def fixture_templates() -> dict[str, dict]:
     found: dict[str, dict] = {}
     for line in FIXTURE.read_text(encoding="utf-8").splitlines():
         record = json.loads(line)
-        if record["kind"] == CAPTURE_KIND and record["trigger"] == "app":
-            found.setdefault(CAPTURE_KIND, record)
-        if record["kind"] == SLEPT_KIND:
-            found.setdefault(SLEPT_KIND, record)
+        if record["kind"] == RecordKind.CAPTURE and record["trigger"] == "app":
+            found.setdefault(RecordKind.CAPTURE, record)
+        if record["kind"] == RecordKind.SLEPT:
+            found.setdefault(RecordKind.SLEPT, record)
     return found
 
 
@@ -61,12 +55,12 @@ def parse_spec(spec: str, now: datetime) -> tuple[str, list[datetime]]:
 
 
 def build_record(kind: str, at: datetime, templates: dict[str, dict]) -> dict:
-    if kind == CAPTURE_KIND:
-        made = dict(templates[CAPTURE_KIND])
+    if kind == RecordKind.CAPTURE:
+        made = dict(templates[RecordKind.CAPTURE])
     elif kind in TEXTLESS_KINDS:
-        made = dict(templates[SLEPT_KIND], kind=kind)
+        made = dict(templates[RecordKind.SLEPT], kind=kind)
     else:
-        known = ", ".join((CAPTURE_KIND, *TEXTLESS_KINDS))
+        known = ", ".join((RecordKind.CAPTURE, *TEXTLESS_KINDS))
         raise SystemExit(f"spool_write: kind '{kind}' is not one of {known}")
     made["id"] = str(uuid.uuid4())
     made["captured_at"] = at.isoformat(timespec="milliseconds").replace("+00:00", "Z")

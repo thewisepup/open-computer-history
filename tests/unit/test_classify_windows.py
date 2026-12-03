@@ -45,9 +45,8 @@ from computer_history.cli import formatting
 from computer_history.sources.activitywatch import AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE
 from computer_history.sources.capture_spool import (
     SCREENSHOT_SOURCE,
-    SLEPT_KIND,
     WINDOW_TEXT_SOURCE,
-    WOKE_KIND,
+    RecordKind,
 )
 from computer_history.store import WindowOutcome, blocks_between, window_record
 from computer_history.store.ledger import MAX_WINDOW_ATTEMPTS
@@ -537,9 +536,9 @@ def test_right_after_a_wake_with_its_records_in_the_spool_a_run_waits_then_label
 ) -> None:
     recent.active(0, 20)
     recent.settle(20)
-    recent.moment(21, SLEPT_KIND)
+    recent.moment(21, RecordKind.SLEPT)
     woke = recent.at(28)
-    finished_file(spool, woke).write_text(spool_line(None, woke, WOKE_KIND) + "\n")
+    finished_file(spool, woke).write_text(spool_line(None, woke, RecordKind.WOKE) + "\n")
     model = LabellingModel()
 
     code, out, err = classify(model)
@@ -551,7 +550,7 @@ def test_right_after_a_wake_with_its_records_in_the_spool_a_run_waits_then_label
     for path in spool.iterdir():
         path.unlink()
     recent.ingested = recent.at(29)
-    recent.moment(28, WOKE_KIND)
+    recent.moment(28, RecordKind.WOKE)
     recent.settle(25)
 
     code, _, err = classify(model)
@@ -569,7 +568,7 @@ def test_a_wake_with_no_slept_record_still_waits_while_its_woke_is_in_the_spool(
     recent.window_text(8)
     recent.settle(20)
     woke = recent.at(28)
-    finished_file(spool, woke).write_text(spool_line(None, woke, WOKE_KIND) + "\n")
+    finished_file(spool, woke).write_text(spool_line(None, woke, RecordKind.WOKE) + "\n")
     model = LabellingModel()
 
     code, out, err = classify(model)
@@ -591,7 +590,7 @@ def test_the_spool_wait_ends_when_the_wake_never_arrives(
 ) -> None:
     recent.active(0, 20)
     recent.settle(20)
-    recent.moment(21, SLEPT_KIND)
+    recent.moment(21, RecordKind.SLEPT)
     (spool / "open.part").write_text(spool_line(None, recent.at(22)) + "\n")
     if ended_by == "agent-dead":
         watchdog_says(db_path, (Check.CAPTURE_AGENT, recent.at(22)))
@@ -662,8 +661,8 @@ def test_activitywatch_silent_since_a_wake_holds_runs_for_half_an_hour_then_wind
     stalled_activitywatch(recent, db_path, settled=10)
     recent.window_text(12, app="Notes")
     recent.window_text(17, app="Notes")
-    recent.moment(20, SLEPT_KIND)
-    recent.moment(25, WOKE_KIND)
+    recent.moment(20, RecordKind.SLEPT)
+    recent.moment(25, RecordKind.WOKE)
     model = LabellingModel()
 
     code, out, err = classify(model)
@@ -703,8 +702,8 @@ def test_the_activitywatch_stall_clock_counts_only_awake_time(
 ) -> None:
     recent.ingested = recent.at(moved)
     recent.settle(moved, WEB_SOURCE)
-    recent.moment(slept, SLEPT_KIND)
-    recent.moment(25, WOKE_KIND)
+    recent.moment(slept, RecordKind.SLEPT)
+    recent.moment(25, RecordKind.WOKE)
     recent.ingested = recent.at(26)
     recent.active(0, 20)
     recent.settle(20, WINDOW_SOURCE, AFK_SOURCE)
@@ -724,8 +723,8 @@ def test_a_night_asleep_does_not_count_toward_the_spool_stall_clock(
     classify: Classify, conn: sqlite3.Connection, spool: Path, recent: History
 ) -> None:
     finished_file(spool, NOW - 4 * STALLED_AFTER)
-    recent.moment(31 - minutes(4 * STALLED_AFTER), SLEPT_KIND)
-    recent.moment(-10, WOKE_KIND)
+    recent.moment(31 - minutes(4 * STALLED_AFTER), RecordKind.SLEPT)
+    recent.moment(-10, RecordKind.WOKE)
     recent.active(0, 20)
     recent.window_text(8)
     recent.ingested = NOW - timedelta(minutes=5)
@@ -755,7 +754,7 @@ def test_a_failed_call_in_the_first_minutes_after_a_wake_raises_its_own_failure(
     raised: type[ClassifyFailed],
 ) -> None:
     recent.active(0, 20)
-    recent.moment(30 - minutes(since_wake), WOKE_KIND)
+    recent.moment(30 - minutes(since_wake), RecordKind.WOKE)
     recent.ingested = NOW
     recent.settle(20)
 
@@ -786,12 +785,12 @@ def test_a_sleep_ends_at_the_first_record_after_it(
     woke_unpaired: bool,
 ) -> None:
     dead_from = 30 - minutes(STALLED_AFTER + timedelta(hours=1))
-    recent.moment(dead_from - 8 * 60, SLEPT_KIND)
+    recent.moment(dead_from - 8 * 60, RecordKind.SLEPT)
     recent.window_text(dead_from - 60)
     recent.ingested = recent.at(dead_from)
     recent.settle(dead_from, WEB_SOURCE)
     if woke_unpaired:
-        recent.moment(10, WOKE_KIND)
+        recent.moment(10, RecordKind.WOKE)
     recent.ingested = recent.at(15)
     recent.active(0, 20)
     recent.settle(20, WINDOW_SOURCE, AFK_SOURCE)
@@ -807,7 +806,7 @@ def test_a_sleep_ends_at_the_first_record_after_it(
 def test_a_sleep_with_nothing_stored_after_it_ends_when_the_watchdog_started(
     conn: sqlite3.Connection, recent: History
 ) -> None:
-    recent.moment(30 - minutes(4 * STALLED_AFTER), SLEPT_KIND)
+    recent.moment(30 - minutes(4 * STALLED_AFTER), RecordKind.SLEPT)
     start = NOW - 4 * STALLED_AFTER - STALLED_AFTER / 2
 
     assert awake_for(conn, start, NOW, STALLED_AFTER, NOW - STALLED_AFTER)

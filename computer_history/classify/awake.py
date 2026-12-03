@@ -4,7 +4,7 @@ import sqlite3
 from datetime import datetime, timedelta
 
 from computer_history.sources.capture_spool import (
-    SLEPT_KIND,
+    RecordKind,
     StoredRecord,
     newest_stored,
     stored_records,
@@ -57,7 +57,7 @@ class _Sleeps:
         return self._end - (self._after or self._end) - self.asleep
 
     def add(self, record: StoredRecord) -> None:
-        if record.kind == SLEPT_KIND:
+        if record.kind == RecordKind.SLEPT:
             until = self._after
             if until is None:
                 woke = self._woke_by

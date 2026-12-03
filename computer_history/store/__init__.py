@@ -8,7 +8,7 @@ rebuild_signals      -> signals re-projected from stored observations, and their
 status, screenshots  -> read queries
 projects, work_types -> the projects and work types a window may be labelled with
 ledger               -> the classified frontier (one row per decided classification window,
-                        its window label) and classification_runs
+                        its window label) and classification_runs, with what runs spent
 blocks               -> record_windows: ledger rows + blocks rebuilt from window labels, one
                         transaction; blocks_between for the timeline
 backup, contents -> copies and digests
@@ -44,9 +44,15 @@ from computer_history.store.ledger import (
     RunTotals,
     WindowLabel,
     WindowOutcome,
+    cost_per_sent_window,
     decided_window_starts,
     finish_run,
+    latest_run,
     ledger_rows,
+    record_run_totals,
+    reopen_capped_windows,
+    run_cost_since,
+    runs_ended_since,
     start_run,
 )
 from computer_history.store.observations import (
@@ -171,6 +177,7 @@ __all__ = [
     "connect",
     "connect_immutable",
     "content_digest",
+    "cost_per_sent_window",
     "data_folder",
     "decided_window_starts",
     "default_db_path",
@@ -182,6 +189,7 @@ __all__ = [
     "get_progress",
     "insert_observations",
     "latest_payload_value",
+    "latest_run",
     "ledger_rows",
     "listed_projects",
     "live_folder",
@@ -192,14 +200,18 @@ __all__ = [
     "payload_values",
     "projection_version",
     "rebuild_signals",
+    "record_run_totals",
     "record_windows",
     "refuse_live",
     "refuse_live_in_dev",
+    "reopen_capped_windows",
     "replace_atomically",
     "resolve_db_path",
     "resolve_dev_db_path",
     "restore_database",
+    "run_cost_since",
     "running_code",
+    "runs_ended_since",
     "schema_version",
     "screenshot_totals",
     "sidecars",

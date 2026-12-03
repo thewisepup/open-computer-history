@@ -1,6 +1,7 @@
 """The capture spool adapter: the capture agent's window text and screenshot records.
 
-    spool folder (paths.py: --spool-path, $COMPUTER_HISTORY_SPOOL, or beside the database)
+    spool folder (paths.py: --spool-path, $COMPUTER_HISTORY_SPOOL, or beside the database;
+          |        the agent's config file beside it too, read one section at a time)
           |
       spool.py      finished *.jsonl files oldest first (never open.part, agent.lock or
           |          last-finished), read with what tells the file apart, removed or set
@@ -40,6 +41,7 @@ from computer_history.sources.capture_spool.paths import (
     agent_config_path,
     configured_spool_path,
     default_spool_path,
+    read_config_section,
     resolve_spool_path,
 )
 from computer_history.sources.capture_spool.record import (
@@ -132,6 +134,7 @@ __all__ = [
     "liveness",
     "newest_stored",
     "parse_record",
+    "read_config_section",
     "resolve_spool_path",
     "screenshot_health",
     "spool_backlog",

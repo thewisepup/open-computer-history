@@ -8,7 +8,16 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, TypeAlias
 
-from computer_history.classify import API_KEY_SERVICES, api_key_set
+from computer_history.classify import (
+    API_KEY_SERVICES,
+    Capped,
+    Spend,
+    SpendCap,
+    api_key_set,
+    current_cap,
+    read_settings,
+    spend,
+)
 from computer_history.host import Host, HostError
 from computer_history.sources import (
     CaptureHealth,
@@ -128,11 +137,15 @@ class ApiKeyState(Enum):
 @dataclass(frozen=True)
 class ClassificationDetails:
     """Whether this profile's Keychain entry holds the OpenRouter API key classification needs,
-    and why it could not be read when it could not."""
+    what classification spent against its spend cap, and what was wrong in its config."""
 
     keychain_service: str
     api_key: ApiKeyState
+    cap: SpendCap
+    spend: Spend | None = None
+    capped: Capped | None = None
     api_key_error: str | None = None
+    config_problems: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -189,7 +202,7 @@ def status_report(
     return StatusReport(
         assessment=assessment,
         store=details,
-        classification=_classification(host, profile),
+        classification=_classification(host, profile, conn, agent_config_path(db_path), now),
         backups=backups,
         backups_overdue=backups.overdue(now),
         install=_install(layout),
@@ -199,13 +212,22 @@ def status_report(
     )
 
 
-def _classification(host: Host, profile: Profile) -> ClassificationDetails:
+def _classification(
+    host: Host, profile: Profile, conn: sqlite3.Connection | None, config: Path, now: datetime
+) -> ClassificationDetails:
     service = API_KEY_SERVICES[profile]
+    settings = read_settings(config)
+    spent = capped = None
+    if conn is not None:
+        spent, capped = spend(conn, now), current_cap(conn, now)
+    key_error = None
     try:
-        found = api_key_set(host, profile)
+        key = ApiKeyState.SET if api_key_set(host, profile) else ApiKeyState.UNSET
     except HostError as exc:
-        return ClassificationDetails(service, ApiKeyState.UNREADABLE, str(exc))
-    return ClassificationDetails(service, ApiKeyState.SET if found else ApiKeyState.UNSET)
+        key, key_error = ApiKeyState.UNREADABLE, str(exc)
+    return ClassificationDetails(
+        service, key, settings.cap, spent, capped, key_error, settings.problems
+    )
 
 
 def _store_details(

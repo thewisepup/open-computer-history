@@ -2,9 +2,15 @@
 the day's blocks read back.
 
     run.py       classify_once: refuse while signals are behind the projection version,
-      |          then per local day, the windows without a ledger row: decided without a
-      |          call (afk, empty, unobserved) or labelled in batches of up to six, each
-      |          batch's ledger rows and rebuilt blocks written in one transaction
+      |          then per local day, the windows without a ledger row (capped ones taken
+      |          again): decided without a call (afk, empty, unobserved) or labelled in
+      |          batches of up to six, each batch's ledger rows and rebuilt blocks written
+      |          in one transaction; a batch that would cross the spend cap ends the run
+      |          as capped, the windows left marked capped, with one notification per
+      |          capped day or month
+      +-- spend.py    the spend cap: what runs started this local day and month spent, a
+      |               call's estimate from the last week's cost per window, the limit a call
+      |               would cross, and until when a capped run's limit lasts
       +-- windows.py  the settled span on the 5-minute grid (ActivityWatch's settled-until,
       |               the 14-day horizon), the windows still to do, and what each holds:
       |               attended, AFK and unobserved time, apps ranked by attended time
@@ -26,6 +32,9 @@ the day's blocks read back.
 
 timeline.py  one local day's blocks and its unlabelled stretches from the ledger, each
              counted only for its part inside the day
+settings.py  the classifier section of the agent's config file: spend cap, horizon, text
+             budget and the confidence below which a window gets no project, a bad value
+             replaced by its default and reported
 
 Commands build an OpenRouterClient from the key and pass it down; tests pass the
 scripted fake model kept beside the fake host adapter.
@@ -61,6 +70,15 @@ from computer_history.classify.client import (
 )
 from computer_history.classify.digest import window_key
 from computer_history.classify.run import RunReport, classify_once
+from computer_history.classify.settings import read_settings
+from computer_history.classify.spend import (
+    CapLimit,
+    Capped,
+    Spend,
+    SpendCap,
+    current_cap,
+    spend,
+)
 from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_timeline
 
 __all__ = [
@@ -72,6 +90,8 @@ __all__ = [
     "OPENROUTER_URL",
     "PROVIDER_ROUTING",
     "ApiKeyNotStored",
+    "CapLimit",
+    "Capped",
     "DayTimeline",
     "HttpAnswer",
     "Message",
@@ -84,14 +104,19 @@ __all__ = [
     "OpenRouterClient",
     "Role",
     "RunReport",
+    "Spend",
+    "SpendCap",
     "TimelineEntry",
     "Usage",
     "api_key_set",
     "classify_once",
+    "current_cap",
     "day_timeline",
     "post_json",
     "read_api_key",
+    "read_settings",
     "require_api_key",
+    "spend",
     "store_api_key",
     "window_key",
 ]

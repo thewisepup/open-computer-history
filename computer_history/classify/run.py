@@ -12,6 +12,16 @@ from computer_history.classify.client import MODEL, ModelCallFailed, ModelClient
 from computer_history.classify.digest import DIGEST_VERSION, window_key
 from computer_history.classify.labels import InvalidReply, parse_labels
 from computer_history.classify.prompt import build_request
+from computer_history.classify.spend import (
+    CapLimit,
+    Capped,
+    SpendCap,
+    call_estimate,
+    capped_until,
+    first_cap_of_period,
+    limit_reached,
+    spend,
+)
 from computer_history.classify.windows import (
     WindowActivity,
     observe_windows,
@@ -19,7 +29,8 @@ from computer_history.classify.windows import (
     settled_range,
 )
 from computer_history.failures import CommandFailed
-from computer_history.logs import Fields, Outcome, fields
+from computer_history.host import Host, HostError
+from computer_history.logs import Fields, Outcome, fields, unit
 from computer_history.sources import projection_state
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
@@ -31,7 +42,9 @@ from computer_history.store import (
     active_work_types,
     finish_run,
     listed_projects,
+    record_run_totals,
     record_windows,
+    reopen_capped_windows,
     start_run,
 )
 
@@ -50,6 +63,14 @@ class ClassifyFailed(CommandFailed):
     """A model call brought back no reply, which ended the run."""
 
 
+class SpendCapReached(Exception):
+    """The next call would take spend past one of the spend cap's limits."""
+
+    def __init__(self, limit: CapLimit) -> None:
+        super().__init__(limit.value)
+        self.limit = limit
+
+
 @dataclass
 class RunReport:
     """What one run took and decided, and what it cost."""
@@ -63,6 +84,7 @@ class RunReport:
     output_tokens: int = 0
     cost: float = 0.0
     blocks: int = 0
+    capped: Capped | None = None
 
     def add_usage(self, usage: Usage | None) -> None:
         if usage is not None:
@@ -76,10 +98,16 @@ class RunReport:
 
 
 def classify_once(
-    conn: sqlite3.Connection, client: ModelClient, *, now: datetime
+    conn: sqlite3.Connection,
+    client: ModelClient,
+    host: Host,
+    *,
+    now: datetime,
+    horizon: timedelta,
+    cap: SpendCap,
 ) -> RunReport | None:
-    """Label every settled classification window without a ledger row, and return the run's
-    report, or None when nothing has settled."""
+    """Label every settled classification window without a ledger row, capped ones taken again,
+    and return the run's report, or None when nothing has settled."""
     projection = projection_state(conn)
     if not projection.current:
         raise SignalsOutdated(
@@ -87,10 +115,11 @@ def classify_once(
             f" v{projection.code}, and may still hold secrets; run `computer-history"
             " rebuild-signals` first"
         )
-    span = settled_range(conn, now)
+    span = settled_range(conn, now, horizon)
     if span is None:
         return None
     report = RunReport(*span)
+    reopen_capped_windows(conn, *span)
     pending = pending_windows(conn, *span)
     if not pending:
         return report
@@ -103,32 +132,40 @@ def classify_once(
         digest_version=DIGEST_VERSION,
     )
     began = time.monotonic()
-    status, error = RunStatus.FAILED, None
-    try:
-        for day in _local_days(pending):
-            _classify_day(conn, client, report, day, now)
-        status = RunStatus.COMPLETED
-    except ModelCallFailed as exc:
-        report.add_usage(exc.usage)
-        error = type(exc).__name__
-    except BaseException as exc:
-        error = type(exc).__name__
-        raise
-    finally:
-        finish_run(
-            conn,
-            report.run_id,
-            finished_at=now + timedelta(seconds=time.monotonic() - began),
-            status=status,
-            totals=report.totals,
-            error=error,
-        )
-        _log_run(report, status, error, began)
-    if status is not RunStatus.COMPLETED:
-        raise ClassifyFailed(
-            f"a model call failed ({error}); {report.windows.total()} of {len(pending)} windows"
-            " decided, the rest left for the next run"
-        )
+    status, error, notify = RunStatus.FAILED, None, False
+    with unit(log, "classification run finished", failed=(ClassifyFailed,)) as summary:
+        try:
+            for day in _local_days(pending):
+                _classify_day(conn, client, report, day, now, cap)
+            status = RunStatus.COMPLETED
+        except SpendCapReached as exc:
+            _record(conn, report, _capped(conn, span), now)
+            report.capped = Capped(exc.limit, capped_until(exc.limit, now))
+            notify = first_cap_of_period(conn, exc.limit, now)
+            status, error = RunStatus.CAPPED, exc.limit.value
+        except ModelCallFailed as exc:
+            report.add_usage(exc.usage)
+            error = type(exc).__name__
+        except BaseException as exc:
+            error = type(exc).__name__
+            raise
+        finally:
+            finish_run(
+                conn,
+                report.run_id,
+                finished_at=now + timedelta(seconds=time.monotonic() - began),
+                status=status,
+                totals=report.totals,
+                error=error,
+            )
+            summary.add(**_summary(report, status, error))
+        if status is RunStatus.FAILED:
+            raise ClassifyFailed(
+                f"a model call failed ({error}); {report.windows.total()} of {len(pending)}"
+                " windows decided, the rest left for the next run"
+            )
+    if report.capped is not None and notify:
+        _notify_capped(host, report.capped, cap)
     return report
 
 
@@ -138,11 +175,15 @@ def _classify_day(
     report: RunReport,
     day: Sequence[datetime],
     now: datetime,
+    cap: SpendCap,
 ) -> None:
     activities = observe_windows(conn, day)
     without_call = [DecidedWindow(a.start, a.outcome) for a in activities if a.outcome]
     _record(conn, report, without_call, now)
     for batch in _batches([a for a in activities if a.outcome is None]):
+        limit = limit_reached(cap, spend(conn, now), call_estimate(conn, len(batch), now))
+        if limit is not None:
+            raise SpendCapReached(limit)
         _record(conn, report, _label_batch(conn, client, report, batch), now)
 
 
@@ -202,6 +243,23 @@ def _record(
         raise RuntimeError("windows recorded outside a run")
     report.blocks += record_windows(conn, report.run_id, windows, now=now)
     report.windows.update(window.outcome for window in windows)
+    record_run_totals(conn, report.run_id, report.totals)
+
+
+def _capped(conn: sqlite3.Connection, span: tuple[datetime, datetime]) -> list[DecidedWindow]:
+    return [DecidedWindow(start, WindowOutcome.CAPPED) for start in pending_windows(conn, *span)]
+
+
+def _notify_capped(host: Host, capped: Capped, cap: SpendCap) -> None:
+    limit = cap.daily_usd if capped.limit is CapLimit.DAILY else cap.monthly_usd
+    message = (
+        f"Classification paused: the ${limit:.2f} {capped.limit.value} spend cap is reached."
+        f" It resumes {capped.until.astimezone():%Y-%m-%d %H:%M}."
+    )
+    try:
+        host.notify(message)
+    except HostError as exc:
+        log.warning("notification not shown", extra=fields(error=str(exc)))
 
 
 def _local_days(starts: Sequence[datetime]) -> Iterator[list[datetime]]:
@@ -228,10 +286,8 @@ def _batches(activities: Sequence[WindowActivity]) -> Iterator[list[WindowActivi
         yield batch
 
 
-def _log_run(report: RunReport, status: RunStatus, error: str | None, began: float) -> None:
+def _summary(report: RunReport, status: RunStatus, error: str | None) -> Fields:
     summary: Fields = {
-        "outcome": Outcome.OK if status is RunStatus.COMPLETED else Outcome.FAILED,
-        "duration_ms": round((time.monotonic() - began) * 1000),
         "classification_run": report.run_id,
         "windows": report.windows.total(),
         "labelled": report.windows[WindowOutcome.LABELLED],
@@ -239,15 +295,15 @@ def _log_run(report: RunReport, status: RunStatus, error: str | None, began: flo
         "empty": report.windows[WindowOutcome.EMPTY],
         "unobserved": report.windows[WindowOutcome.UNOBSERVED],
         "failed": report.windows[WindowOutcome.FAILED],
+        "capped": report.windows[WindowOutcome.CAPPED],
         "blocks": report.blocks,
         "calls": report.calls,
         "input_tokens": report.input_tokens,
         "output_tokens": report.output_tokens,
         "cost_usd": report.cost,
     }
-    if status is RunStatus.COMPLETED:
-        log.info("classification run finished", extra=fields(**summary))
-        return
+    if status is RunStatus.CAPPED:
+        summary["outcome"] = Outcome.CAPPED
     if error is not None:
         summary["error"] = error
-    log.error("classification run failed", extra=fields(**summary))
+    return summary

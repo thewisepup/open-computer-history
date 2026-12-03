@@ -110,7 +110,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         return _exit_code(store, report.store)
     code = _print_store(store, report, args.aw_url, spool_path, now)
     print()
-    _print_classification(report.classification)
+    _print_classification(report.classification, now)
     print()
     _print_backups(report.backups, report.backups_overdue, now)
     print()
@@ -186,7 +186,7 @@ def _activitywatch(
     return None, f"ActivityWatch: {aw_url} (sources: {names})"
 
 
-def _print_classification(details: ClassificationDetails) -> None:
+def _print_classification(details: ClassificationDetails, now: datetime) -> None:
     print("Classification:")
     match details.api_key:
         case ApiKeyState.UNREADABLE:
@@ -195,6 +195,21 @@ def _print_classification(details: ClassificationDetails) -> None:
             print(f'  api key       set (Keychain entry "{details.keychain_service}")')
         case ApiKeyState.UNSET:
             print(f"  off: {NO_API_KEY}")
+    cap, spent = details.cap, details.spend
+    if spent is not None:
+        print(
+            f"  spend         ${spent.today_usd:.2f} today of ${cap.daily_usd:.2f},"
+            f" ${spent.month_usd:.2f} this month of ${cap.monthly_usd:.2f}"
+        )
+    capped = details.capped
+    if capped is not None:
+        left = duration((capped.until - now).total_seconds())
+        print(
+            f"  capped until  {when(capped.until)} (in {left}):"
+            f" the {capped.limit.value} spend cap is reached"
+        )
+    for problem in details.config_problems:
+        print(f"  config problem: {problem}")
 
 
 def _print_install(install: InstallDetails, profile: Profile, now: datetime) -> None:

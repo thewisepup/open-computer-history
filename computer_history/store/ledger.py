@@ -28,6 +28,7 @@ class RunStatus(Enum):
     RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
+    CAPPED = "capped"
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,8 @@ class RunTotals:
 
 
 _COUNT_COLUMNS = {outcome: f"{outcome.value}_windows" for outcome in WindowOutcome}
+_TOTAL_COLUMNS = (*_COUNT_COLUMNS.values(), "input_tokens", "output_tokens", "cost")
+_TOTALS = ", ".join(f"{column} = ?" for column in _TOTAL_COLUMNS)
 
 _INSERT_WINDOW = """
 INSERT INTO classification_windows
@@ -100,6 +103,14 @@ def start_run(
     return run_id
 
 
+def record_run_totals(conn: sqlite3.Connection, run_id: int, totals: RunTotals) -> None:
+    """Save what a run has decided and spent so far, so its spend counts even if it never
+    finishes."""
+    conn.execute(
+        f"UPDATE classification_runs SET {_TOTALS} WHERE id = ?", (*_totals(totals), run_id)
+    )
+
+
 def finish_run(
     conn: sqlite3.Connection,
     run_id: int,
@@ -109,21 +120,72 @@ def finish_run(
     totals: RunTotals,
     error: str | None = None,
 ) -> None:
-    counts = ", ".join(f"{column} = ?" for column in _COUNT_COLUMNS.values())
     conn.execute(
-        f"UPDATE classification_runs SET finished_at = ?, status = ?, error = ?, {counts},"
-        " input_tokens = ?, output_tokens = ?, cost = ? WHERE id = ?",
-        (
-            utc_iso(finished_at),
-            status.value,
-            error,
-            *(totals.windows.get(outcome, 0) for outcome in _COUNT_COLUMNS),
-            totals.input_tokens,
-            totals.output_tokens,
-            totals.cost,
-            run_id,
-        ),
+        f"UPDATE classification_runs SET finished_at = ?, status = ?, error = ?, {_TOTALS}"
+        " WHERE id = ?",
+        (utc_iso(finished_at), status.value, error, *_totals(totals), run_id),
     )
+
+
+@dataclass(frozen=True)
+class RunRecord:
+    started_at: datetime
+    status: RunStatus
+    error: str | None
+
+
+def latest_run(conn: sqlite3.Connection) -> RunRecord | None:
+    """The most recently started classification run."""
+    row = conn.execute(
+        "SELECT started_at, status, error FROM classification_runs"
+        " ORDER BY started_at DESC, id DESC LIMIT 1"
+    ).fetchone()
+    return None if row is None else RunRecord(to_utc(row[0]), RunStatus(row[1]), row[2])
+
+
+def runs_ended_since(
+    conn: sqlite3.Connection, since: datetime, status: RunStatus, error: str | None
+) -> int:
+    """How many runs started at or after the instant ended with the status and error."""
+    return conn.execute(
+        "SELECT COUNT(*) FROM classification_runs"
+        " WHERE started_at >= ? AND status = ? AND error IS ?",
+        (utc_iso(since), status.value, error),
+    ).fetchone()[0]
+
+
+def run_cost_since(conn: sqlite3.Connection, since: datetime) -> float:
+    """What the runs started at or after the instant have spent, in US dollars."""
+    return conn.execute(
+        "SELECT COALESCE(SUM(cost), 0) FROM classification_runs WHERE started_at >= ?",
+        (utc_iso(since),),
+    ).fetchone()[0]
+
+
+def cost_per_sent_window(conn: sqlite3.Connection, since: datetime | None) -> float | None:
+    """The mean cost of a window sent to the model by runs started at or after the instant, or
+    by every run, or None when they sent none."""
+    cost, sent = conn.execute(
+        "SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(labelled_windows + failed_windows), 0)"
+        " FROM classification_runs WHERE ? IS NULL OR started_at >= ?",
+        (None, None) if since is None else (utc_iso(since),) * 2,
+    ).fetchone()
+    return cost / sent if sent else None
+
+
+def reopen_capped_windows(conn: sqlite3.Connection, start: datetime, end: datetime) -> int:
+    """Delete the capped windows' ledger rows in the span, so the run takes them again, and
+    return how many."""
+    return conn.execute(
+        "DELETE FROM classification_windows"
+        " WHERE outcome = ? AND window_start >= ? AND window_start < ?",
+        (WindowOutcome.CAPPED.value, utc_iso(start), utc_iso(end)),
+    ).rowcount
+
+
+def _totals(totals: RunTotals) -> tuple[int | float, ...]:
+    counts = (totals.windows.get(outcome, 0) for outcome in _COUNT_COLUMNS)
+    return (*counts, totals.input_tokens, totals.output_tokens, totals.cost)
 
 
 def decided_window_starts(

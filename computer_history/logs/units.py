@@ -19,6 +19,7 @@ class Outcome(Enum):
     ABORTED = "aborted"  # it refused to finish and rolled back
     INTERRUPTED = "interrupted"  # Ctrl-C or SIGINT
     CRASHED = "crashed"
+    CAPPED = "capped"
 
 
 def progress_step(total: int, *, at_least: int = 1) -> int:

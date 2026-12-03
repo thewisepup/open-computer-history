@@ -24,7 +24,6 @@ from computer_history.store import (
     signals_between,
 )
 
-HORIZON = timedelta(days=14)
 SETTLED_STREAMS = (WINDOW_SOURCE, AFK_SOURCE, WEB_SOURCE)
 MAX_TITLES_PER_APP = 8
 MAX_DOMAINS_PER_APP = 8
@@ -63,7 +62,7 @@ def grid_floor(at: datetime) -> datetime:
     return at.replace(minute=at.minute - at.minute % 5, second=0, microsecond=0)
 
 
-def settled_range(conn: sqlite3.Connection, now: datetime) -> Interval | None:
+def settled_range(conn: sqlite3.Connection, now: datetime, horizon: timedelta) -> Interval | None:
     """The span of whole classification windows ActivityWatch has settled, from where its history
     begins but no earlier than the horizon, or None when nothing has settled."""
     settled = [
@@ -75,7 +74,7 @@ def settled_range(conn: sqlite3.Connection, now: datetime) -> Interval | None:
     first = first_observation_at(conn, SETTLED_STREAMS)
     if not settled or first is None:
         return None
-    start = max(grid_floor(first), grid_floor(now - HORIZON))
+    start = max(grid_floor(first), grid_floor(now - horizon))
     end = grid_floor(min(*settled, now))
     return (start, end) if start < end else None
 

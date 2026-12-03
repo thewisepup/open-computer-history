@@ -127,7 +127,7 @@ public struct AgentSettings: Equatable, Sendable {
                 screenshots.keepAfter = TimeInterval(
                     wholeNumber(value, key: key, range: 1...1_440, default: Int(screenshots.keepAfter / 60)) * 60
                 )
-            case .watchdog:
+            case .watchdog, .classifier:
                 break
             }
         }
@@ -201,6 +201,8 @@ private enum ConfigKey: String, CaseIterable {
     case screenshotKeepAfterMinutes = "screenshot_keep_after_minutes"
     /// Read and checked by the backend's watchdog, not by the agent.
     case watchdog
+    /// Read and checked by the backend's classifier, not by the agent.
+    case classifier
 }
 
 public func checkConfig(_ settings: AgentSettings, accountHome: URL) -> CommandOutcome {

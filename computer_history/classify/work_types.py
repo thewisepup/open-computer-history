@@ -3,8 +3,8 @@ from __future__ import annotations
 import logging
 import sqlite3
 import unicodedata
-from collections.abc import Sequence
-from dataclasses import replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum
 
@@ -12,7 +12,9 @@ from computer_history.failures import CommandFailed
 from computer_history.logs import fields
 from computer_history.store import (
     NewWorkType,
+    StoredBlock,
     active_work_types,
+    blocks_between,
     insert_work_types,
     labelled_time_since,
     transaction,
@@ -25,6 +27,8 @@ MAX_NAME_WORDS = 3
 NAME_PUNCTUATION = "-.&+'"
 SUGGEST_LOOKBACK = timedelta(days=7)
 SUGGEST_MIN_CLASSIFIED = timedelta(hours=4)
+MIN_SUGGESTION_TIME = timedelta(hours=1)
+UNTYPED_SHARE_FOR_NUDGE = 0.2
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +40,34 @@ class WorkTypeRefused(CommandFailed):
 class WorkTypeNudge(Enum):
     NONE_YET = "none-yet"
     SUGGEST = "suggest"
+    UNTYPED = "untyped"
+
+
+@dataclass(frozen=True)
+class ClassifiedTime:
+    """The last week's blocks, each with its time inside the week, and how much of it has no work
+    type."""
+
+    blocks: tuple[tuple[StoredBlock, timedelta], ...]
+
+    @property
+    def total(self) -> timedelta:
+        return sum((time for _, time in self.blocks), timedelta())
+
+    @property
+    def untyped(self) -> timedelta:
+        return sum((time for block, time in self.blocks if block.work_type is None), timedelta())
+
+
+def classified_time(conn: sqlite3.Connection, now: datetime) -> ClassifiedTime:
+    """The blocks of the week before the instant, each counted only for its part inside it."""
+    start = now - SUGGEST_LOOKBACK
+    return ClassifiedTime(
+        tuple(
+            (block, min(block.ended_at, now) - max(block.started_at, start))
+            for block in blocks_between(conn, start, now)
+        )
+    )
 
 
 def work_type_line(
@@ -78,11 +110,27 @@ def add_new_work_types(
     return resolved
 
 
+def addable_work_type(work_type: NewWorkType, active: Mapping[str, str]) -> NewWorkType:
+    """The work type as add would store it beside the active types (names by match key), or
+    WorkTypeRefused when add would refuse it."""
+    cleaned = _cleaned(work_type)
+    return _resolved(cleaned, {**active, match_key(cleaned.name): cleaned.name})
+
+
 def work_type_nudge(
     conn: sqlite3.Connection, active_types: int, *, now: datetime
 ) -> WorkTypeNudge | None:
-    """With no active work type, whether enough of the last week is classified to suggest some."""
+    """Whether enough of the last week is classified to suggest work types while none exist, or,
+    once some do, whether too much of it fits none."""
     if active_types:
+        week = classified_time(conn, now)
+        untyped = week.untyped
+        if (
+            week.total >= SUGGEST_MIN_CLASSIFIED
+            and untyped >= MIN_SUGGESTION_TIME
+            and untyped > week.total * UNTYPED_SHARE_FOR_NUDGE
+        ):
+            return WorkTypeNudge.UNTYPED
         return None
     if labelled_time_since(conn, now - SUGGEST_LOOKBACK) < SUGGEST_MIN_CLASSIFIED:
         return WorkTypeNudge.NONE_YET

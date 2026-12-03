@@ -33,7 +33,12 @@ from computer_history.store.backup import (
     restore_database,
     snapshot_database,
 )
-from computer_history.store.blocks import blocks_between, record_correction, record_windows
+from computer_history.store.blocks import (
+    StoredBlock,
+    blocks_between,
+    record_correction,
+    record_windows,
+)
 from computer_history.store.calls import (
     CallCounts,
     ClassificationCall,
@@ -218,6 +223,7 @@ __all__ = [
     "SourceSummary",
     "SpoolHold",
     "StoreState",
+    "StoredBlock",
     "StoredCall",
     "UnclaimedSource",
     "WindowLabel",

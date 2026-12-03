@@ -78,7 +78,15 @@ audit.py     the call audit: calls past retention pruned (by the command, before
 work_types.py  the user's vocabulary: new work types checked (1-3 word names unique on the
                match key, one-line definitions, "not" naming known types, a prompt line of
                at most 300 characters) and stored together; each type's prompt line; the
-               status nudge while none exist
+               last week's blocks and their untyped time; the status nudge while none
+               exist, and once over a fifth of the week fits none
+  +-- suggest.py  work-type suggestions: refused under 4 classified hours (or an untyped
+                  hour once types exist) or at the spend cap, else one call over the
+                  week's blocks (only untyped ones once types exist) with their top apps
+                  and domains, made as a run of its own so it counts against the cap;
+                  candidates kept only as add would take them (or as includes an active
+                  type gains), naming no project, app or known type, an hour or more of
+                  the blocks each was first to name, longest first, at most 12
 
 Commands build an OpenRouterClient from the key and pass it down; tests pass the
 scripted fake model kept beside the fake host adapter.
@@ -141,10 +149,18 @@ from computer_history.classify.streak import (
     classify_health_file,
     classify_streak,
 )
-from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_timeline
+from computer_history.classify.suggest import (
+    SuggestionKind,
+    Suggestions,
+    WorkTypeSuggestion,
+    suggest_work_types,
+)
+from computer_history.classify.timeline import UNASSIGNED, DayTimeline, TimelineEntry, day_timeline
 from computer_history.classify.windows import SourceHealth
 from computer_history.classify.work_types import (
     MAX_PROMPT_LINE_LENGTH,
+    SUGGEST_LOOKBACK,
+    UNTYPED_SHARE_FOR_NUDGE,
     WorkTypeNudge,
     add_new_work_types,
     work_type_nudge,
@@ -162,6 +178,9 @@ __all__ = [
     "OPENROUTER_URL",
     "PROVIDER_ROUTING",
     "RUN_LOCK_NAME",
+    "SUGGEST_LOOKBACK",
+    "UNASSIGNED",
+    "UNTYPED_SHARE_FOR_NUDGE",
     "ApiKeyNotStored",
     "CapLimit",
     "Capped",
@@ -184,11 +203,14 @@ __all__ = [
     "Spend",
     "SpendCap",
     "StartupGate",
+    "SuggestionKind",
+    "Suggestions",
     "TimelineEntry",
     "Unsettled",
     "Usage",
     "WindowAudit",
     "WorkTypeNudge",
+    "WorkTypeSuggestion",
     "add_new_work_types",
     "api_key_set",
     "classify_counted",
@@ -209,6 +231,7 @@ __all__ = [
     "require_api_key",
     "spend",
     "store_api_key",
+    "suggest_work_types",
     "window_key",
     "work_type_nudge",
 ]

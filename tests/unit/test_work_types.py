@@ -1,23 +1,38 @@
 from __future__ import annotations
 
+import json
+import shlex
 import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from classify_history import KEYED_HOST, PROJECT, ZONE, History, add_project
 from cli_output import STATUS, PinNow, RunCli, section
 from fake_host import FakeHost
+from fake_model import DEFAULT_COST, FakeModel, malformed, reply
 
-from computer_history.classify import MAX_PROMPT_LINE_LENGTH, add_new_work_types
+from computer_history.classify import (
+    MAX_PROMPT_LINE_LENGTH,
+    ModelClient,
+    ModelReply,
+    add_new_work_types,
+    spend,
+)
 from computer_history.classify import work_types as classify_work_types
 from computer_history.cli import app as cli_app
+from computer_history.cli import work_types as cli_work_types
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
     DecidedWindow,
     NewWorkType,
+    RunStatus,
+    RunTotals,
     WindowLabel,
     WindowOutcome,
+    blocks_between,
+    finish_run,
     record_windows,
     start_run,
 )
@@ -253,3 +268,353 @@ def test_status_counts_the_work_types_once_some_exist(
         "  work types    1 active (`computer-history work-types list`)",
         NOTHING_SPENT,
     ]
+
+
+WEEK_START = NOW - timedelta(days=6)
+SPEC = "Wrote the spend cap section of the spec"
+TOAST = "Drafted the wedding toast"
+REVIEW = "Reviewed the digest pull request"
+EMAIL = "Answered email from the venue"
+PLAN = "Planned the week's tickets"
+
+
+def labelled_block(
+    conn: sqlite3.Connection,
+    hours_in: float,
+    windows: int,
+    summary: str,
+    *,
+    project_id: int | None = None,
+    work_type_id: int | None = None,
+) -> None:
+    """A block of labelled windows starting the hours after the start of the week."""
+    start = WEEK_START + timedelta(hours=hours_in)
+    end = start + CLASSIFICATION_WINDOW * windows
+    run_id = start_run(
+        conn, started_at=end, range_start=start, range_end=end, model="fake", digest_version=1
+    )
+    label = WindowLabel(project_id, work_type_id, 0.9, summary, ())
+    windows_labelled = [
+        DecidedWindow(start + CLASSIFICATION_WINDOW * i, WindowOutcome.LABELLED, label)
+        for i in range(windows)
+    ]
+    record_windows(conn, run_id, windows_labelled, now=end)
+
+
+def block_ids(conn: sqlite3.Connection) -> dict[str, int]:
+    return {b.summary or "": b.id for b in blocks_between(conn, NOW - timedelta(days=7), NOW)}
+
+
+def candidate(
+    name: str,
+    blocks: list[int],
+    *,
+    kind: str = "new",
+    definition: str = "",
+    includes: tuple[str, ...] = (),
+    excludes: tuple[str, ...] = (),
+) -> dict[str, object]:
+    return {
+        "kind": kind,
+        "name": name,
+        "definition": definition or f"time spent on {name}",
+        "includes": list(includes),
+        "not": list(excludes),
+        "blocks": blocks,
+    }
+
+
+def suggestions_reply(*candidates: dict[str, object], cost: float = DEFAULT_COST) -> ModelReply:
+    return reply(json.dumps({"candidates": list(candidates)}), cost=cost)
+
+
+@pytest.fixture
+def suggest(
+    run: RunCli,
+    db_path: Path,
+    conn: sqlite3.Connection,
+    pin_now: PinNow,
+    local_zone: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[..., tuple[int, list[str], str]]:
+    """work-types suggest at NOW with a stored API key, any call answered by the model given."""
+    local_zone(ZONE)
+    pin_now(NOW)
+
+    def go(model: ModelClient, *argv: str) -> tuple[int, list[str], str]:
+        monkeypatch.setattr(cli_work_types, "OpenRouterClient", lambda key: model)
+        return run(
+            cli_app.CODE_LOCATION,
+            "work-types",
+            "suggest",
+            *argv,
+            "--db-path",
+            str(db_path),
+            host=FakeHost(keychain=KEYED_HOST),
+        )
+
+    return go
+
+
+@pytest.fixture
+def a_week(conn: sqlite3.Connection) -> dict[str, int]:
+    """Five hours of blocks this week, two hours of them for a project, the first in Cursor."""
+    project = add_project(conn, PROJECT)
+    History(conn, WEEK_START).focus(0, 120, app="Cursor")
+    labelled_block(conn, 0, 24, SPEC, project_id=project)
+    labelled_block(conn, 3, 12, TOAST)
+    labelled_block(conn, 5, 18, REVIEW)
+    labelled_block(conn, 8, 6, EMAIL)
+    conn.execute(
+        "INSERT INTO work_types (name, match_key, definition, status, created_at)"
+        " VALUES ('gaming', 'gaming', 'playing games', 'archived', '2026-11-01T00:00:00Z')"
+    )
+    return block_ids(conn)
+
+
+def week_reply(ids: dict[str, int]) -> ModelReply:
+    return suggestions_reply(
+        candidate(PROJECT.lower(), [ids[SPEC]]),
+        candidate(
+            "Writing",
+            [ids[SPEC], ids[TOAST], ids[SPEC]],
+            definition="prose written for other people",
+            includes=("docs, prose", "drafting"),
+            excludes=("code review", "gaming"),
+        ),
+        candidate("code review", [ids[REVIEW], ids[SPEC], 999_999]),
+        candidate("email", [ids[EMAIL]]),
+        candidate("cursor", [ids[REVIEW]]),
+        candidate("Gaming", [ids[EMAIL]]),
+        {"kind": "new", "name": "no blocks"},
+    )
+
+
+WRITING_ADD = (
+    "computer-history work-types add --type writing --definition 'prose written for other"
+    " people' --includes 'docs prose, drafting'"
+)
+REVIEW_ADD = (
+    "computer-history work-types add --type 'code review' --definition 'time spent on code review'"
+)
+
+
+def test_suggest_shows_code_counted_hours_and_examples_and_leaves_out_the_rest(
+    suggest: Callable[..., tuple[int, list[str], str]],
+    a_week: dict[str, int],
+    conn: sqlite3.Connection,
+) -> None:
+    model = FakeModel(week_reply(a_week))
+
+    code, out, err = suggest(model)
+
+    assert code == 0, err
+    assert out[1:] == [
+        "Work-type suggestions from 5h classified in the last 7 days (4 blocks), run 5,"
+        f" ${DEFAULT_COST:.4f}:",
+        "",
+        "  writing (3h): prose written for other people",
+        f"    e.g. {SPEC}; {TOAST}",
+        f"    {WRITING_ADD}",
+        "",
+        "  code review (1h 30m): time spent on code review",
+        f"    e.g. {REVIEW}",
+        f"    {REVIEW_ADD}",
+        "",
+        "Left out: 1 a project, 1 an app, 1 an existing or archived work type,"
+        " 1 breaks the work-type rules, 1 under an hour.",
+        "Nothing is stored until you run an add line.",
+    ]
+    assert len(model.requests) == 1
+    assert [row[0] for row in stored(conn)] == ["gaming"]
+
+
+def test_each_suggested_add_line_adds_its_type(
+    suggest: Callable[..., tuple[int, list[str], str]],
+    a_week: dict[str, int],
+    work_types: RunWorkTypes,
+) -> None:
+    _, out, _ = suggest(FakeModel(week_reply(a_week)))
+    lines = [line.strip() for line in out if line.strip().startswith("computer-history ")]
+
+    for line in lines:
+        assert work_types(*shlex.split(line)[2:])[0] == 0
+
+    assert work_types("list")[1][1:] == [
+        "Work types (2 active):",
+        "  code review: time spent on code review",
+        "  writing: prose written for other people",
+        "    includes: docs prose, drafting",
+    ]
+
+
+def test_suggest_json_returns_the_same_suggestions(
+    suggest: Callable[..., tuple[int, list[str], str]], a_week: dict[str, int]
+) -> None:
+    code, out, err = suggest(FakeModel(week_reply(a_week)), "--json")
+
+    assert code == 0, err
+    found = json.loads("\n".join(out[1:]))
+    assert found["suggestions"] == [
+        {
+            "kind": "new",
+            "name": "writing",
+            "definition": "prose written for other people",
+            "includes": ["docs prose", "drafting"],
+            "not": [],
+            "hours": 3.0,
+            "examples": [SPEC, TOAST],
+            "command": WRITING_ADD,
+        },
+        {
+            "kind": "new",
+            "name": "code review",
+            "definition": "time spent on code review",
+            "includes": [],
+            "not": [],
+            "hours": 1.5,
+            "examples": [REVIEW],
+            "command": REVIEW_ADD,
+        },
+    ]
+    assert found["left_out"] == {
+        "project": 1,
+        "app": 1,
+        "work_type": 1,
+        "invalid": 1,
+        "under_an_hour": 1,
+    }
+    assert (found["untyped_only"], found["blocks"], found["hours_read"]) == (False, 4, 5.0)
+
+
+def test_suggest_refuses_under_four_classified_hours_without_a_call(
+    suggest: Callable[..., tuple[int, list[str], str]], conn: sqlite3.Connection
+) -> None:
+    labelled_block(conn, 0, FOUR_HOURS - 1, SPEC)
+    labelled_block(conn, -24 * 2, 12, TOAST)
+    runs = conn.execute("SELECT COUNT(*) FROM classification_runs").fetchone()
+
+    code, _, err = suggest(FakeModel())
+
+    assert code == 1
+    assert err.strip() == (
+        "work-types suggest failed: not enough activity yet: 3.9h classified in the last 7"
+        " days, suggestions need 4.0h"
+    )
+    assert conn.execute("SELECT COUNT(*) FROM classification_runs").fetchone() == runs
+
+
+def test_suggest_refuses_at_the_spend_cap_without_a_call(
+    suggest: Callable[..., tuple[int, list[str], str]],
+    a_week: dict[str, int],
+    conn: sqlite3.Connection,
+) -> None:
+    run_id = start_run(
+        conn, started_at=NOW, range_start=NOW, range_end=NOW, model="fake", digest_version=1
+    )
+    finish_run(
+        conn,
+        run_id,
+        finished_at=NOW,
+        status=RunStatus.COMPLETED,
+        totals=RunTotals({}, 0, 0, 2.0),
+    )
+
+    code, _, err = suggest(FakeModel())
+
+    assert code == 1
+    assert err.strip() == (
+        "work-types suggest failed: capped: the daily spend cap is reached until 2026-11-19 00:00"
+    )
+
+
+def test_a_reply_that_cannot_be_read_fails_and_its_cost_counts_against_the_cap(
+    suggest: Callable[..., tuple[int, list[str], str]],
+    a_week: dict[str, int],
+    conn: sqlite3.Connection,
+) -> None:
+    code, _, err = suggest(FakeModel(malformed(cost=0.25)))
+
+    assert code == 1
+    assert "the model's reply could not be read (not-json)" in err
+    assert spend(conn, NOW).today_usd == 0.25
+
+
+def test_with_types_suggest_reads_only_untyped_blocks_and_prints_widen_includes(
+    suggest: Callable[..., tuple[int, list[str], str]],
+    work_types: RunWorkTypes,
+    conn: sqlite3.Connection,
+) -> None:
+    added = work_types(
+        "add",
+        "--type",
+        "coding",
+        "--definition",
+        "writing code",
+        "--type",
+        "admin",
+        "--definition",
+        "running errands",
+        "--includes",
+        "errands",
+    )
+    assert added[0] == 0
+    coding = conn.execute("SELECT id FROM work_types WHERE name = 'coding'").fetchone()[0]
+    labelled_block(conn, 0, FOUR_HOURS, REVIEW, work_type_id=coding)
+    labelled_block(conn, 5, 12, EMAIL)
+    labelled_block(conn, 7, 12, PLAN)
+    ids = block_ids(conn)
+    model = FakeModel(
+        suggestions_reply(
+            candidate("Admin", [ids[EMAIL]], kind="widen", includes=("email", "Errands")),
+            candidate("planning", [ids[PLAN], ids[REVIEW]]),
+            candidate("meetings", [], kind="widen", includes=("calls",)),
+        )
+    )
+
+    code, out, err = suggest(model)
+
+    assert code == 0, err
+    assert out[1:] == [
+        "Work-type suggestions from 2h of the last 7 days that fits no work type (2 blocks),"
+        f" run 4, ${DEFAULT_COST:.4f}:",
+        "",
+        '  widen "admin" (1h): add to its includes',
+        "    email",
+        f"    e.g. {EMAIL}",
+        "",
+        "  planning (1h): time spent on planning",
+        f"    e.g. {PLAN}",
+        "    computer-history work-types add --type planning --definition 'time spent on planning'",
+        "",
+        "Left out: 1 breaks the work-type rules.",
+        "Nothing is stored until you run an add line.",
+    ]
+    sent = "\n".join(message.content for message in model.requests[0].messages)
+    assert EMAIL in sent and PLAN in sent and REVIEW not in sent
+
+
+def test_status_nudges_toward_suggest_when_over_a_fifth_of_the_week_has_no_type(
+    run: RunCli,
+    db_path: Path,
+    conn: sqlite3.Connection,
+    work_types: RunWorkTypes,
+    pin_now: PinNow,
+    local_zone: Callable[[str], None],
+) -> None:
+    local_zone(ZONE)
+    pin_now(NOW)
+    assert work_types("add", "--type", "coding", "--definition", "writing code")[0] == 0
+    coding = conn.execute("SELECT id FROM work_types WHERE name = 'coding'").fetchone()[0]
+    labelled_block(conn, 0, FOUR_HOURS, REVIEW, work_type_id=coding)
+    labelled_block(conn, 5, 12, EMAIL)
+    assert classification_section(run, db_path)[3] == (
+        "  work types    1 active (`computer-history work-types list`)"
+    )
+
+    labelled_block(conn, 7, 1, PLAN)
+
+    assert classification_section(run, db_path)[3] == (
+        "  work types    1 active, but over 20% of the last 7 days fits none. Run"
+        " `computer-history work-types suggest` for new types or wider ones."
+    )

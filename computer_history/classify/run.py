@@ -153,13 +153,7 @@ def classify_once(
     """Label the settled windows still to do (capped ones again unless the cap still holds), then
     those late data has reached, and return the run's report, the startup gate while it waits,
     or None when nothing has settled."""
-    projection = projection_state(conn)
-    if not projection.current:
-        raise SignalsOutdated(
-            f"signals were projected with projection v{projection.stored}, before this code's"
-            f" v{projection.code}, and may still hold secrets; run `computer-history"
-            " rebuild-signals` first"
-        )
+    require_current_signals(conn)
     gate = startup_gate(conn, now, health)
     if gate.waiting:
         log.info(
@@ -232,6 +226,17 @@ def classify_once(
     if report.capped is not None and notify:
         _notify_capped(host, report.capped, cap)
     return report
+
+
+def require_current_signals(conn: sqlite3.Connection) -> None:
+    """Raise SignalsOutdated while the signals were projected by an older projection version."""
+    projection = projection_state(conn)
+    if not projection.current:
+        raise SignalsOutdated(
+            f"signals were projected with projection v{projection.stored}, before this code's"
+            f" v{projection.code}, and may still hold secrets; run `computer-history"
+            " rebuild-signals` first"
+        )
 
 
 def _classify_day(

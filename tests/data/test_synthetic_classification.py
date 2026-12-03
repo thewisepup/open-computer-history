@@ -23,6 +23,7 @@ from computer_history.store import (
     CallCounts,
     CapLimit,
     ProjectStatus,
+    RunKind,
     RunRecord,
     RunStatus,
     StoredCall,
@@ -30,6 +31,7 @@ from computer_history.store import (
     blocks_between,
     connect,
     connect_immutable,
+    cost_per_token,
     failed_windows,
     grid_floor,
     late_windows,
@@ -45,7 +47,7 @@ from computer_history.store import (
 from computer_history.store.blocks import BlockStatus
 from computer_history.synthetic import Dataset, DatasetInputs, FaultKind, build_dataset
 from computer_history.synthetic.answer_key import spelled
-from computer_history.synthetic.runs import RunKind
+from computer_history.synthetic.runs import RunReason
 from computer_history.text import match_key
 
 MESSY_DAY = DatasetInputs("developer", "messy", "day", 1)
@@ -78,9 +80,9 @@ def _runs(conn: sqlite3.Connection) -> list[RunRecord]:
     return list(reversed(recent_runs(conn, 100)))
 
 
-def _run_of(conn: sqlite3.Connection, dataset: Dataset, kind: RunKind) -> RunRecord:
-    kinds = [run.kind for run in dataset.manifest.classification.runs]
-    return _runs(conn)[kinds.index(kind.value)]
+def _run_of(conn: sqlite3.Connection, dataset: Dataset, reason: RunReason) -> RunRecord:
+    reasons = [run.reason for run in dataset.manifest.classification.runs]
+    return _runs(conn)[reasons.index(reason.value)]
 
 
 def _fault(dataset: Dataset, kind: FaultKind) -> tuple[datetime, datetime]:
@@ -153,11 +155,16 @@ def test_each_run_the_faults_call_for_is_recorded_with_the_calls_it_made(
     counts = run_call_counts(conn, messy.manifest.start)
     calls = _calls(conn, messy)
 
-    assert [run.kind for run in expected] == [kind.value for kind in RunKind]
+    assert [run.reason for run in expected] == [reason.value for reason in RunReason]
     assert [(run.started_at, run.status) for run in runs] == [
         (run.at, RunStatus.CAPPED if run.capped else RunStatus.COMPLETED) for run in expected
     ]
     assert all(run_record(conn, run.id) == run for run in runs)
+    assert recent_runs(conn, len(runs) + 1, RunKind.CLASSIFY) == runs[::-1]
+    assert recent_runs(conn, len(runs) + 1, RunKind.SUGGEST) == []
+    cost = sum(run.totals.cost for run in runs)
+    tokens = sum(run.totals.input_tokens + run.totals.output_tokens for run in runs)
+    assert cost_per_token(conn, None) == pytest.approx(cost / tokens)
     assert counts == {
         run_id: CallCounts(n, 0, n)
         for run_id, n in Counter(call.call.run_id for call in calls).items()
@@ -175,7 +182,7 @@ def test_windows_taken_while_activitywatch_was_stalled_keep_it_as_missing(
     messy: Dataset, conn: sqlite3.Connection
 ) -> None:
     down, _ = _fault(messy, FaultKind.AW_DOWN)
-    stalled = _run_of(conn, messy, RunKind.STALLED)
+    stalled = _run_of(conn, messy, RunReason.STALLED)
     records = [window_record(conn, at) for at in _windows(down, stalled.range_end)]
 
     assert records
@@ -203,7 +210,7 @@ def test_windows_the_unread_spool_left_without_captures_are_labelled_again_once_
     messy: Dataset, conn: sqlite3.Connection
 ) -> None:
     unread, _ = _fault(messy, FaultKind.SPOOL_UNREAD)
-    late = _run_of(conn, messy, RunKind.SPOOL_LATE)
+    late = _run_of(conn, messy, RunReason.SPOOL_LATE)
     redone = []
     for at in _windows(unread, late.range_end):
         runs = [call.call.run_id for call in window_calls(conn, at)]
@@ -220,8 +227,8 @@ def test_windows_the_unread_spool_left_without_captures_are_labelled_again_once_
 def test_the_capped_run_sent_nothing_and_a_later_run_labelled_what_it_capped(
     messy: Dataset, conn: sqlite3.Connection
 ) -> None:
-    capped = _run_of(conn, messy, RunKind.CAPPED)
-    final = _run_of(conn, messy, RunKind.FINAL)
+    capped = _run_of(conn, messy, RunReason.CAPPED)
+    final = _run_of(conn, messy, RunReason.FINAL)
 
     assert (capped.status, capped.error) == (RunStatus.CAPPED, CapLimit.DAILY.value)
     assert capped.totals.windows[WindowOutcome.CAPPED] > 0
@@ -292,7 +299,7 @@ def test_a_correction_is_a_wall_the_blocks_are_rebuilt_around_with_new_ids(
 def test_pruning_calls_keeps_only_the_calls_made_since(
     messy: Dataset, scratch: sqlite3.Connection
 ) -> None:
-    final = _run_of(scratch, messy, RunKind.FINAL)
+    final = _run_of(scratch, messy, RunReason.FINAL)
     counts = run_call_counts(scratch, messy.manifest.start)
 
     pruned = prune_calls(scratch, final.started_at)

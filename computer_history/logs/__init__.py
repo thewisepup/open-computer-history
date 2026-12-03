@@ -36,7 +36,7 @@ from computer_history.logs.formatters import (
 )
 from computer_history.logs.query import LEVELS, LogRecords, log_files
 from computer_history.logs.rotation import SharedRotatingFileHandler
-from computer_history.logs.units import PROGRESS_RECORDS, Outcome, progress_step, unit
+from computer_history.logs.units import PROGRESS_RECORDS, Outcome, Run, progress_step, unit
 
 __all__ = [
     "DEV_LOG_FOLDER_NAME",
@@ -54,6 +54,7 @@ __all__ = [
     "JsonFormatter",
     "LogRecords",
     "Outcome",
+    "Run",
     "SharedRotatingFileHandler",
     "TextFormatter",
     "configure",

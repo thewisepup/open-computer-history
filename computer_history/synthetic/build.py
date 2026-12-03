@@ -9,6 +9,7 @@ from pathlib import Path
 
 from computer_history.classify import SourceHealth, SpendCap, add_new_work_types, classify_once
 from computer_history.classify.settings import DAILY_CAP, MONTHLY_CAP
+from computer_history.classify.text_budget import DEFAULT_TEXT_BUDGET
 from computer_history.failures import CommandFailed
 from computer_history.sources import plan_all_backfills, poll, run_backfill
 from computer_history.store import (
@@ -23,7 +24,7 @@ from computer_history.synthetic.answer_key import AnswerKeyModel
 from computer_history.synthetic.generate import DatasetInputs, generate_timeline
 from computer_history.synthetic.manifest import Manifest, true_answers
 from computer_history.synthetic.renderer import Feed, RenderedSource, Renderer
-from computer_history.synthetic.runs import RunKind, finished_at, scheduled_runs, work_types
+from computer_history.synthetic.runs import RunReason, finished_at, scheduled_runs, work_types
 from computer_history.synthetic.seeds import part_random
 from computer_history.synthetic.spool import INGEST_FOLDER, SpoolRenderer
 from computer_history.synthetic.timeline import Timeline
@@ -126,7 +127,7 @@ def _ingest_and_classify(
     read: dict[str, datetime] = {}
     horizon = now - timeline.start + CLASSIFICATION_WINDOW
     for run in scheduled_runs(timeline):
-        final = run.kind is RunKind.FINAL
+        final = run.reason is RunReason.FINAL
         for name, feed in feeds.items():
             until = run.spool_read if name == SpoolRenderer.name else run.activitywatch_read
             if until > read.get(name, timeline.start):
@@ -142,7 +143,16 @@ def _ingest_and_classify(
             activitywatch_down=run.activitywatch_down,
         )
         cap = CAPPED if run.capped else UNCAPPED
-        classify_once(conn, model, notifier, now=run.at, health=health, horizon=horizon, cap=cap)
+        classify_once(
+            conn,
+            model,
+            notifier,
+            now=run.at,
+            health=health,
+            horizon=horizon,
+            cap=cap,
+            text_budget=DEFAULT_TEXT_BUDGET,
+        )
     return Classified(model.answered, tuple(notifier.shown))
 
 

@@ -27,6 +27,8 @@ class Fields(TypedDict, total=False):
     taken_again: int
     proposed: int
     proposals_refused: int
+    suggestions: int
+    dropped: int
     refused: str
     input_tokens: int
     output_tokens: int

@@ -63,7 +63,7 @@ class ExpectedBlock:
 @dataclass(frozen=True)
 class ExpectedRun:
     at: datetime
-    kind: str
+    reason: str
     capped: bool
 
 
@@ -107,7 +107,7 @@ def expected_classification(
     return Classification(
         work_types=tuple(work_type.name for work_type in work_types(timeline)),
         runs=tuple(
-            ExpectedRun(run.at, run.kind.value, run.capped) for run in scheduled_runs(timeline)
+            ExpectedRun(run.at, run.reason.value, run.capped) for run in scheduled_runs(timeline)
         ),
         outcomes=tuple(_outcome_spans(decided)),
         blocks=tuple(_blocks(decided)),

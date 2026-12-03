@@ -16,8 +16,9 @@ the day's blocks read back.
       |          records name the run and the call, never their text; a failed call in the
       |          first minutes after a start or wake raises its own failure
       +-- spend.py    the spend cap: what runs started this local day and month spent, a
-      |               call's estimate from the last week's cost per window, the limit a call
-      |               would cross, and whether a full call would cross one now
+      |               call's estimate from the last week's cost per window (or per token),
+      |               the limit a call would cross, and whether a full call would cross one
+      |               now
       +-- startup.py  the startup gate: for half an hour at most after the newest start
       |               or wake, wait while records from before it or the wake's own are in
       |               the spool, and until ActivityWatch has answered since
@@ -52,26 +53,30 @@ the day's blocks read back.
       +-- client.py   ModelClient (the Protocol): a request (messages, a strict JSON
       |               schema, an output-token cap) -> the reply's text with the tokens
       |               and cost OpenRouter reported (also carried by a failed call that
-      |               reported them), ModelTimeout and ModelRateLimited among its
-      |               failures; OpenRouterClient sends it over HTTPS with the model, the
-      |               routing every call carries and a 120 s deadline on the whole call
+      |               reported them), ModelTimeout, ModelUnreachable and
+      |               ModelRateLimited among its failures; OpenRouterClient sends it
+      |               over HTTPS with the model, the routing every call carries and a
+      |               120 s deadline on the whole call
       +-- api_key.py  the profile's Keychain entry (dev and stable apart) for the
                       OpenRouter API key, read, stored and checked for (without
                       reading it) through the host adapter; with no key,
                       classification is off
 
+signals.py   refuse while the signals were projected by an older projection version
 run_lock.py  one run at a time: a lock file beside the database, which a second run waits
              up to a minute for and then gives up, and which the OS lets go when a run dies
 streak.py    each run counted on its own failure streak (a file beside the database):
              failed when no model call brought back a reply, ok once one did, neither
-             when it made no call; the streak notifies after 3 failed runs in a row
+             when it made no call or, unless a call answered, when it timed out or could
+             not reach OpenRouter in the first minutes after a start or wake; the streak
+             notifies after 3 failed runs in a row
 frontier.py  for status: the last run, where settled time stops being classified, the
              windows still to do or why none are, and the failed windows no run tries again
 
 timeline.py  one local day's blocks and its unlabelled stretches from the ledger, each
              counted only for its part inside the day
-settings.py  the classifier section of the agent's config file: spend cap and horizon,
-             a bad value replaced by its default and reported
+settings.py  the classifier section of the agent's config file: spend cap, horizon and
+             text budget, a bad value replaced by its default and reported
 audit.py     the call audit: calls past retention pruned (by the command, before it needs
              the key), a call's prompt as its row stores it; one classification window's
              ledger row, deciding run and kept calls; the recent runs with their calls counted
@@ -79,7 +84,16 @@ audit.py     the call audit: calls past retention pruned (by the command, before
 work_types.py  the user's vocabulary: new work types checked (1-3 word names unique on the
                match key, one-line definitions, "not" naming known types, a prompt line of
                at most 300 characters) and stored together; each type's prompt line; the
-               status nudge while none exist
+               last week's blocks, their untyped time and whether that is enough to
+               suggest from; the status nudge while none exist, and once too much of the
+               week fits none
+  +-- suggest.py  work-type suggestions: refused with too little of the week or when the
+                  call, priced by its own size, would cross the spend cap; else one call
+                  over the week's blocks with no active type, their top apps and domains
+                  beside them, made as a suggestion run (no digest version) so it counts
+                  against the cap; candidates kept only as add would take them (or as
+                  includes an active type gains), naming no project, app, website or known
+                  type, long enough over the blocks each was first to name, longest first
 
 Commands build an OpenRouterClient from the key and pass it down; tests pass the
 scripted fake model kept beside the fake host adapter.
@@ -117,6 +131,7 @@ from computer_history.classify.client import (
     ModelReply,
     ModelRequest,
     ModelTimeout,
+    ModelUnreachable,
     OpenRouterClient,
     Role,
     Usage,
@@ -126,7 +141,7 @@ from computer_history.classify.digest import window_key
 from computer_history.classify.frontier import FrontierState, Unsettled, frontier_state
 from computer_history.classify.run import RunReport, classify_once
 from computer_history.classify.run_lock import RUN_LOCK_NAME, RunBusy, holding_run_lock
-from computer_history.classify.settings import read_settings
+from computer_history.classify.settings import ClassifierSettings, read_settings
 from computer_history.classify.spend import (
     CapLimit,
     Capped,
@@ -142,10 +157,19 @@ from computer_history.classify.streak import (
     classify_health_file,
     classify_streak,
 )
-from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_timeline
+from computer_history.classify.suggest import (
+    LeftOut,
+    SuggestionKind,
+    Suggestions,
+    WorkTypeSuggestion,
+    suggest_work_types,
+)
+from computer_history.classify.timeline import UNASSIGNED, DayTimeline, TimelineEntry, day_timeline
 from computer_history.classify.windows import SourceHealth
 from computer_history.classify.work_types import (
     MAX_PROMPT_LINE_LENGTH,
+    SUGGEST_LOOKBACK,
+    UNTYPED_SHARE_FOR_NUDGE,
     WorkTypeNudge,
     add_new_work_types,
     work_type_nudge,
@@ -163,12 +187,17 @@ __all__ = [
     "OPENROUTER_URL",
     "PROVIDER_ROUTING",
     "RUN_LOCK_NAME",
+    "SUGGEST_LOOKBACK",
+    "UNASSIGNED",
+    "UNTYPED_SHARE_FOR_NUDGE",
     "ApiKeyNotStored",
     "CapLimit",
     "Capped",
+    "ClassifierSettings",
     "DayTimeline",
     "FrontierState",
     "HttpAnswer",
+    "LeftOut",
     "Message",
     "ModelCallFailed",
     "ModelClient",
@@ -176,6 +205,7 @@ __all__ = [
     "ModelReply",
     "ModelRequest",
     "ModelTimeout",
+    "ModelUnreachable",
     "OpenRouterClient",
     "Role",
     "RunAudit",
@@ -185,11 +215,14 @@ __all__ = [
     "Spend",
     "SpendCap",
     "StartupGate",
+    "SuggestionKind",
+    "Suggestions",
     "TimelineEntry",
     "Unsettled",
     "Usage",
     "WindowAudit",
     "WorkTypeNudge",
+    "WorkTypeSuggestion",
     "add_new_work_types",
     "api_key_set",
     "classify_counted",
@@ -210,6 +243,7 @@ __all__ = [
     "require_api_key",
     "spend",
     "store_api_key",
+    "suggest_work_types",
     "window_key",
     "work_type_nudge",
 ]

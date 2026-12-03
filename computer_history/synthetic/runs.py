@@ -32,7 +32,7 @@ WORK_TYPE_DEFINITIONS = {
 }
 
 
-class RunKind(Enum):
+class RunReason(Enum):
     STALLED = "activitywatch stalled"
     SPOOL_LATE = "spool read late"
     CAPPED = "spend capped"
@@ -46,7 +46,7 @@ class ScheduledRun:
     spend cap held."""
 
     at: datetime
-    kind: RunKind
+    reason: RunReason
     activitywatch_read: datetime
     spool_read: datetime
     agent_dead_since: datetime | None = None
@@ -66,20 +66,20 @@ def scheduled_runs(timeline: Timeline) -> tuple[ScheduledRun, ...]:
     """The runs the faults call for, oldest first, and the final one once the timeline has
     settled: one two hours into each ActivityWatch outage long enough to stall, one at the end of
     each stretch the spool went unread, and one under each spend cap."""
-    moments: list[tuple[datetime, RunKind]] = []
+    moments: list[tuple[datetime, RunReason]] = []
     for fault in timeline.faults_of(FaultKind.AW_DOWN):
         if frozenset(fault.streams) == ACTIVITYWATCH_STREAMS and fault.end - fault.start > (
             STALLED_RUN_AFTER
         ):
-            moments.append((fault.start + STALLED_RUN_AFTER, RunKind.STALLED))
-    moments += [(f.end, RunKind.SPOOL_LATE) for f in timeline.faults_of(FaultKind.SPOOL_UNREAD)]
-    moments += [(f.start, RunKind.CAPPED) for f in timeline.faults_of(FaultKind.SPEND_CAPPED)]
-    runs = [_run(timeline, at, kind) for at, kind in sorted(moments, key=lambda m: m[0])]
+            moments.append((fault.start + STALLED_RUN_AFTER, RunReason.STALLED))
+    moments += [(f.end, RunReason.SPOOL_LATE) for f in timeline.faults_of(FaultKind.SPOOL_UNREAD)]
+    moments += [(f.start, RunReason.CAPPED) for f in timeline.faults_of(FaultKind.SPEND_CAPPED)]
+    runs = [_run(timeline, at, reason) for at, reason in sorted(moments, key=lambda m: m[0])]
     now = finished_at(timeline)
-    return (*runs, ScheduledRun(now, RunKind.FINAL, now, now))
+    return (*runs, ScheduledRun(now, RunReason.FINAL, now, now))
 
 
-def _run(timeline: Timeline, at: datetime, kind: RunKind) -> ScheduledRun:
+def _run(timeline: Timeline, at: datetime, reason: RunReason) -> ScheduledRun:
     down = [
         f
         for f in _holding(timeline.faults_of(FaultKind.AW_DOWN), at)
@@ -90,7 +90,7 @@ def _run(timeline: Timeline, at: datetime, kind: RunKind) -> ScheduledRun:
     capped = _holding(timeline.faults_of(FaultKind.SPEND_CAPPED), at, from_start=True)
     return ScheduledRun(
         at,
-        kind,
+        reason,
         min((f.start for f in down), default=at),
         min((f.start for f in unread), default=at),
         min((f.start for f in dead), default=None),

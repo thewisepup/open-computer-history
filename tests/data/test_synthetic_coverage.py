@@ -82,6 +82,11 @@ STORE_FUNCTION_EXEMPTIONS: Mapping[str, tuple[str, str]] = {
         " empty in every synthetic dataset until #296 (whose messy scenario has ActivityWatch"
         " down and late spool files); checked in tests/unit/test_classify_windows.py",
     ),
+    "record_correction": (
+        "blocks",
+        "writes a corrected block, which only corrections (M6) make; checked in"
+        " tests/unit/test_corrected_blocks.py",
+    ),
     "run_record": (
         "classification_runs",
         "reads classification runs, empty in every synthetic dataset until #296",

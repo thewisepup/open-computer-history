@@ -7,13 +7,19 @@ import json
 import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 
 from computer_history.store.timefmt import to_utc, utc_iso
 
 CLASSIFICATION_WINDOW = timedelta(minutes=5)
 MAX_WINDOW_ATTEMPTS = 3
+
+
+def grid_floor(at: datetime) -> datetime:
+    """The start of the classification window holding the instant."""
+    at = at.astimezone(UTC)
+    return at.replace(minute=at.minute - at.minute % 5, second=0, microsecond=0)
 
 
 class WindowOutcome(Enum):

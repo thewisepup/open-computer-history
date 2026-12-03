@@ -714,7 +714,7 @@ classifier's), and writes every valid label it gave to
 `computer_history/synthetic/recordings/<dataset>.json`, keyed by window start
 and replacing any earlier recording; commit that file. `--model` defaults to
 the classifier's model. From then on `dev build-db` and the tests replay the
-recording, and a test fails once more than 20% of the dataset's windows have no
+recording, and a test fails once too many of the dataset's windows have no
 recorded reply, naming this command to rerun.
 
 With no eval key it fails before any call, says to run `dev eval set-key`

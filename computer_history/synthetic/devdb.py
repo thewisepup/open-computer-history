@@ -79,7 +79,7 @@ def make_dev_database(
             raise OutputNotAFolder(f"{out} is a file, not a folder")
         _refuse_existing(out, _in_the_way(target, KNOWN_NAMES), force)
         dataset = cached_dataset(inputs, cache_root())
-        replayed, answered = classified_from(dataset.manifest_path)
+        replayed, answered = replayed_and_answered(dataset.manifest_path)
         names = [*(item.name for item in sorted(dataset.folder.iterdir())), *KNOWN_NAMES]
         refuse_live([target / name for name in names], live, replaced=True)
         in_the_way = _in_the_way(target, names)
@@ -96,7 +96,7 @@ def make_dev_database(
         raise BuildFailed(named(exc)) from exc
 
 
-def classified_from(manifest: Path) -> tuple[int, int]:
+def replayed_and_answered(manifest: Path) -> tuple[int, int]:
     """How many windows the dataset's build replayed from a recording and how many it had the
     answer key label, as its manifest says."""
     found: object = json.loads(manifest.read_text(encoding="utf-8"))

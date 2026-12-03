@@ -85,8 +85,7 @@ def spelled(name: str, start: datetime) -> str:
 
 @dataclass(frozen=True)
 class AskedWindows:
-    """What one request asks for: its windows, the projects and work types its list offers, each
-    project a label may name by match key, and each proposed project's name by its handle."""
+    """What one request asks the model about, and the names its reply may use."""
 
     windows: tuple[str, ...]
     projects: tuple[str, ...]

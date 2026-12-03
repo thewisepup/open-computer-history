@@ -8,12 +8,14 @@ from enum import Enum
 from pathlib import Path
 from typing import cast
 
+from computer_history.classify import NO_PROJECT, ParsedLabel, parse_labels
 from computer_history.failures import CommandFailed
 from computer_history.store import replace_atomically, to_utc, utc_iso
 from computer_history.synthetic.generate import DatasetInputs
 
 RECORDINGS_FOLDER = Path(__file__).resolve().parent / "recordings"
 RECORDING_FORMAT = 1
+CHECKED_WINDOW = "checked"
 
 
 class ScriptedFailure(Enum):
@@ -86,8 +88,14 @@ def dataset_recording(inputs: DatasetInputs) -> Recording | None:
     """The dataset's committed recording, or None when it has none."""
     path = recording_path(inputs)
     recording = read_recording(path)
-    if recording is not None and recording.inputs != inputs:
+    if recording is None:
+        return None
+    if recording.inputs != inputs:
         raise RecordingUnreadable(f"the recording {path} is for other dataset inputs")
+    if any(isinstance(reply, ScriptedFailure) for reply in recording.replies.values()):
+        raise RecordingUnreadable(
+            f"the recording {path} scripts failed calls, which only a hand-made replay may"
+        )
     return recording
 
 
@@ -105,6 +113,7 @@ def read_recording(path: Path) -> Recording | None:
             raise ValueError(f"format {document['format']!r}, not {RECORDING_FORMAT}")
         replies = cast(Mapping[str, Mapping[str, object]], document["replies"])
         given = cast(Mapping[str, str | int | float], document["inputs"])
+        parsed = {to_utc(start): _reply(start, body) for start, body in replies.items()}
         inputs = DatasetInputs(
             str(given["persona"]),
             str(given["scenario"]),
@@ -117,7 +126,7 @@ def read_recording(path: Path) -> Recording | None:
         return Recording(
             inputs,
             str(document["model"]),
-            {to_utc(start): _reply(given) for start, given in replies.items()},
+            parsed,
         )
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise RecordingUnreadable(f"the recording {path} is malformed: {exc!r}") from exc
@@ -145,24 +154,32 @@ def write_recording(recording: Recording) -> Path:
     return path
 
 
-def _reply(given: Mapping[str, object]) -> RecordedReply:
-    if "failure" in given:
-        return ScriptedFailure(given["failure"])
+def _reply(start: str, body: Mapping[str, object]) -> RecordedReply:
+    """The window's recorded reply, its summary and tags cleaned as the classifier cleans them."""
+    if "failure" in body:
+        return ScriptedFailure(body["failure"])
     project, work_type, description = (
-        given.get(name) for name in ("project", "work_type", "description")
+        _text(body.get(name)) for name in ("project", "work_type", "description")
     )
-    confidence, summary, tags = given["confidence"], given["summary"], given["tags"]
-    if not isinstance(confidence, int | float) or isinstance(confidence, bool):
-        raise ValueError(f"confidence {confidence!r} is not a number")
-    if not isinstance(summary, str) or not isinstance(tags, list):
-        raise ValueError("summary is not text or tags are not a list")
+    label = {
+        "window": CHECKED_WINDOW,
+        "project": NO_PROJECT,
+        "new_project": None,
+        "confidence": body["confidence"],
+        "summary": body["summary"],
+        "tags": body["tags"],
+    }
+    checked = parse_labels(
+        json.dumps({"labels": [label]}),
+        cut_off=False,
+        windows=[CHECKED_WINDOW],
+        projects=[],
+        work_types=[],
+    )[CHECKED_WINDOW]
+    if not isinstance(checked, ParsedLabel):
+        raise ValueError(f"the label for {start} is invalid ({checked.value})")
     return RecordedLabel(
-        _text(project),
-        _text(work_type),
-        float(confidence),
-        summary,
-        tuple(str(tag) for tag in cast(list[object], tags)),
-        _text(description),
+        project, work_type, checked.confidence, checked.summary, checked.tags, description
     )
 
 

@@ -198,6 +198,7 @@ from computer_history.classify.prompt import HANDLE_PREFIX, Hint, build_request,
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN, project_name
 from computer_history.classify.run import (
     MAX_BATCH_GAP,
+    ClassifyFailed,
     RunReport,
     classification_batches,
     classify_once,
@@ -298,6 +299,7 @@ __all__ = [
     "Capped",
     "CapturedText",
     "ClassifierSettings",
+    "ClassifyFailed",
     "DayTimeline",
     "FrontierState",
     "Hint",

@@ -37,10 +37,10 @@ class ReplayModel(ModelClient):
 
     def __init__(self, timeline: Timeline, recording: Recording | None) -> None:
         self._key = AnswerKeyModel(timeline)
-        self._recording = recording
         self._replies: Mapping[datetime, RecordedReply] = (
             {} if recording is None else recording.replies
         )
+        self._labels = {} if recording is None else recording.labels()
         self.replayed = 0
 
     @property
@@ -48,7 +48,7 @@ class ReplayModel(ModelClient):
         return self._key.answered
 
     def labels(self) -> dict[datetime, RecordedLabel]:
-        return {} if self._recording is None else self._recording.labels()
+        return dict(self._labels)
 
     def complete(self, request: ModelRequest) -> ModelReply:
         asked = asked_windows(request)

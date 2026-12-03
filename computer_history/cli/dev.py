@@ -154,7 +154,7 @@ def cmd_record_replies(args: argparse.Namespace) -> int:
     run = record_replies(inputs, OpenRouterClient(key, model=args.model), model=args.model)
     for line in recorded_lines(run):
         print(line)
-    return 0
+    return 0 if run.stopped is None else 1
 
 
 def recorded_lines(run: RecordedRun) -> list[str]:
@@ -174,6 +174,8 @@ def recorded_lines(run: RecordedRun) -> list[str]:
             f"  {unrecorded} {plural('window', unrecorded)} got no valid label and"
             " stay on the answer key"
         )
+    if run.stopped is not None:
+        lines.append(f"  stopped early, rerun to record the rest: {run.stopped}")
     return lines
 
 

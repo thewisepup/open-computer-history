@@ -29,10 +29,24 @@ from computer_history.classify import (
     parse_labels,
     window_key,
 )
-from computer_history.classify.labels import InvalidReply, Rejection, reply_schema
+from computer_history.classify.labels import (
+    NEW_PROJECT,
+    NO_PROJECT,
+    NO_WORK_TYPE,
+    InvalidReply,
+    Rejection,
+    reply_schema,
+)
 from computer_history.cli import dev as cli_dev
+from computer_history.cli.dev import recorded_lines
 from computer_history.model_eval import EVAL_API_KEY_SERVICE, NO_EVAL_API_KEY
-from computer_history.store import CLASSIFICATION_WINDOW, connect_immutable, to_utc, window_record
+from computer_history.store import (
+    CLASSIFICATION_WINDOW,
+    connect_immutable,
+    to_utc,
+    utc_iso,
+    window_record,
+)
 from computer_history.synthetic import (
     CachedDataset,
     Dataset,
@@ -47,9 +61,10 @@ from computer_history.synthetic import (
 )
 from computer_history.synthetic import recordings as recordings_module
 from computer_history.synthetic.answer_key import AnswerKeyModel
-from computer_history.synthetic.devdb import classified_from
+from computer_history.synthetic.devdb import replayed_and_answered
 from computer_history.synthetic.manifest import Manifest
 from computer_history.synthetic.recordings import (
+    RECORDING_FORMAT,
     RECORDINGS_FOLDER,
     RecordedLabel,
     Recording,
@@ -66,6 +81,8 @@ TYPICAL_DAY_ARGS = ("--persona", "developer", "--scenario", "typical", "--tier",
 MAX_UNRECORDED_SHARE = 0.2
 EVAL_KEY = "sk-or-eval-test"
 REPLAYED_SUMMARY = "Replayed from a recording"
+NOT_JSON = "not json"
+INVENTED = {"name": "Zeta Side Project", "description": "Something new"}
 
 
 @pytest.fixture
@@ -162,8 +179,8 @@ def test_a_replayed_label_ignores_the_prompt_and_names_projects_in_the_request_s
     labels = json.loads(replies[0].text)["labels"]
     assert [(lb["project"], lb["new_project"], lb["work_type"]) for lb in labels[:3]] == [
         ("ledger-api", None, "coding"),
-        ("#7", None, "none"),
-        ("new", {"name": "Brand New", "description": "A plan"}, "astrology"),
+        ("#7", None, NO_WORK_TYPE),
+        (NEW_PROJECT, {"name": "Brand New", "description": "A plan"}, "astrology"),
     ]
     assert labels[3]["summary"] != REPLAYED_SUMMARY
     parsed = parse_labels(
@@ -244,6 +261,45 @@ def test_an_unreadable_recording_fails_the_build_and_names_the_file(
     assert str(path) in str(failed.value)
 
 
+def test_a_recording_with_scripted_failures_fails_the_dataset_build(
+    plain: Dataset, recordings: Path, tmp_path: Path
+) -> None:
+    [first, *_] = _labelled(plain.manifest)
+    write_recording(Recording(TYPICAL_DAY, "fake/model", {first: ScriptedFailure.TIMEOUT}))
+
+    with pytest.raises(RecordingUnreadable, match="scripts failed calls"):
+        build_dataset(TYPICAL_DAY, tmp_path / "scripted")
+
+
+def test_a_hand_written_label_is_cleaned_as_the_classifier_cleans_it_or_refused(
+    plain: Dataset, recordings: Path
+) -> None:
+    [first, second, *_] = _labelled(plain.manifest)
+    label = {"project": None, "work_type": None, "confidence": 0.9}
+    replies = {
+        utc_iso(first): {**label, "summary": "  Spaced   summary ", "tags": ["Rust", "rust"]},
+        utc_iso(second): {**label, "summary": "", "tags": []},
+    }
+    document = {
+        "format": RECORDING_FORMAT,
+        "dataset": "developer-typical-day-seed1",
+        "inputs": {**dataclasses.asdict(TYPICAL_DAY), "start": TYPICAL_DAY.start.isoformat()},
+        "model": "fake/model",
+        "replies": replies,
+    }
+    path = recording_path(TYPICAL_DAY)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(RecordingUnreadable, match="is invalid .empty-summary."):
+        read_recording(path)
+    del replies[utc_iso(second)]
+    path.write_text(json.dumps(document), encoding="utf-8")
+    recording = read_recording(path)
+    assert recording is not None
+    assert recording.replies[first] == RecordedLabel(None, None, 0.9, "Spaced summary", ("rust",))
+
+
 def test_a_recording_for_other_inputs_fails_the_build(recordings: Path, tmp_path: Path) -> None:
     write_recording(Recording(dataclasses.replace(TYPICAL_DAY, seed=2), "fake/model"))
     recording_path(dataclasses.replace(TYPICAL_DAY, seed=2)).rename(recording_path(TYPICAL_DAY))
@@ -253,26 +309,31 @@ def test_a_recording_for_other_inputs_fails_the_build(recordings: Path, tmp_path
 
 
 class SometimesWrong(ModelClient):
-    """Answers like the answer key, except its first reply is not JSON and each later reply's
-    first label names no work type."""
+    """Answers like the answer key, except its first reply is not JSON, each later reply's first
+    label names no work type, and one label proposes a project the timeline never had."""
 
     def __init__(self, inputs: DatasetInputs) -> None:
         self.key = AnswerKeyModel(generate_timeline(inputs))
         self.calls = 0
         self.cost = 0.0
         self.untyped: set[datetime] = set()
+        self.invented: datetime | None = None
 
     def complete(self, request: ModelRequest) -> ModelReply:
         self.calls += 1
         reply = self.key.complete(request)
         self.cost += reply.usage.cost
         if self.calls == 1:
-            return dataclasses.replace(reply, text="not json")
+            return dataclasses.replace(reply, text=NOT_JSON)
         document = json.loads(reply.text)
         first = document["labels"][0]
-        if first.get("work_type", "none") != "none":
-            first["work_type"] = "none"
+        if first.get("work_type", NO_WORK_TYPE) != NO_WORK_TYPE:
+            first["work_type"] = NO_WORK_TYPE
             self.untyped.add(to_utc(first["window"]))
+        named = [label for label in document["labels"] if label["project"] != NO_PROJECT]
+        if self.invented is None and named:
+            named[0].update(project=NEW_PROJECT, new_project=INVENTED, confidence=0.9)
+            self.invented = to_utc(named[0]["window"])
         return dataclasses.replace(reply, text=json.dumps(document))
 
 
@@ -285,9 +346,10 @@ def test_record_replies_saves_each_valid_label_and_scores_it_and_a_build_replays
 
     assert run.path == recording_path(TYPICAL_DAY) and read_recording(run.path) == run.recording
     assert run.recording.model == "fake/model" and run.cost == pytest.approx(model.cost)
-    assert 0 < run.recorded <= run.asked
+    assert run.stopped is None and 0 < run.recorded <= run.asked
     untyped = model.untyped & set(run.recording.replies)
-    assert untyped and run.projects_right == run.recorded
+    assert untyped and model.invented in run.recording.replies
+    assert run.projects_right < run.recorded
     assert run.work_types_right == run.recorded - len(untyped)
     replayed = build_dataset(TYPICAL_DAY, tmp_path / "replayed")
     assert replayed.classify_runs.replayed == run.recorded
@@ -295,10 +357,28 @@ def test_record_replies_saves_each_valid_label_and_scores_it_and_a_build_replays
     opened.append(_matches_its_manifest(replayed))
 
 
+def test_record_replies_keeps_what_it_recorded_when_a_failed_call_ends_the_run(
+    recordings: Path,
+) -> None:
+    class LimitedAfterOne(SometimesWrong):
+        def complete(self, request: ModelRequest) -> ModelReply:
+            self.calls += 1
+            if self.calls > 1:
+                raise ModelRateLimited("OpenRouter is rate-limiting calls: Rate limit exceeded")
+            return self.key.complete(request)
+
+    run = record_replies(TYPICAL_DAY, LimitedAfterOne(TYPICAL_DAY), model="fake/model")
+
+    assert run.stopped is not None and "ModelRateLimited" in run.stopped
+    assert 0 < run.recorded < run.asked
+    assert read_recording(recording_path(TYPICAL_DAY)) == run.recording
+    assert recorded_lines(run)[-1] == f"  stopped early, rerun to record the rest: {run.stopped}"
+
+
 def test_record_replies_saves_nothing_when_no_reply_is_valid(recordings: Path) -> None:
     class NeverJson(SometimesWrong):
         def complete(self, request: ModelRequest) -> ModelReply:
-            return dataclasses.replace(self.key.complete(request), text="not json")
+            return dataclasses.replace(self.key.complete(request), text=NOT_JSON)
 
     with pytest.raises(NothingRecorded, match="nothing was recorded"):
         record_replies(TYPICAL_DAY, NeverJson(TYPICAL_DAY), model="fake/model")
@@ -361,7 +441,7 @@ def _record_command(inputs: DatasetInputs) -> str:
 
 def _unrecorded(dataset: CachedDataset, recording: Recording) -> str | None:
     """Why the dataset's build leaves too many windows to the answer key, or None."""
-    replayed, answered = classified_from(dataset.manifest_path)
+    replayed, answered = replayed_and_answered(dataset.manifest_path)
     asked = replayed + answered
     if asked == 0 or answered / asked <= MAX_UNRECORDED_SHARE:
         return None

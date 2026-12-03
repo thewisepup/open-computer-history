@@ -88,13 +88,6 @@ def expected_classification(
     """Each window decided from what the sources report and labelled as its recorded reply says,
     else as the answer key does, the blocks those labels make, and the runs the faults call
     for."""
-    projects = {match_key(s.project) for s in timeline.stretches if s.project is not None}
-    projects.update(match_key(r.project) for r in recorded.values() if r.project is not None)
-    if len(projects) > MAX_PROPOSALS_PER_RUN:
-        raise ValueError(
-            f"the timeline and recording name {len(projects)} projects, and the manifest cannot"
-            f" tell which ones a run's cap of {MAX_PROPOSALS_PER_RUN} proposals refuses"
-        )
     reported = _Reported(timeline, afk, records)
     offered = {work_type.name for work_type in work_types(timeline)}
     decided: list[tuple[datetime, WindowOutcome, ExpectedLabel | None]] = []
@@ -115,6 +108,12 @@ def expected_classification(
             project, answer.work_type, answer.confidence, answer.summary, answer.tags
         )
         decided.append((start, WindowOutcome.LABELLED, label))
+    projects = {label.project for _, _, label in decided if label is not None} - {None}
+    if len(projects) > MAX_PROPOSALS_PER_RUN:
+        raise ValueError(
+            f"the windows name {len(projects)} projects, and the manifest cannot tell which ones"
+            f" a run's cap of {MAX_PROPOSALS_PER_RUN} proposals refuses"
+        )
     return Classification(
         work_types=tuple(work_type.name for work_type in work_types(timeline)),
         runs=tuple(ExpectedRun(r.at, r.reason, r.capped) for r in scheduled_runs(timeline)),
@@ -126,8 +125,7 @@ def expected_classification(
 
 
 def _replayed(reply: RecordedLabel, offered: set[str]) -> ExpectedLabel:
-    """A recorded label as the store keeps it: Unassigned under the confidence floor, and no work
-    type when it names one the user never added."""
+    """A recorded label as the store keeps it."""
     project = reply.project if reply.confidence >= MIN_CONFIDENCE else None
     return ExpectedLabel(
         None if project is None else match_key(project),

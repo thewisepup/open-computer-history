@@ -119,6 +119,7 @@ def cmd_build_db(args: argparse.Namespace) -> int:
     for path in made.copied:
         label = LABELS.get(path.name, path.name + ("/" if path.is_dir() else ""))
         print(f"  {label:<10} {path}")
+    print(f"  {made.answered_from_key} windows answered from the answer key, not a recording")
     return 0
 
 

@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from computer_history.sources.capture_spool import (
     KEPT_STATUS,
+    OPEN_FILE,
     SCREENSHOT_SOURCE,
     SPOOL_VERSION,
     WINDOW_TEXT_RECORD_FIELDS,
@@ -58,6 +59,8 @@ HOSTILE_TEXTS: tuple[str, ...] = (
 class SpoolFile:
     name: str
     lines: tuple[str, ...]
+    finished_at: datetime
+    captured_at: tuple[datetime, ...]
 
 
 @dataclass(frozen=True)
@@ -78,9 +81,46 @@ class RenderedSpool:
             shutil.rmtree(target, ignore_errors=True)
         rendered.mkdir(parents=True)
         for file in self.files:
-            (rendered / file.name).write_text("".join(f"{line}\n" for line in file.lines), "utf-8")
-        shutil.copytree(rendered, working)
-        return Feed(CaptureSpool(working))
+            _write(rendered / file.name, file.lines)
+        working.mkdir()
+        staged = _StagedSpool(self.files, working)
+        return Feed(CaptureSpool(working), show=staged.show)
+
+
+class _StagedSpool:
+    """The spool ingest reads, as the capture agent had left it at an instant."""
+
+    def __init__(self, files: tuple[SpoolFile, ...], folder: Path) -> None:
+        self._files, self._folder = files, folder
+        self._shown: set[str] = set()
+        self.show(None)
+
+    def show(self, until: datetime | None) -> None:
+        finished = len(self._files)
+        if until is not None:
+            finished = bisect_right(self._files, until, key=lambda file: file.finished_at)
+        for file in self._files[finished:]:
+            path = self._folder / file.name
+            if file.name in self._shown and path.exists():
+                path.unlink()
+                self._shown.discard(file.name)
+        for file in self._files[:finished]:
+            if file.name not in self._shown:
+                _write(self._folder / file.name, file.lines)
+                self._shown.add(file.name)
+        open_file = self._folder / OPEN_FILE
+        open_file.unlink(missing_ok=True)
+        if finished == len(self._files):
+            return
+        growing = self._files[finished]
+        written = zip(growing.captured_at, growing.lines, strict=True)
+        lines = [line for at, line in written if until is None or at <= until]
+        if lines:
+            _write(open_file, lines)
+
+
+def _write(path: Path, lines: Iterable[str]) -> None:
+    path.write_text("".join(f"{line}\n" for line in lines), "utf-8")
 
 
 @dataclass(frozen=True)
@@ -219,18 +259,24 @@ def _files(timeline: Timeline, records: Iterable[tuple[datetime, str]]) -> list[
     down = [(f.start, f.end) for f in timeline.faults_of(FaultKind.AGENT_DOWN)]
     stopped = merge(asleep + down)
     files: list[SpoolFile] = []
-    batch: list[str] = []
+    batch: list[tuple[datetime, str]] = []
     finish = timeline.start
     for at, line in records:
         if batch and at >= finish:
-            files.append(SpoolFile(_name(finish), tuple(batch)))
+            files.append(_file(finish, batch))
             batch = []
         if not batch:
             finish = _finish_after(at, stopped)
-        batch.append(line)
+        batch.append((at, line))
     if batch:
-        files.append(SpoolFile(_name(finish), tuple(batch)))
+        files.append(_file(finish, batch))
     return files
+
+
+def _file(finish: datetime, batch: list[tuple[datetime, str]]) -> SpoolFile:
+    return SpoolFile(
+        _name(finish), tuple(line for _, line in batch), finish, tuple(at for at, _ in batch)
+    )
 
 
 def _finish_after(at: datetime, stopped: list[tuple[datetime, datetime]]) -> datetime:

@@ -19,6 +19,9 @@ from computer_history.synthetic import (
     PERSONAS,
     SCENARIOS,
     TIERS,
+    DatasetInputs,
+    cache_root,
+    dataset_key,
     devdb,
 )
 from computer_history.synthetic.spool import RENDERED_SPOOL_FOLDER
@@ -54,6 +57,9 @@ def test_build_db_copies_the_dataset_out_and_prints_where_it_landed(
     assert re.search(rf"{RENDERED_SPOOL_FOLDER}/\s+{re.escape(str(spool))}", printed)
     assert "built" in printed and "reused" in reprinted
     manifest = json.loads((out / MANIFEST_NAME).read_text())
+    answered = manifest["classification"]["answered_from_key"]
+    line = f"{answered} windows answered from the answer key, not a recording"
+    assert answered > 0 and line in printed and line in reprinted
     conn = connect(out / DATABASE_NAME)
     try:
         assert content_digest(conn) == manifest["content_digest"]
@@ -332,3 +338,23 @@ def test_status_on_the_copied_database_finds_no_spool_files_waiting(
     spool = resolve_spool_path(None, out / DATABASE_NAME, Profile.DEV)
     assert code == 0
     assert f"0 finished files waiting, 0 in unreadable/  ({spool})" in printed
+
+
+def test_a_cached_manifest_from_before_classification_fails_with_a_message_and_copies_nothing(
+    capsys: pytest.CaptureFixture[str], home: Path, tmp_path: Path
+) -> None:
+    inputs = DatasetInputs("developer", "typical", "day", 1)
+    entry = cache_root() / dataset_key(inputs)
+    entry.mkdir(parents=True)
+    (entry / DATABASE_NAME).write_bytes(b"")
+    (entry / MANIFEST_NAME).write_text('{"content_digest": ""}')
+    out = tmp_path / "dev"
+
+    code, _, said = build_db(capsys, *DEVELOPER_DAY, "--out", str(out))
+
+    assert code == 1
+    assert said == (
+        f"dev build-db failed: {entry / MANIFEST_NAME} was written before datasets were"
+        " classified; delete the dataset cache to rebuild it\n"
+    )
+    assert not out.exists() or not list(out.iterdir())

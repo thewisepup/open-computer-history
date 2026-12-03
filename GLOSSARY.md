@@ -447,7 +447,7 @@ One span of a synthetic timeline: an app and window in front with the user prese
 _Avoid_: Segment, block (that word means a labelled span), event
 
 **Fault**:
-A span of a timeline in which sources fail: ActivityWatch down, the capture agent down, Accessibility permission lost, capture paused or an app excluded.
+A span of a timeline in which something goes wrong: ActivityWatch down, the capture agent down, Accessibility permission lost, capture paused, an app excluded, the spool left unread, or the spend cap reached.
 _Avoid_: Outage (that is one kind), error, incident
 
 **Renderer**:
@@ -455,5 +455,9 @@ Turns a whole timeline into one source family's raw data, the way that source re
 _Avoid_: Exporter, writer
 
 **Manifest**:
-The true answers for a dataset, computed from its timeline and never its database: time per app and domain, AFK, unobserved time, explained gaps and counts.
+The true answers for a dataset, computed from its timeline and never its database: time per app and domain, AFK, unobserved time, explained gaps, counts, and each classification window's outcome with the blocks it ends in.
 _Avoid_: Snapshot, golden file, expected output
+
+**Answer key**:
+The fake model a synthetic dataset's build classifies with: it labels each window from the timeline's truth (the project and work type holding most of the attended time), never from the request's digest.
+_Avoid_: Mock model, oracle, recorded replies (replies saved from a real model)

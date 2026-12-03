@@ -34,6 +34,10 @@ TABLE_EXEMPTIONS: Mapping[str, str] = {
     "blocks": "classification (M5) assembles blocks; nothing fills it until M5",
     "block_tags": "classification (M5) tags blocks; nothing fills it until M5",
     "classification_runs": "classification (M5) records its runs; nothing fills it until M5",
+    "classification_windows": "the classification ledger: synthetic coverage for"
+    " classification (#296) fills it",
+    "classification_calls": "classify --once writes one row per model call, and the synthetic"
+    " datasets run no classification until synthetic coverage for classification (#296)",
     "reviews": "the weekly review (M7) stores reviews; nothing fills it until M7",
     "suggestions": "the weekly review (M7) stores suggestions; nothing fills it until M7",
 }

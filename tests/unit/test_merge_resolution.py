@@ -1,4 +1,4 @@
-"""scripts/merge-resolution: what a conflict fixer's merge wrote, and whether it turns the door."""
+"""scripts/merge-resolution: what a fixer's merge changed, and whether it turns the door."""
 
 from __future__ import annotations
 
@@ -30,6 +30,9 @@ def load_script() -> ModuleType:
 
 
 merge_resolution = load_script()
+Side = merge_resolution.Side
+
+Files = dict[str, str | bytes | None]
 
 
 def own_repo_env() -> dict[str, str]:
@@ -64,10 +67,17 @@ def inside(repo: Path) -> Iterator[None]:
         os.environ.update(saved_env)
 
 
-def write(repo: Path, files: dict[str, str]) -> None:
-    for path, text in files.items():
-        (repo / path).parent.mkdir(parents=True, exist_ok=True)
-        (repo / path).write_text(text)
+def write(repo: Path, files: Files) -> None:
+    for path, content in files.items():
+        target = repo / path
+        if content is None:
+            target.unlink(missing_ok=True)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            target.write_bytes(content)
+        else:
+            target.write_text(content)
 
 
 def commit(repo: Path, message: str) -> None:
@@ -75,13 +85,7 @@ def commit(repo: Path, message: str) -> None:
     git(repo, "commit", "-q", "-m", message)
 
 
-def merged(
-    tmp_path: Path,
-    base: dict[str, str],
-    ours: dict[str, str],
-    theirs: dict[str, str],
-    resolution: dict[str, str],
-) -> Path:
+def merged(tmp_path: Path, base: Files, ours: Files, theirs: Files, resolution: Files) -> Path:
     """A repo whose HEAD merges main into pr, with the resolution written over git's result."""
     tmp_path.mkdir(exist_ok=True)
     git(tmp_path, "init", "-q", "-b", "main")
@@ -106,108 +110,301 @@ def merged(
 
 def resolve(repo: Path) -> dict[str, Any]:
     with inside(repo):
-        files = merge_resolution.resolve("HEAD", "main")
+        files = merge_resolution.check_merge("HEAD")
     return {f.path: f for f in files}
 
 
-IMPORTS = "import a\nimport b\n\n\ndef f():\n    return 1\n"
+def only(repo: Path) -> Any:
+    (f,) = resolve(repo).values()
+    return f
 
 
-def test_reordered_imports_that_keep_both_sides_invent_nothing(tmp_path: Path) -> None:
-    repo = merged(
-        tmp_path,
-        {"m.py": IMPORTS},
-        {"m.py": "import b\nimport a\nimport c\n\n\ndef f():\n    return 1\n"},
-        {"m.py": "import a\nimport b\nimport d\n\n\ndef f():\n    return 1\n"},
-        {"m.py": "import a\nimport b\nimport c\nimport d\n\n\ndef f():\n    return 1\n"},
+def clean(f: Any) -> bool:
+    return not (f.outside or f.not_text or f.invented or f.dropped)
+
+
+def test_reordered_imports_that_keep_both_sides_are_clean(tmp_path: Path) -> None:
+    f = only(
+        merged(
+            tmp_path,
+            {"m.py": "import a\nimport b\n\n\ndef f():\n    return 1\n"},
+            {"m.py": "import b\nimport a\nimport c\n\n\ndef f():\n    return 1\n"},
+            {"m.py": "import a\nimport b\nimport d\n\n\ndef f():\n    return 1\n"},
+            {"m.py": "import b\nimport d\nimport a\nimport c\n\n\ndef f():\n    return 1\n"},
+        )
     )
 
-    (f,) = resolve(repo).values()
-    assert (f.path, f.conflicted, f.invented, f.dropped) == ("m.py", True, [], [])
-    assert f.how == "kept changes from both sides"
+    assert clean(f)
+    assert (f.conflicted, f.kept) == (True, frozenset({Side.OURS, Side.THEIRS}))
 
 
-LIST = 'ITEMS = [\n    "a",\n    "b",\n]\n'
-
-
-def test_both_sides_of_a_list_kept_invent_nothing(tmp_path: Path) -> None:
-    repo = merged(
-        tmp_path,
-        {"items.py": LIST},
-        {"items.py": 'ITEMS = [\n    "a",\n    "b",\n    "ours",\n]\n'},
-        {"items.py": 'ITEMS = [\n    "a",\n    "b",\n    "theirs",\n]\n'},
-        {"items.py": 'ITEMS = [\n    "a",\n    "b",\n    "ours",\n    "theirs",\n]\n'},
+def test_sorting_a_line_git_kept_outside_the_conflict_is_outside_it(tmp_path: Path) -> None:
+    f = only(
+        merged(
+            tmp_path,
+            {"m.py": "import a\nimport b\n\n\ndef f():\n    return 1\n"},
+            {"m.py": "import b\nimport a\nimport c\n\n\ndef f():\n    return 1\n"},
+            {"m.py": "import a\nimport b\nimport d\n\n\ndef f():\n    return 1\n"},
+            {"m.py": "import a\nimport b\nimport c\nimport d\n\n\ndef f():\n    return 1\n"},
+        )
     )
 
-    (f,) = resolve(repo).values()
-    assert (f.invented, f.dropped) == ([], [])
+    assert f.outside
+
+
+def test_both_sides_of_a_list_kept_are_clean(tmp_path: Path) -> None:
+    f = only(
+        merged(
+            tmp_path,
+            {"items.py": 'ITEMS = [\n    "a",\n    "b",\n]\n'},
+            {"items.py": 'ITEMS = [\n    "a",\n    "b",\n    "ours",\n]\n'},
+            {"items.py": 'ITEMS = [\n    "a",\n    "b",\n    "theirs",\n]\n'},
+            {"items.py": 'ITEMS = [\n    "a",\n    "b",\n    "ours",\n    "theirs",\n]\n'},
+        )
+    )
+
+    assert clean(f)
 
 
 def test_a_new_reconciling_line_is_invented(tmp_path: Path) -> None:
-    repo = merged(
-        tmp_path,
-        {"m.py": "def f():\n    return 1\n"},
-        {"m.py": "def f():\n    return 2\n"},
-        {"m.py": "def f():\n    return 3\n"},
-        {"m.py": "def f():\n    return max(2, 3)\n"},
+    f = only(
+        merged(
+            tmp_path,
+            {"m.py": "def f():\n    return 1\n"},
+            {"m.py": "def f():\n    return 2\n"},
+            {"m.py": "def f():\n    return 3\n"},
+            {"m.py": "def f():\n    return max(2, 3)\n"},
+        )
     )
 
-    (f,) = resolve(repo).values()
     assert f.invented == ["    return max(2, 3)"]
-    assert f.dropped == ["this branch", "`main`"]
+    assert f.dropped == [Side.OURS, Side.THEIRS]
 
 
-def test_reindenting_a_line_does_not_invent_it(tmp_path: Path) -> None:
-    repo = merged(
-        tmp_path,
-        {"m.py": "x = 1\n"},
-        {"m.py": "x = 2\n"},
-        {"m.py": "if True:\n    x = 3\n"},
-        {"m.py": "if True:\n  x   = 3\nx = 2\n"},
+GUARDED = "def f(ok):\n    if ok:\n        delete_all()\n    return 1\n"
+
+
+def test_moving_a_line_out_of_an_if_is_invented(tmp_path: Path) -> None:
+    f = only(
+        merged(
+            tmp_path,
+            {"m.py": GUARDED},
+            {"m.py": GUARDED.replace("delete_all()", "delete_all(log=True)")},
+            {"m.py": GUARDED.replace("if ok:", "if ok and ready:")},
+            {
+                "m.py": "def f(ok):\n    if ok and ready:\n        pass\n    delete_all(log=True)\n"
+                "    return 1\n"
+            },
+        )
     )
 
-    (f,) = resolve(repo).values()
-    assert f.invented == []
+    assert f.invented == ["        pass", "    delete_all(log=True)"]
 
 
 def test_keeping_only_this_branchs_side_drops_mains(tmp_path: Path) -> None:
-    repo = merged(
-        tmp_path,
-        {"m.py": "def f():\n    return 1\n"},
-        {"m.py": "def f():\n    return 2\n"},
-        {"m.py": "def f():\n    return 3\n"},
-        {"m.py": "def f():\n    return 2\n"},
+    f = only(
+        merged(
+            tmp_path,
+            {"m.py": "def f():\n    return 1\n"},
+            {"m.py": "def f():\n    return 2\n"},
+            {"m.py": "def f():\n    return 3\n"},
+            {"m.py": "def f():\n    return 2\n"},
+        )
     )
 
-    (f,) = resolve(repo).values()
-    assert (f.invented, f.dropped) == ([], ["`main`"])
-    assert f.how == "kept this branch's version whole"
+    assert (f.whole, f.invented, f.dropped) == (Side.OURS, [], [Side.THEIRS])
 
 
 def test_bringing_back_what_main_deleted_drops_mains_side(tmp_path: Path) -> None:
-    repo = merged(
-        tmp_path,
-        {"m.py": "def keep():\n    pass\n\n\ndef old(x):\n    return x\n"},
-        {"m.py": "def keep():\n    pass\n\n\ndef old(x):\n    return x + 1\n"},
-        {"m.py": "def keep():\n    pass\n"},
-        {"m.py": "def keep():\n    pass\n\n\ndef old(x):\n    return x + 1\n"},
+    f = only(
+        merged(
+            tmp_path,
+            {"m.py": "def keep():\n    pass\n\n\ndef old(x):\n    return x\n"},
+            {"m.py": "def keep():\n    pass\n\n\ndef old(x):\n    return x + 1\n"},
+            {"m.py": "def keep():\n    pass\n"},
+            {"m.py": "def keep():\n    pass\n\n\ndef old(x):\n    return x + 1\n"},
+        )
     )
 
-    (f,) = resolve(repo).values()
-    assert f.dropped == ["`main`"]
+    assert f.dropped == [Side.THEIRS]
+
+
+FILLER = "".join(f"# line {i}\n" for i in range(10))
+
+
+def two(f: str, g: str) -> str:
+    return f"def f():\n    return {f}\n{FILLER}def g():\n    return {g}\n"
+
+
+def test_a_side_dropped_in_one_conflict_counts_though_it_survives_in_another(
+    tmp_path: Path,
+) -> None:
+    f = only(
+        merged(
+            tmp_path,
+            {"m.py": two("0", "0")},
+            {"m.py": two("'ours f'", "'ours g'")},
+            {"m.py": two("'theirs f'", "'theirs g'")},
+            {
+                "m.py": two("'theirs f'", "'ours g'").replace(
+                    "return 'ours g'", "return 'ours g'\n    return 'theirs g'"
+                )
+            },
+        )
+    )
+
+    assert (f.invented, f.dropped) == ([], [Side.OURS])
+
+
+def test_a_line_moved_from_another_conflict_is_invented_there(tmp_path: Path) -> None:
+    f = only(
+        merged(
+            tmp_path,
+            {"m.py": two("0", "0")},
+            {"m.py": two("'ours f'", "'ours g'")},
+            {"m.py": two("'theirs f'", "'theirs g'")},
+            {
+                "m.py": two("'theirs f'\n    return 'ours g'", "'theirs g'").replace(
+                    "return 'theirs f'", "return 'ours f'\n    return 'theirs f'"
+                )
+            },
+        )
+    )
+
+    assert f.invented == ["    return 'ours g'"]
+
+
+CI = "".join(f"step{i}\n" for i in range(10))
+CLEAN_CI: dict[str, Files] = {
+    "base": {".github/workflows/ci.yml": CI, "rules.txt": "rules\n"},
+    "ours": {".github/workflows/ci.yml": CI.replace("step0", "STEP0"), "rules.txt": "ours\n"},
+    "theirs": {".github/workflows/ci.yml": CI.replace("step9", "STEP9"), "rules.txt": "theirs\n"},
+}
 
 
 def test_a_file_git_merged_cleanly_is_not_written_by_the_resolution(tmp_path: Path) -> None:
-    ci = "".join(f"step{i}\n" for i in range(10))
+    repo = merged(tmp_path, **CLEAN_CI, resolution={"rules.txt": "ours\ntheirs\n"})
+
+    files = resolve(repo)
+    assert list(files) == ["rules.txt"]
+    assert clean(files["rules.txt"])
+
+
+def test_reverting_a_change_git_merged_cleanly_is_outside_the_conflicts(tmp_path: Path) -> None:
     repo = merged(
         tmp_path,
-        {".github/workflows/ci.yml": ci, "rules.txt": "rules\n"},
-        {".github/workflows/ci.yml": ci.replace("step0", "STEP0"), "rules.txt": "ours\n"},
-        {".github/workflows/ci.yml": ci.replace("step9", "STEP9"), "rules.txt": "theirs\n"},
-        {"rules.txt": "ours\ntheirs\n"},
+        **CLEAN_CI,
+        resolution={
+            "rules.txt": "ours\ntheirs\n",
+            ".github/workflows/ci.yml": CI.replace("step0", "STEP0"),
+        },
     )
 
-    assert list(resolve(repo)) == ["rules.txt"]
+    files = resolve(repo)
+    assert files[".github/workflows/ci.yml"].outside
+    assert files[".github/workflows/ci.yml"].whole == Side.OURS
+
+
+def test_deleting_a_file_main_added_is_outside_the_conflicts(tmp_path: Path) -> None:
+    repo = merged(
+        tmp_path,
+        {"rules.txt": "rules\n"},
+        {"rules.txt": "ours\n"},
+        {"rules.txt": "theirs\n", "new.py": "x = 1\n"},
+        {"rules.txt": "ours\ntheirs\n", "new.py": None},
+    )
+
+    new = resolve(repo)["new.py"]
+    assert (new.deleted, new.outside) == (True, True)
+
+
+def test_changing_a_line_next_to_a_conflict_is_outside_it(tmp_path: Path) -> None:
+    f = only(
+        merged(
+            tmp_path,
+            {"m.py": f"x = 1\n{FILLER}"},
+            {"m.py": f"x = 2\n{FILLER}"},
+            {"m.py": f"x = 3\n{FILLER}"},
+            {"m.py": "x = 2\nx = 3\n" + FILLER.replace("# line 9", "# line nine")},
+        )
+    )
+
+    assert f.outside
+
+
+def test_a_modify_delete_conflict_is_not_text(tmp_path: Path) -> None:
+    f = only(
+        merged(
+            tmp_path,
+            {"m.py": "x = 1\n"},
+            {"m.py": "x = 2\n"},
+            {"m.py": None},
+            {"m.py": "x = 2\n"},
+        )
+    )
+
+    assert (f.conflicted, f.not_text) == (True, True)
+
+
+def test_a_binary_conflict_is_not_text(tmp_path: Path) -> None:
+    f = only(
+        merged(
+            tmp_path,
+            {"logo.bin": b"\x00base\x00"},
+            {"logo.bin": b"\x00ours\x00"},
+            {"logo.bin": b"\x00theirs\x00"},
+            {"logo.bin": b"\x00both\x00"},
+        )
+    )
+
+    assert (f.conflicted, f.not_text) == (True, True)
+
+
+def run_main(repo: Path, judged: str | None = "door=two-way\n") -> list[str]:
+    scratch = repo / ".git"
+    (scratch / "labels").write_text("")
+    args = ["--merge", "HEAD", "--base-name", "main", "--labels-file", str(scratch / "labels")]
+    args += ["--account", str(scratch / "account.md")]
+    if judged is not None:
+        (scratch / "judged").write_text(judged)
+        args += ["--judged", str(scratch / "judged")]
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), *args],
+        cwd=repo,
+        env=own_repo_env(),
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+
+
+SIMPLE: dict[str, Files] = {
+    "base": {"m.py": "x = 1\n"},
+    "ours": {"m.py": "x = 2\n"},
+    "theirs": {"m.py": "x = 3\n"},
+}
+
+
+def test_the_command_prints_fixed_tokens_and_writes_the_account(tmp_path: Path) -> None:
+    repo = merged(tmp_path, **SIMPLE, resolution={"m.py": "x = 2\nx = 3\n"})
+
+    assert run_main(repo) == ["paths=ok", "secret=no", "protected=no", "one_way=no"]
+    assert run_main(repo, judged=None)[-1] == "one_way=yes"
+    assert (
+        (repo / ".git" / "account.md")
+        .read_text()
+        .startswith("- `m.py` (conflict): kept changes from both sides.\n")
+    )
+
+
+def test_a_file_name_with_a_newline_stops_before_any_other_output(tmp_path: Path) -> None:
+    repo = merged(
+        tmp_path,
+        **SIMPLE,
+        resolution={"m.py": "x = 2\nx = 3\n", "evil\nresult=0000": "x\n"},
+    )
+
+    assert run_main(repo) == ["paths=unsafe"]
 
 
 def test_writing_under_github_during_the_resolution_is_protected(tmp_path: Path) -> None:
@@ -219,39 +416,25 @@ def test_writing_under_github_during_the_resolution_is_protected(tmp_path: Path)
         {"rules.txt": "ours\ntheirs\n", ".github/x.yml": "a: 1\nb: 2\n"},
     )
 
-    out = run_main(repo, judged="door=two-way\n")
-    assert out[0] == "protected=.github/x.yml"
+    assert "protected=yes" in run_main(repo)
 
 
-def test_an_edit_outside_the_conflicts_counts_too(tmp_path: Path) -> None:
-    repo = merged(
-        tmp_path,
-        {"m.py": "x = 1\n", "caller.py": "f(1)\n"},
-        {"m.py": "x = 2\n"},
-        {"m.py": "x = 3\n"},
-        {"m.py": "x = 2\nx = 3\n", "caller.py": "f(1, 2)\n"},
-    )
+def test_a_secret_in_the_resolution_is_caught(tmp_path: Path) -> None:
+    token = "ghp_" + "x" * 30
+    repo = merged(tmp_path, **SIMPLE, resolution={"m.py": f"x = 2\nx = 3\nt = '{token}'\n"})
 
-    files = resolve(repo)
-    assert (files["caller.py"].conflicted, files["caller.py"].invented) == (False, ["f(1, 2)"])
+    assert "secret=yes" in run_main(repo)
 
 
-def resolution(**kwargs: object) -> Any:
-    fields: dict[str, object] = {
-        "path": "m.py",
-        "conflicted": True,
-        "how": "kept changes from both sides",
-        "invented": [],
-        "dropped": [],
-    }
+def resolution(**kwargs: Any) -> Any:
+    fields: dict[str, Any] = {"path": "m.py", "conflicted": True}
+    fields["kept"] = frozenset({Side.OURS, Side.THEIRS})
     return merge_resolution.FileResolution(**{**fields, **kwargs})
 
 
 def test_a_clean_resolution_on_a_two_way_pr_stays_two_way() -> None:
-    verdict = merge_resolution.door(
-        "no changed file matches\ndoor=two-way\n", set(), [resolution()]
-    )
-    text = merge_resolution.account([resolution()], verdict)
+    verdict = merge_resolution.door("door=two-way\n", set(), [resolution()])
+    text = merge_resolution.account([resolution()], verdict, "main")
 
     assert not verdict.one_way
     assert "Door: two-way" in text
@@ -275,13 +458,20 @@ def test_a_clean_resolution_on_a_two_way_pr_stays_two_way() -> None:
             "door=two-way\n",
             set(),
             [resolution(invented=["return max(2, 3)"])],
-            "Became one-way during conflict resolution: the merge wrote lines neither side had, "
-            "in `m.py`",
+            "Became one-way during conflict resolution: the merge wrote lines neither side "
+            "wrote there, in `m.py`",
         ),
         (
             "door=two-way\n",
+            set(),
+            [resolution(conflicted=False, outside=True)],
+            "the merge changed what git had merged on its own, in `m.py`",
+        ),
+        ("door=two-way\n", set(), [resolution(not_text=True)], "can't show as text"),
+        (
+            "door=two-way\n",
             {"door:one-way"},
-            [resolution(dropped=["`main`"])],
+            [resolution(dropped=[Side.THEIRS])],
             "It was already (`door:one-way`), and the merge dropped one side of a conflict "
             "entirely, in `m.py`.",
         ),
@@ -291,55 +481,21 @@ def test_the_door_turns_one_way_and_says_why(
     judged: str | None, labels: set[str], files: list[Any], reason: str
 ) -> None:
     verdict = merge_resolution.door(judged, labels, files)
-    text = merge_resolution.account(files, verdict)
+    text = merge_resolution.account(files, verdict, "main")
 
     assert verdict.one_way
     assert reason in text
-    assert "waits for Brandon's `one-way-ok`" in text
+    assert "Auto-merge is off: Brandon merges this himself." in text
 
 
-def test_the_account_quotes_invented_lines_without_backticks_or_secrets() -> None:
+def test_the_account_names_sides_and_quotes_lines_without_backticks_or_secrets() -> None:
     lines = ["a = `b`", "token = 'ghp_" + "x" * 30 + "'", "c", "d"]
-    line = merge_resolution.file_line(resolution(invented=lines, dropped=["`main`", "`main`"]))
+    line = merge_resolution.file_line(
+        resolution(invented=lines, dropped=[Side.THEIRS, Side.THEIRS, Side.OURS]), "main"
+    )
 
     assert line == (
-        "- `m.py` (conflict): kept changes from both sides, and wrote 4 lines neither side had: "
-        "`a = 'b'`, `token = '[redacted]'`, `c` and 1 more, and dropped `main`'s side of "
-        "2 conflicts entirely."
-    )
-
-
-def run_main(repo: Path, judged: str | None) -> list[str]:
-    scratch = repo / ".git"
-    (scratch / "labels").write_text("")
-    args = ["--merge", "HEAD", "--base-name", "main", "--labels-file", str(scratch / "labels")]
-    args += ["--account", str(scratch / "account.md")]
-    if judged is not None:
-        (scratch / "judged").write_text(judged)
-        args += ["--judged", str(scratch / "judged")]
-    return subprocess.run(
-        [sys.executable, str(SCRIPT), *args],
-        cwd=repo,
-        env=own_repo_env(),
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.splitlines()
-
-
-def test_the_command_prints_outputs_and_writes_the_account(tmp_path: Path) -> None:
-    repo = merged(
-        tmp_path / "r",
-        {"m.py": "x = 1\n"},
-        {"m.py": "x = 2\n"},
-        {"m.py": "x = 3\n"},
-        {"m.py": "x = 2\nx = 3\n"},
-    )
-
-    assert run_main(repo, judged="door=two-way\n") == ["protected=", "one_way=false"]
-    assert run_main(repo, judged=None) == ["protected=", "one_way=true"]
-    assert (
-        (repo / ".git" / "account.md")
-        .read_text()
-        .startswith("- `m.py` (conflict): kept changes from both sides.\n")
+        "- `m.py` (conflict): kept changes from both sides, and wrote 4 lines neither side wrote "
+        "there: `a = 'b'`, `token = '[redacted]'`, `c` and 1 more, and dropped this branch's "
+        "side of a conflict entirely, and dropped `main`'s side of 2 conflicts entirely."
     )

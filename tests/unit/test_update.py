@@ -6,6 +6,7 @@ import os
 import shutil
 import signal
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Unpack
 
@@ -37,6 +38,7 @@ from stable_updates import (
     updating,
 )
 
+from computer_history.cli import formatting as cli_formatting
 from computer_history.cli import ingest as cli_ingest
 from computer_history.host import CheckOutcome
 from computer_history.sources import runner
@@ -60,6 +62,7 @@ SPOOL_FILE = "20261120T120000.000000Z.jsonl"
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "spool" / "records.jsonl"
 CAPTURE = next(line for line in FIXTURE.read_text().splitlines() if '"kind":"capture"' in line)
 CAPTURE_ID = json.loads(CAPTURE)["id"]
+BEFORE_THE_FIX = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
@@ -388,6 +391,30 @@ def test_rollback_swaps_current_and_previous_without_the_network(
     assert log_lines(layout)[-1]["action"] == "rolled back"
     _, out, _ = run(stable_code(layout), *STATUS, host=host)
     assert section(out, INSTALL)[-1].startswith(f"  last update   rolled back {new} -> {old}, ")
+
+
+def test_a_version_rolled_back_to_still_updates_to_the_next_fix(
+    run: RunCli, layout: Layout
+) -> None:
+    with pytest.MonkeyPatch.context() as earlier:
+        earlier.setattr(cli_formatting, "utc_now", lambda: BEFORE_THE_FIX)
+        bad = updating(layout, completes_a_cycle(health(layout)))
+        assert run(stable_code(layout), "update", host=bad)[0] == 0
+        rollback = FakeHost(offline=True, loaded=[BACKEND.label])
+        assert run(stable_code(layout), "rollback", host=rollback)[0] == 0
+    fix = FakeHost(
+        checks={NEWEST: gate_runs(), NEWER: gate_runs(), OLDER: gate_runs()},
+        loaded=[BACKEND.label],
+        backend_starts=[completes_a_cycle(health(layout))],
+    )
+
+    code, _, err = run(stable_code(layout), "update", host=fix)
+
+    assert code == 0, err
+    old, newest = version_name(OLDER), version_name(NEWEST)
+    assert layout.current.resolve() == layout.versions / newest
+    assert layout.previous.resolve() == layout.versions / old
+    assert [entry["action"] for entry in log_lines(layout)] == ["updated", "rolled back", "updated"]
 
 
 def test_rollback_with_no_record_of_the_agent_says_its_build_is_unknown(

@@ -134,16 +134,19 @@ per keep-after limit while its text is read. All on Brandon's Mac.
 - [ ] Spend cap: $20 a calendar month plus $2 a day, from the cost OpenRouter
       reports per call; a capped run stops cleanly, notifies once, and
       `status` shows spend today and this month.
-- [ ] Projects: new names create `proposed` rows; archived names resolve via
-      merge forwarding.
+- [ ] Projects: new names create `proposed` rows, at most 3 a run; names
+      resolve on the match key; a merged row forwards to its survivor; an
+      archived row gets the label and stays archived.
 - [ ] Work types: selected from active list only; unknown value rejected →
       NULL; confidence < threshold → NULL project.
-- [ ] Block assembly: merge same-label windows, split at >5-min AFK gaps.
+- [x] Block assembly: merge same-label windows, split at any unlabelled
+      window; uncorrected blocks rebuilt from stored window labels
+      (`docs/adr/0001`).
 - [ ] Corrected-block guard in every write statement (race test: correct a
       block mid-run, verify it survives).
 - [ ] Hourly scheduler + 14-day horizon; `classification_runs` recorded;
       `classify-backfill` command for older data.
-- [ ] Secrets scrubbed in the signals projection (a typed marker; raw keeps
+- [x] Secrets scrubbed in the signals projection (a typed marker; raw keeps
       the original), and a test that only signals ever leave the Mac.
 - [ ] Work types from the CLI: `work-types add` / `list`, a
       `work-types suggest` that proposes types from real activity and stores
@@ -151,8 +154,10 @@ per keep-after limit while its text is read. All on Brandon's Mac.
 - [ ] Results visible without SQL: a `timeline` command and a classification
       section in `status`.
 - [x] POC (`history.py` / `history_mcp.py` and its tests) deleted on
-      2026-12-01; its `poc` CI job stays as a placeholder
-      (`docs/agents/checks.md`).
+      2026-12-01.
+- [ ] Its `poc` CI job removed too; until then it stays as a placeholder
+      ([#244](https://github.com/thewisepup/computer-history/issues/244),
+      `docs/agents/checks.md`).
 - [ ] A day of multi-source activity → labelled blocks within an hour;
       re-running the same range changes nothing.
 - [ ] Verification: a `verify-classification` skill whose feature map has

@@ -394,9 +394,9 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.find.outputs.pr != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Runs no AI and none of the pull request's code: its scripts come from the default branch.
+    # Runs no AI and none of the pull request's code.
     permissions:
-      contents: read
+      contents: write # turn auto-merge off on a one-way pull request
       pull-requests: write
       issues: write
       actions: write # delete the artifacts once done
@@ -425,7 +425,6 @@ jobs:
           name: check-opus
           path: ${{ runner.temp }}/check-opus
 
-      # No secret here: the default branch's scripts judge the result.
       - name: Check the result
         id: check
         env:
@@ -473,9 +472,7 @@ jobs:
           cc="$RUNNER_TEMP/resolution.patch"
           git diff-tree --cc --no-commit-id -p "$result" > "$cc"
           if grep -qE '^\+\+(<<<<<<<|>>>>>>>)( |$)' "$cc"; then finish needs-you unresolved; fi
-          if grep -qE 'sk-ant-|gh[opsu]_[A-Za-z0-9]{20}|github_pat_' "$cc"; then finish needs-you secret; fi
 
-          # Rules from the base, scripts from the default branch: never the pull request's.
           t="$RUNNER_TEMP/judge"
           mkdir -p "$t"
           git show "origin/$DEFAULT_BRANCH:scripts/merge-resolution" > "$t/merge-resolution" || finish needs-you judge
@@ -487,21 +484,22 @@ jobs:
           fi
           python3 -I "$t/merge-resolution" --merge "$result" --base-name "$BASE_BRANCH" "${judged[@]}" \
             --labels-file "$t/labels" --account "$t/account.md" > "$t/out" || finish needs-you judge
-          cat "$t/out" "$t/account.md"
-          protected=$(sed -n 's/^protected=//p' "$t/out")
-          if [ -n "$protected" ]; then
-            echo "protected=$protected" >> "$GITHUB_OUTPUT"
-            finish needs-you protected
-          fi
+          cat "$t/out"
+          grep -qx 'paths=ok' "$t/out" || finish needs-you unsafe
+          grep -qx 'secret=no' "$t/out" || finish needs-you secret
+          grep -qx 'protected=no' "$t/out" || finish needs-you protected
+          one_way=yes
+          if grep -qx 'one_way=no' "$t/out"; then one_way=no; fi
+          cat "$t/account.md"
           {
-            echo "one_way=$(sed -n 's/^one_way=//p' "$t/out")"
-            echo "account=$t/account.md"
+            echo "one_way=$one_way"
             echo "result=$result"
+            echo "ready=yes"
           } >> "$GITHUB_OUTPUT"
 
       - name: Label and push
         id: push
-        if: ${{ !cancelled() && steps.check.outputs.result != '' }}
+        if: ${{ !cancelled() && steps.check.outputs.ready == 'yes' }}
         env:
           SECRET: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           GH_TOKEN: ${{ github.token }}
@@ -518,19 +516,17 @@ jobs:
             finish needs-you secret
           fi
 
-          # Before the push, so the door check sees them when CI starts. Labels only go up.
-          if [ "$ONE_WAY" != false ]; then
-            gh label create door:one-way --repo "$REPO" --color B60205 \
-              --description "Hard to reverse: waits for Brandon's one-way-ok" 2>/dev/null || true
+          if [ "$ONE_WAY" != no ]; then
+            gh label create door:one-way --repo "$REPO" --color B60205 --force \
+              --description "Hard to reverse: never auto-merged, Brandon merges it" 2>/dev/null || true
             gh api -X POST "repos/$REPO/issues/$PR/labels" -f 'labels[]=door:one-way' > /dev/null || finish needs-you labels
             labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name') || finish needs-you labels
-            if grep -qx one-way-ok <<<"$labels"; then
-              gh api -X DELETE "repos/$REPO/issues/$PR/labels/one-way-ok" > /dev/null || finish needs-you labels
-              echo "removed=true" >> "$GITHUB_OUTPUT"
-              labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name') || finish needs-you labels
-            fi
             grep -qx door:one-way <<<"$labels" || finish needs-you labels
-            ! grep -qx one-way-ok <<<"$labels" || finish needs-you labels
+            armed() { gh pr view "$PR" --repo "$REPO" --json autoMergeRequest --jq '.autoMergeRequest != null'; }
+            if [ "$(armed)" = true ]; then
+              gh pr merge "$PR" --repo "$REPO" --disable-auto || true
+            fi
+            [ "$(armed)" = false ] || finish needs-you auto-merge
           fi
 
           # The Claude app's token, as the Claude action gets it (src/github/token.ts).
@@ -561,9 +557,6 @@ jobs:
           WHY: ${{ steps.push.outputs.why || steps.check.outputs.why }}
           FILES: ${{ steps.check.outputs.files }}
           MODEL: ${{ steps.check.outputs.model }}
-          ACCOUNT: ${{ steps.check.outputs.account }}
-          PROTECTED: ${{ steps.check.outputs.protected }}
-          REMOVED: ${{ steps.push.outputs.removed }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           files=${FILES// /\`, \`}
@@ -584,11 +577,7 @@ jobs:
             {
               echo "Merged \`$BASE_BRANCH\` into this branch and resolved conflicts in \`$files\` ($MODEL). Ruff and \`tests/unit\` passed in the fixer's run before the push; CI is checking the rest."
               echo
-              cat "$ACCOUNT"
-              if [ "$REMOVED" = true ]; then
-                echo
-                echo "Removed \`one-way-ok\`: it approved the code before this merge, so this needs your read again."
-              fi
+              cat "$RUNNER_TEMP/judge/account.md"
               echo
               echo "[Workflow run]($RUN_URL)."
             } > "$RUNNER_TEMP/comment.md"
@@ -602,13 +591,15 @@ jobs:
             unresolved) why="the fixer left conflicts unresolved in \`$files\`." ;;
             checks-*) why="the conflicts in \`$files\` were resolved, but \`$check\` failed afterwards. Its last lines:" ;;
             secret) why="the resolution of \`$files\` looked like it held a secret, so it was dropped." ;;
-            protected) why="resolving \`$files\` meant writing new content under \`.github/\`, \`.githooks/\` or \`.claude/\` (\`${PROTECTED// /\`, \`}\`), which the fixer never writes." ;;
+            protected) why="resolving \`$files\` meant writing new content under \`.github/\`, \`.githooks/\` or \`.claude/\`, which the fixer never writes." ;;
+            unsafe) why="a file name in the resolution holds a control character, so the fixer didn't push." ;;
             moved) why="the branch or \`$BASE_BRANCH\` moved while the fixer ran." ;;
             shape) why="the fixer's result wasn't a merge of this branch and \`$BASE_BRANCH\`." ;;
             crashed) why="a step of the fixer's checks failed unexpectedly while handling \`$files\`." ;;
             token) why="the fixer couldn't get the Claude app's token to push." ;;
             judge) why="the fixer couldn't check its resolution with \`$DEFAULT_BRANCH\`'s \`scripts/merge-resolution\`, so it didn't push." ;;
             labels) why="the fixer couldn't set the door labels, so it didn't push." ;;
+            auto-merge) why="the fixer couldn't turn auto-merge off on this one-way pull request, so it didn't push." ;;
             rejected) why="the push was rejected, most likely because someone pushed to the branch meanwhile." ;;
             *) why="the conflict fixer stopped without resolving \`$files\`." ;;
           esac

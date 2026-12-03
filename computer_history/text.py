@@ -1,23 +1,34 @@
 from __future__ import annotations
 
+import re
 from urllib.parse import urlsplit
 
 MAX_TEXT_LENGTH = 2000
+MAX_SIGNAL_TEXT_LENGTH = 10_000
 MAX_URL_LENGTH = 4096
+INVISIBLE_CHARACTERS = (
+    "\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff\U000e0000-\U000e007f"
+)
 
 _URL_CONTROL_CHARS = dict.fromkeys([*range(0x20), 0x7F])
+_INVISIBLE = re.compile(f"[\x07\x1b{INVISIBLE_CHARACTERS}]")
 
 
-def clean_text(value: object, limit: int = MAX_TEXT_LENGTH) -> str | None:
+def clean_text(value: object, limit: int | None = MAX_TEXT_LENGTH) -> str | None:
     if not isinstance(value, str):
         return None
-    return " ".join(_scrub(value).split())[:limit] or None
+    return " ".join(_replace_lone_surrogates(value).split())[:limit] or None
 
 
 def clean_url(value: str | None) -> str | None:
     if value is None:
         return None
-    return _sanitize_url(value)[:MAX_URL_LENGTH] or None
+    return _sanitize_url(value) or None
+
+
+def strip_invisible(value: str) -> str:
+    """The text without zero-width, bidi-control, Unicode tag, ESC and BEL characters."""
+    return _INVISIBLE.sub("", value)
 
 
 def extract_domain(url: str | None) -> str | None:
@@ -38,9 +49,8 @@ def extract_domain(url: str | None) -> str | None:
 
 
 def _sanitize_url(value: str) -> str:
-    return _scrub(value).translate(_URL_CONTROL_CHARS).strip(" ")
+    return _replace_lone_surrogates(value).translate(_URL_CONTROL_CHARS).strip(" ")
 
 
-def _scrub(value: str) -> str:
-    # Replace lone surrogates, which SQLite cannot store.
+def _replace_lone_surrogates(value: str) -> str:
     return value.encode("utf-8", "replace").decode("utf-8")

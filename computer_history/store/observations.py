@@ -10,7 +10,12 @@ from typing import NamedTuple
 
 from computer_history.store.db import transaction
 from computer_history.store.progress import ProgressUpdate, write_with_batch
-from computer_history.store.signals import Projector, SignalRow, write_signals
+from computer_history.store.signals import (
+    Projector,
+    SignalRow,
+    stamp_projection_if_no_signals,
+    write_signals,
+)
 from computer_history.store.timefmt import to_utc, utc_iso
 
 
@@ -51,9 +56,10 @@ def insert_observations(
     project: Projector,
     progress: ProgressUpdate | None = None,
     now: datetime | None = None,
+    projection: int | None = None,
 ) -> InsertResult:
     """Atomically write a batch of observations, their signals and optionally the source's
-    progress.
+    progress, recording the projection version when no older signal is stored.
     """
     if conn.in_transaction:
         raise RuntimeError(
@@ -79,10 +85,25 @@ def insert_observations(
             signal = project(source, payload)
             if signal is not None:
                 signals.append((observation_id, source, started, ended, signal))
+        if projection is not None and signals:
+            stamp_projection_if_no_signals(conn, projection)
         write_signals(conn, signals)
         conn.executemany(_RECORD_LONGEST, longest.items())
         moved = progress is not None and write_with_batch(conn, progress, advanced_at=ingested_at)
     return InsertResult(inserted=inserted, skipped=len(rows) - inserted, progress_moved=moved)
+
+
+def first_observation_at(conn: sqlite3.Connection, sources: Iterable[str]) -> datetime | None:
+    """When the earliest stored observation of any of the sources starts."""
+    starts = [
+        row[0]
+        for source in sources
+        for row in conn.execute(
+            "SELECT MIN(started_at) FROM observations WHERE source = ?", (source,)
+        )
+        if row[0] is not None
+    ]
+    return to_utc(min(starts)) if starts else None
 
 
 def _whole_seconds(started: str, ended: str) -> int:

@@ -1,7 +1,8 @@
 """The host adapter: the one seam to macOS and the network.
 
     contract.py   Host (the Protocol), its answers (CheckRun, GitState, JobState),
-                  HostError
+                  HostError, check_keychain_names (a Keychain name the security
+                  line can carry),
                   JobBusy (launchd not done with a job yet) and
                   AgentNotUnregistered (the agent at the fixed path left as it
                   was), the command
@@ -14,7 +15,9 @@
                   toolchain check, build from a fresh export and install over its
                   fixed path through the newest app's install-app.sh, pgrep and
                   open for ActivityWatch, osascript for notifications under the
-                  one title, off when $COMPUTER_HISTORY_NOTIFY is 0
+                  one title, off when $COMPUTER_HISTORY_NOTIFY is 0, security for
+                  generic passwords in the login Keychain (written through its
+                  stdin, never its arguments)
 
 Commands build a LiveHost and pass it down; tests pass a fake that records calls.
 """
@@ -31,6 +34,7 @@ from computer_history.host.contract import (
     HostError,
     JobBusy,
     JobState,
+    check_keychain_names,
 )
 from computer_history.host.live import GIT_LOCATION_VARS, NOTIFY_ENV_VAR, LiveHost
 
@@ -49,4 +53,5 @@ __all__ = [
     "JobBusy",
     "JobState",
     "LiveHost",
+    "check_keychain_names",
 ]

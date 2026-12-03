@@ -23,7 +23,6 @@ from computer_history.sources import (
     reproject_signals,
 )
 from computer_history.sources.capture_spool import (
-    MAX_RECOGNIZED_TEXT_LENGTH,
     SCREENSHOT_KIND,
     SCREENSHOT_SOURCE,
     UNREADABLE_FOLDER,
@@ -33,6 +32,7 @@ from computer_history.sources.capture_spool import (
 )
 from computer_history.sources.capture_spool import adapter as spool_adapter
 from computer_history.store import connect, get_progress, utc_iso
+from computer_history.text import MAX_SIGNAL_TEXT_LENGTH
 
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "spool" / "records.jsonl"
 FIXTURE_LINES = FIXTURE.read_text(encoding="utf-8").splitlines()
@@ -198,7 +198,7 @@ def test_recognized_text_in_the_signal_stops_at_the_recognized_text_cap(
 
     assert stored(conn, SCREENSHOT_SOURCE)[0][3] == line
     text = screenshot_signals(conn)[0][8]
-    assert len(text) == MAX_RECOGNIZED_TEXT_LENGTH and text.startswith("word word")
+    assert len(text) == MAX_SIGNAL_TEXT_LENGTH and text.startswith("word word")
 
 
 def test_rebuild_reproduces_the_screenshot_signals(

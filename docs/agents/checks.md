@@ -5,7 +5,7 @@ earliest stage it fits; move it later when it outgrows that stage.
 
 | Stage | Runs | Budget | Holds |
 |---|---|---|---|
-| Pre-commit hook (`.githooks/pre-commit`) | on every commit, on your machine | seconds; nothing enforces it. A slow unit test is made faster; a test that builds a dataset goes in `tests/data/` | gitleaks on the staged changes, ruff check and format, `pytest -n auto tests/unit` (four workers off CI, capped in `tests/conftest.py`), pyright. It refuses to run while `core.hooksPath` is absolute. Beside it, `.githooks/commit-msg` refuses a ticket or milestone prefix on the subject, and `.githooks/pre-push` refuses to push a branch that lacks `origin/main` as last fetched (it never fetches; a clone without `origin/main` pushes with a warning) |
+| Pre-commit hook (`.githooks/pre-commit`) | on every commit, on your machine | seconds; nothing enforces it. A slow unit test is made faster; a test that builds a dataset goes in `tests/data/` | gitleaks on the staged changes, ruff check and format, `pytest -n auto tests/unit` (four workers off CI, capped in `tests/conftest.py`), pyright. It refuses to run while `core.hooksPath` is absolute. Beside it, `.githooks/commit-msg` refuses a ticket or milestone prefix on the subject, and `.githooks/pre-push` refuses to push a branch behind `origin/main` |
 | Pull request CI (`.github/workflows/ci.yml`) | on every pull request and push to `main` | about 20 min per job | `lint`: ruff check and ruff format --check. `unit`: `pytest -n auto tests/unit`, with its temporary files on tmpfs (`/dev/shm`). `data`: `pytest -n auto --dist worksteal tests/data`, one pytest-xdist worker per core. `poc`: a placeholder that only reports success, since the POC is deleted (see below the table). `secrets`: gitleaks on the history. `typecheck`: pyright (`computer_history` strict, `tests` standard). `changes`: decides which of the others a pull request's diff reaches (see below). `macos-capture-agent-tests`: the Swift tests and a release build of the app bundle, signed ad hoc. `macos-capture-agent-e2e`: the end-to-end check through the real agent |
 
 `main` requires `lint`, `unit`, `data`, `secrets`, `macos-capture-agent-tests` and `macos-capture-agent-e2e` to pass before a merge.
@@ -46,23 +46,29 @@ certificate, so it stays a step you run by hand.
 ## The merge door
 
 `.github/workflows/door.yml` runs one job, `door`, on every pull request
-event that can change its answer: opened, pushed to, reopened, edited, and a
-label added or removed. What it holds and why is in
-`docs/agents/merge-risk.md`; this is how it runs:
+event that can change its answer: opened, pushed to, reopened, edited, a
+label added or removed, and auto-merge turned on. What it does to a one-way
+pull request and why is in `docs/agents/merge-risk.md`; this is how it runs:
 
 - It triggers on `pull_request_target`, so GitHub runs `main`'s copy of the
   workflow, never the pull request's. It checks out `main` and fetches the
   pull request's head as data only: no code from the pull request runs.
-- It runs `main`'s `scripts/merge-risk`: `judge`, then `record` or
-  `approved` for the `one-way-ok` fingerprint, then `gate`, whose exit code
-  is the check's result.
-- It adds labels, removes only `one-way-ok`, and comments, through a token
-  that reads the repository and writes pull requests, nothing more.
+- It runs `main`'s `scripts/merge-risk`: `judge` for the log (the floor,
+  `docs/agents/merge-risk.md`), then `notice`, which prints the comment
+  for a one-way pull request, listing what its decision box is missing,
+  and nothing for a two-way one. When it prints one, the next steps label, run
+  `gh pr merge --disable-auto` and check auto-merge is off, then post or
+  edit the comment marked `<!-- door-notice -->`. Any failed step fails the
+  check.
+- Its token writes pull requests (labels, comments) and contents, which
+  turning auto-merge off needs; the checkout keeps no credentials.
 - Runs for one pull request queue rather than cancel each other, in two
-  groups: the run that records `one-way-ok` and every other run, so a later
-  event can't drop a waiting record run. It runs in its own workflow, so a label or a description edit doesn't rerun or cancel
-  CI, and a label the job adds itself starts no new run, since GitHub doesn't
-  run workflows for its own token's events.
+  groups: auto-merge turned on, and every other event, so turning auto-merge
+  off never waits behind another run. Only the second group posts the
+  comment, so two runs never post it twice. It runs in its own workflow, so a label
+  or a description edit doesn't rerun or cancel CI, and a label the job adds
+  itself starts no new run, since GitHub doesn't run workflows for its own
+  token's events.
 - A change to `door.yml` or the script takes effect only once it is on
   `main`.
 
@@ -70,24 +76,34 @@ label added or removed. What it holds and why is in
 
 `.github/workflows/pr-body.yml` runs one job, `pr-body`, on every pull
 request event that can change its answer: opened, pushed to, reopened,
-edited, and a label added or removed. It reads the description and labels
-from the API into files, never into the shell, lists the changed paths with
-`scripts/pr-files`, and runs `scripts/check-pr-body`, which fails, one line
-per problem, when:
+edited, and a label added or removed. It runs `scripts/check-pr-body` on the
+description, the labels and the paths from `scripts/pr-files`; the script's
+docstring and its messages are the rules. A workflow or hook change that
+leaves this doc true takes the `checks-doc-unchanged` label. It runs in its
+own workflow, like `door`, so a description edit doesn't rerun or cancel CI,
+and its token only reads.
 
-- a section of the shape in `docs/agents/pull-requests.md` is missing, or
-  the Why section lacks a Door and Blast line with one value picked for each;
-- one of the top five sections names a milestone or ticket (`M4`,
-  `ticket 3`) outside code and collapsed evidence;
-- a changed file matches `formal/handoff-paths.txt` and Call-outs has no
-  `[Gap]` naming the spool handoff or TLA+;
-- a file under `.github/workflows/` or `.githooks/` changed without this doc
-  (H5), unless the pull request carries the `checks-doc-unchanged` label.
+## The auto-merge digest
 
-When the paths can't be listed, it checks the description alone. It runs
-its own workflow, like `door`, so a description edit doesn't rerun or cancel
-CI. Its token only reads. `scripts/check-pr-body --paths-file <file>
---labels-file <file> < body.md` runs it locally.
+`.github/workflows/digest.yml` runs one job, `digest`, once a day, with no
+AI. It checks out `scripts/merge-risk` and `scripts/waiting-on-you` from the
+default branch and runs no pull request's code. Its token reads the
+repository and pull requests and writes issues.
+
+- It finds the issue titled "Auto-merge digest" in any state, creating it
+  the first time, and reopens it when it comments.
+- It comments every pull request merged since the window the last digest
+  covered, up to 15 minutes ago so search has indexed it, that lacked
+  `door:one-way` when it merged, the ones that auto-merged:
+  `#n title — <its two-way line>`. A day with nothing to list comments
+  nothing; the next digest covers it.
+- It rewrites the issue body's "Waiting on you" list of open `door:one-way`
+  pull requests, and mentions Brandon for new `hold` calls and long waits,
+  with [`scripts/waiting-on-you`](../../scripts/waiting-on-you): its
+  docstring and tests hold the rules. When the list's markers in the body
+  are broken, the step fails rather than guess.
+- Pull request text reaches it only through files, never the shell or a
+  step output.
 
 ## Merge conflicts
 
@@ -109,50 +125,33 @@ secret, and only `land` pushes:
   the first attempt's report or failing check as notes.
 - `land` runs no AI and none of the pull request's code. On a fresh runner
   it checks the bundle again: a merge of the branch's current tip and the
-  base, no conflict markers and no secrets. Then it judges the result with
-  the default branch's `scripts/merge-resolution` and `scripts/merge-risk`
-  (the rules come from the base branch), in a step that holds no secret.
-  Either one failing stops it before the push.
-- If the door is one-way, `land` adds `door:one-way` and removes
-  `one-way-ok` before the push, so nothing can merge in the gap and an
-  approval never covers a merge Claude wrote. Labels only go up. It leaves
-  auto-merge as it was and pushes with the Claude GitHub App's token (a plain
-  push, never forced, so CI starts, and the door check runs again).
+  base, with no conflict markers. Then, in a step that holds no secret, it
+  runs the default branch's [`scripts/merge-resolution`](../../scripts/merge-resolution)
+  and `scripts/merge-risk judge` (rules from the base branch) on the merge.
+  Only fixed tokens from them reach the step's outputs, never a path.
+- It stops before the push on a path with a control character, a secret, a
+  file the resolution wrote under `.github/`, `.githooks/` or `.claude/`, or
+  a script that fails.
+- If the door is one-way, it adds `door:one-way` and turns auto-merge off
+  before the push, and checks both took; turning it off is why its token
+  also writes contents. It pushes with the Claude GitHub App's token: a plain push, never
+  forced, so CI and the door check run again.
 
-`scripts/merge-resolution` compares the merge with git's own automatic merge
-of the same two parents, so the files it looks at are only the ones the
-resolution wrote; a file git merged cleanly never counts. The door is one-way
-after the merge when any of these hold:
+`scripts/merge-resolution` holds the rules for when a resolution turns the
+door one-way: anything changed outside the conflicts, a conflict git can't
+show as text, a line in a conflict that neither side wrote there, or a
+conflict side dropped whole. Its tests build each case as a real conflict.
 
-- the pull request already has `door:one-way`;
-- `merge-risk` matches a one-way path on the merged diff, or can't judge it;
-- the resolution invented a line: one that no version of its file on either
-  side has, spaces aside, so reordering lines or keeping both sides of a list
-  doesn't count;
-- the resolution dropped one side of a conflict: it keeps none of the lines
-  only that side wrote, or brings back every line a side only deleted.
-
-The comment says, per file, how it was resolved (kept both sides, took one
-side whole, which lines are new), then the door: two-way, and auto-merge
-carries it on green CI with no review asked; or one-way and why ("became
-one-way during conflict resolution: ..."), that the door check waits for
-`one-way-ok`, and that the description's Risk section should quote the
-comment. A file the resolution wrote under `.github/`, `.githooks/` or
-`.claude/` still stops the fixer. #202 stopped on that check by mistake: it
-used to list every file that differed from both parents, so `ci.yml`, which
-both sides had changed and git merged cleanly, looked like Claude's work.
+The comment gives one line per file on how it was resolved, then the door.
+Two-way: auto-merge carries it on green CI, with no review asked. One-way:
+why ("became one-way during conflict resolution: ..."), that auto-merge is
+off and Brandon merges it himself, and that the description's decision box
+should quote the comment.
 
 A real disagreement, or any failed check, gets a comment saying why the
 fixer stopped, no push, and the `no-autofix` label. On a pull request based
 on `main`, that label hands it to the hourly conflict routine. Claude's
 notes in that comment are redacted, cut to 40 lines and put in a code block.
-
-`.github/workflows/digest.yml` runs its one job, `digest`, once a day,
-without AI or a checkout. It comments on the open issue titled "Auto-merge
-digest" (creating it when there is none) one line per pull request merged
-since its last comment that never carried `one-way-ok`:
-`#n title — <Door · Blast line from the description>`. A day with none
-posts nothing. Its token writes issues and reads pull requests.
 
 - It runs on Brandon's subscription (the `CLAUDE_CODE_OAUTH_TOKEN` secret)
   through the Claude GitHub App.
@@ -162,6 +161,8 @@ posts nothing. Its token writes issues and reads pull requests.
   to this file can only be tested after it merges.
 - `gh workflow run fix-conflicts.yml -f pr=<number>` runs it by hand, label or
   not; on a pull request without conflicts it does nothing.
+- What the fixer gives up on, the hourly conflict routine picks up:
+  `docs/agents/conflict-routine.md`.
 
 ## Choosing a stage
 

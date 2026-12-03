@@ -244,7 +244,8 @@ def test_progress_advances_even_when_batch_is_all_duplicates(conn: sqlite3.Conne
 def test_insert_inside_open_transaction_is_refused(conn: sqlite3.Connection) -> None:
     with transaction(conn):
         conn.execute(
-            "INSERT INTO work_types (name, status, created_at) VALUES ('kept', 'active', 'now')"
+            "INSERT INTO work_types (name, match_key, definition, status, created_at)"
+            " VALUES ('kept', 'kept', 'kept work', 'active', 'now')"
         )
         with pytest.raises(RuntimeError, match="inside transaction"):
             insert_observations(conn, [window("1")], project=payload_fields)

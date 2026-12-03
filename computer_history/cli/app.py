@@ -15,6 +15,9 @@ from computer_history.cli import formatting
 from computer_history.cli.agent_guard import cmd_check_agent_install, cmd_install_agent
 from computer_history.cli.backfill import cmd_backfill
 from computer_history.cli.backup import backup_arg, cmd_backup, cmd_restore
+from computer_history.cli.classifier import add_classifier_commands, cmd_classifier
+from computer_history.cli.classify import classify_arguments, cmd_classify
+from computer_history.cli.db import DB_PATH_HELP, db_path_after_command
 from computer_history.cli.dev import add_dev_commands, cmd_dev
 from computer_history.cli.ingest import cmd_ingest
 from computer_history.cli.install import cmd_install, cmd_uninstall
@@ -22,8 +25,10 @@ from computer_history.cli.logs import cmd_logs
 from computer_history.cli.profile import profile_line
 from computer_history.cli.rebuild import cmd_rebuild_signals
 from computer_history.cli.status import cmd_status
+from computer_history.cli.timeline import cmd_timeline, timeline_arguments
 from computer_history.cli.update import cmd_rollback, cmd_update
 from computer_history.cli.watchdog import cmd_watchdog
+from computer_history.failures import CommandFailed
 from computer_history.host import Host, LiveHost
 from computer_history.logs import LEVEL_NAMES, configure, resolve_level, resolve_log_dir
 from computer_history.sources import POLL_INTERVAL_SECONDS
@@ -36,10 +41,6 @@ from computer_history.stable import (
     stable_layout,
 )
 from computer_history.store import (
-    DATABASE_NAME,
-    DB_ENV_VAR,
-    DEV_FOLDER_NAME,
-    LIVE_FOLDER_NAME,
     LiveDatabaseRefused,
     Profile,
     live_folder,
@@ -58,13 +59,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="computer-history",
         description="Local activity store and ActivityWatch ingest.",
     )
-    db_help = (
-        f"SQLite database path (default: ${DB_ENV_VAR}, else {DATABASE_NAME} in the profile's"
-        f" data folder: ~/Library/Application Support/{DEV_FOLDER_NAME}/ for dev,"
-        f" {LIVE_FOLDER_NAME}/ for stable). For dev snapshot it is where the copy goes, always"
-        " dev's database whichever profile runs"
-    )
-    parser.add_argument("--db-path", help=db_help)
+    parser.add_argument("--db-path", help=DB_PATH_HELP)
     parser.add_argument(
         "--spool-reads",
         action=PrintSpoolReads,
@@ -80,8 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
         " $COMPUTER_HISTORY_LOG_LEVEL, else INFO to the file and, except for ingest --watch,"
         " WARNING to stderr)",
     )
-    db_after_command = argparse.ArgumentParser(add_help=False)
-    db_after_command.add_argument("--db-path", default=argparse.SUPPRESS, help=db_help)
+    db_after_command = db_path_after_command()
     aw = argparse.ArgumentParser(add_help=False)
     aw.add_argument(
         "--aw-url",
@@ -387,6 +381,30 @@ COMMANDS: dict[str, Command] = {
             add_dev_commands,
         ),
         Command(
+            "classify",
+            "Classification: --once labels every settled window not yet decided and rebuilds the"
+            " blocks around them, inspect shows why a window got its outcome, runs lists recent"
+            " runs.",
+            cmd_classify,
+            classify_arguments,
+            needs_db=True,
+        ),
+        Command(
+            "timeline",
+            "Show a day's blocks (project or Unassigned, work type, time range, summary) and its"
+            " AFK and unobserved stretches.",
+            cmd_timeline,
+            timeline_arguments,
+            needs_db=True,
+        ),
+        Command(
+            "classifier",
+            "Classifier settings: set-key stores the OpenRouter API key in this profile's"
+            " Keychain entry.",
+            cmd_classifier,
+            add_classifier_commands,
+        ),
+        Command(
             "logs",
             "Show the JSON log's records, filtered by time, level, run or logger.",
             cmd_logs,
@@ -444,9 +462,17 @@ def main(
         return 1
     except LiveDatabaseRefused as exc:
         return _refused(exc)
+    except CommandFailed as exc:
+        print(f"{_command_name(args)} failed: {exc.message}", file=sys.stderr)
+        return exc.exit_code
     except Exception:
         log.critical("command crashed", exc_info=True)
         return 1
+
+
+def _command_name(args: argparse.Namespace) -> str:
+    subcommand = getattr(args, f"{args.command}_command", None)
+    return args.command if subcommand is None else f"{args.command} {subcommand}"
 
 
 def _changes_the_install(args: argparse.Namespace, command: Command) -> bool:
@@ -464,9 +490,9 @@ def _database(args: argparse.Namespace, command: Command) -> Path | None:
 
 
 def _profile_stream(args: argparse.Namespace) -> TextIO:
-    """stderr for logs, whose stdout is its records, and for status --json, whose stdout is one
-    JSON object."""
-    if args.command == "logs" or (args.command == "status" and args.json):
+    """stderr for logs, whose stdout is its records, and for status --json and timeline --json,
+    whose stdout is one JSON object."""
+    if args.command == "logs" or (args.command in ("status", "timeline") and args.json):
         return sys.stderr
     return sys.stdout
 

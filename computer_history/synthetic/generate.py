@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from types import MappingProxyType
 from zoneinfo import ZoneInfo
 
+from computer_history.failures import CommandFailed
 from computer_history.synthetic.content_creator import CONTENT_CREATOR
 from computer_history.synthetic.days import live
 from computer_history.synthetic.developer import DEVELOPER
@@ -22,6 +23,10 @@ TIERS: Mapping[str, int] = MappingProxyType({"day": 1, "week": 7, "month": 30, "
 HEAVY = 2.0
 DEFAULT_START = date(2026, 1, 5)
 DEFAULT_TIMEZONE = "America/Los_Angeles"
+
+
+class InvalidDatasetInputs(CommandFailed, ValueError):
+    exit_code = 2
 
 
 @dataclass(frozen=True)
@@ -43,10 +48,15 @@ class DatasetInputs:
             ("tier", self.tier, TIERS),
         ):
             if value not in known:
-                raise ValueError(f"unknown {name} {value!r}: pick one of {sorted(known)}")
-        ZoneInfo(self.timezone)
+                raise InvalidDatasetInputs(f"unknown {name} {value!r}: pick one of {sorted(known)}")
+        try:
+            ZoneInfo(self.timezone)
+        except (ValueError, LookupError) as exc:
+            raise InvalidDatasetInputs(str(exc)) from exc
         if isinstance(self.heavy, bool) or not 1 <= self.heavy < math.inf:
-            raise ValueError(f"a heavy factor must be a finite number >= 1, not {self.heavy!r}")
+            raise InvalidDatasetInputs(
+                f"a heavy factor must be a finite number >= 1, not {self.heavy!r}"
+            )
         object.__setattr__(self, "heavy", float(self.heavy))
 
 

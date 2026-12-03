@@ -1,20 +1,39 @@
 """The SQLite store, the only package that knows SQL.
 
 open_store           -> connect / connect_readonly, migrate
-insert_observations  -> observations + longest lengths + signals + ingest progress, one transaction
-rebuild_signals      -> signals re-projected from stored observations
+insert_observations  -> observations + longest lengths + signals + ingest progress, one transaction;
+                        first_observation_at, where a source's history begins
+rebuild_signals      -> signals re-projected from stored observations, and their projection version;
+                        signals_between, the signals over a span
 status, screenshots  -> read queries
+projects, work_types -> the projects and work types a window may be labelled with
+ledger               -> the classified frontier (one row per decided classification window,
+                        its window label) and classification_runs, written and read back
+calls                -> the call audit: each model call's prompt, reply, errors and cost,
+                        pruned by age
+blocks               -> record_windows: ledger rows + blocks rebuilt from window labels, one
+                        transaction; blocks_between for the timeline
 backup, contents -> copies and digests
-paths, spool_hold    -> database location, live-folder refusal, the spool hold file
+paths, spool_hold    -> database location, live-folder refusal, atomic swaps, the spool hold file
 """
 
 from computer_history.store.backup import (
     DatabaseCopy,
     DatabaseExists,
     DatabaseInUse,
-    IntegrityCheckFailed,
     backup_database,
     restore_database,
+    snapshot_database,
+)
+from computer_history.store.blocks import blocks_between, record_windows
+from computer_history.store.calls import (
+    CallCounts,
+    ClassificationCall,
+    StoredCall,
+    insert_call,
+    prune_calls,
+    run_call_counts,
+    window_calls,
 )
 from computer_history.store.contents import content_digest
 from computer_history.store.db import (
@@ -28,7 +47,30 @@ from computer_history.store.db import (
     supported_version,
     transaction,
 )
-from computer_history.store.observations import InsertResult, Observation, insert_observations
+from computer_history.store.ledger import (
+    CLASSIFICATION_WINDOW,
+    DecidedWindow,
+    LedgerRow,
+    RunRecord,
+    RunStatus,
+    RunTotals,
+    WindowLabel,
+    WindowOutcome,
+    WindowRecord,
+    decided_window_starts,
+    finish_run,
+    ledger_rows,
+    recent_runs,
+    run_record,
+    start_run,
+    window_record,
+)
+from computer_history.store.observations import (
+    InsertResult,
+    Observation,
+    first_observation_at,
+    insert_observations,
+)
 from computer_history.store.opening import OpenedStore, Purpose, StoreState, open_store
 from computer_history.store.paths import (
     DATABASE_NAME,
@@ -53,8 +95,10 @@ from computer_history.store.paths import (
     resolve_dev_db_path,
     running_code,
     sidecars,
+    swap_directory,
 )
 from computer_history.store.progress import Progress, ProgressUpdate, get_progress
+from computer_history.store.projects import ListedProject, ProjectStatus, listed_projects
 from computer_history.store.screenshots import (
     SCREENSHOT_STATUS_INDEX,
     first_screenshot_at,
@@ -64,10 +108,14 @@ from computer_history.store.screenshots import (
 from computer_history.store.signals import (
     Projector,
     RebuildAborted,
+    RebuildDatabaseError,
     RebuildResult,
     Signal,
+    SignalSpan,
     UnclaimedSource,
+    projection_version,
     rebuild_signals,
+    signals_between,
 )
 from computer_history.store.spool_hold import SpoolHold, spool_hold_path
 from computer_history.store.status import (
@@ -84,8 +132,10 @@ from computer_history.store.status import (
     table_counts,
 )
 from computer_history.store.timefmt import to_utc, utc_iso
+from computer_history.store.work_types import ActiveWorkType, active_work_types
 
 __all__ = [
+    "CLASSIFICATION_WINDOW",
     "DATABASE_NAME",
     "DB_ENV_VAR",
     "DEV_FOLDER_NAME",
@@ -96,12 +146,17 @@ __all__ = [
     "SHORT_COMMIT_LENGTH",
     "STATUS_WINDOW",
     "VERSIONS_FOLDER_NAME",
+    "ActiveWorkType",
+    "CallCounts",
+    "ClassificationCall",
     "DatabaseCopy",
     "DatabaseExists",
     "DatabaseInUse",
+    "DecidedWindow",
     "Gap",
     "InsertResult",
-    "IntegrityCheckFailed",
+    "LedgerRow",
+    "ListedProject",
     "LiveDatabaseRefused",
     "Migration",
     "Observation",
@@ -109,54 +164,84 @@ __all__ = [
     "Profile",
     "Progress",
     "ProgressUpdate",
+    "ProjectStatus",
     "Projector",
     "Purpose",
     "RebuildAborted",
+    "RebuildDatabaseError",
     "RebuildResult",
+    "RunRecord",
+    "RunStatus",
+    "RunTotals",
     "RunningCode",
     "Signal",
+    "SignalSpan",
     "SourceCoverage",
     "SourceSummary",
     "SpoolHold",
     "StoreState",
+    "StoredCall",
     "UnclaimedSource",
+    "WindowLabel",
+    "WindowOutcome",
+    "WindowRecord",
+    "active_work_types",
     "backup_database",
+    "blocks_between",
     "configured_db_path",
     "connect",
     "connect_immutable",
     "content_digest",
     "data_folder",
+    "decided_window_starts",
     "default_db_path",
     "existing_database_files",
     "find_gaps",
+    "finish_run",
+    "first_observation_at",
     "first_screenshot_at",
     "get_progress",
+    "insert_call",
     "insert_observations",
     "latest_payload_value",
+    "ledger_rows",
+    "listed_projects",
     "live_folder",
     "load_migrations",
     "migrate",
     "newest_screenshot",
     "open_store",
     "payload_values",
+    "projection_version",
+    "prune_calls",
     "rebuild_signals",
+    "recent_runs",
+    "record_windows",
     "refuse_live",
     "refuse_live_in_dev",
     "replace_atomically",
     "resolve_db_path",
     "resolve_dev_db_path",
     "restore_database",
+    "run_call_counts",
+    "run_record",
     "running_code",
     "schema_version",
     "screenshot_totals",
     "sidecars",
+    "signals_between",
+    "snapshot_database",
     "source_summary",
     "spool_hold_path",
+    "start_run",
     "status_reads",
     "stored_schema_version",
     "supported_version",
+    "swap_directory",
     "table_counts",
     "to_utc",
     "transaction",
     "utc_iso",
+    "window_calls",
+    "window_record",
 ]

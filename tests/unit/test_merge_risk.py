@@ -1,14 +1,14 @@
-"""scripts/merge-risk: which pull requests are one-way doors, and what holds them."""
+"""scripts/merge-risk and door.yml: which pull requests are one-way doors, and what they get."""
 
 from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
-import json
 import os
 import re
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
 
@@ -31,13 +31,9 @@ def load_script() -> ModuleType:
 
 merge_risk = load_script()
 Door = merge_risk.Door
-RULES = merge_risk.parse_rules((REPO / merge_risk.RULES).read_text(encoding="utf-8"))
-
-
-def triggers(*paths: str, deleted: tuple[str, ...] = ()) -> set[int]:
-    changes = [merge_risk.Change(p, False) for p in paths]
-    changes += [merge_risk.Change(p, True) for p in deleted]
-    return {rule.trigger for _, rule in merge_risk.one_way_matches(changes, RULES)}
+Trigger = merge_risk.Trigger
+RULES_TEXT = (REPO / merge_risk.RULES).read_text(encoding="utf-8")
+RULES = merge_risk.parse_rules(RULES_TEXT)
 
 
 @pytest.mark.parametrize(
@@ -62,78 +58,42 @@ def test_star_stays_in_one_folder_and_double_star_crosses_them(
     assert bool(merge_risk.compile_glob(glob).match(path)) is matched
 
 
+def test_a_deleted_rule_matches_only_a_file_the_pull_request_deletes() -> None:
+    rules = merge_risk.parse_rules("deleted tests/**  # 5 guardrail\n")
+    edited = [merge_risk.Change("tests/unit/test_x.py", False)]
+    deleted = [merge_risk.Change("tests/unit/test_x.py", True)]
+
+    assert merge_risk.one_way_matches(edited, rules) == []
+    assert [rule.trigger for _, rule in merge_risk.one_way_matches(deleted, rules)] == [
+        Trigger.GUARDRAIL
+    ]
+
+
+def test_every_rule_names_a_trigger_the_script_defines() -> None:
+    tags = re.findall(r"#\s*([1-7] \S.*?)\s*$", RULES_TEXT, re.MULTILINE)
+
+    assert tags
+    assert set(tags) <= {str(trigger) for trigger in Trigger}
+    assert {rule.trigger for rule in RULES} >= {Trigger.GUARDRAIL, Trigger.OUTSIDE_CALLERS}
+
+
 @pytest.mark.parametrize(
-    ("paths", "expected"),
+    ("text", "problem"),
     [
-        (
-            (
-                "computer_history/sources/activitywatch/pull.py",
-                "tests/unit/test_aw_adapter.py",
-                "docs/DESIGN.md",
-            ),
-            {1},
-        ),
-        (
-            (
-                "capture-agent/Sources/CaptureAgent/SpoolWriter.swift",
-                "computer_history/sources/capture_spool/spool.py",
-            ),
-            {2, 3},
-        ),
-        (("capture-agent/scripts/install.sh", "computer_history/host/live.py"), {3}),
-        (
-            ("computer_history/stable/updates/rolling_back.py", "computer_history/cli/update.py"),
-            {4},
-        ),
-        ((".claude/hooks/guard-live-data.py", "tests/unit/test_guard_live_data.py"), {5}),
-        ((".github/workflows/fix-conflicts.yml",), {5}),
-        ((".github/CODEOWNERS",), {5}),
-        (("docs/agents/merge-risk-paths.txt",), {5}),
-        (("pyproject.toml", "capture-agent/.env.local"), {6}),
-        (
-            (
-                "computer_history/status/report.py",
-                "computer_history/cli/status.py",
-                "tests/unit/test_status_report.py",
-                "capture-agent/Tests/CaptureAgentTests/SpoolWriterTests.swift",
-            ),
-            set(),
-        ),
-    ],
-    ids=[
-        "241-afk",
-        "240-spool",
-        "242-relaunch",
-        "199-rollback",
-        "226-hook",
-        "183-ci",
-        "github-folder",
-        "rules",
-        "dependencies-and-secrets",
-        "two-way",
+        ("# a comment\ncomputer_history/x.py\n", "line 2: end the rule"),
+        ("computer_history/x.py  # 5 nonsense\n", "line 1: '5 nonsense' is not a trigger"),
+        ("computer_history/x.py  # 4 guardrail\n", "line 1: '4 guardrail' is not a trigger"),
     ],
 )
-def test_past_pull_requests_get_the_door_the_rubric_gives_them(
-    paths: tuple[str, ...], expected: set[int]
-) -> None:
-    assert triggers(*paths) == expected
-
-
-def test_deleting_a_test_is_one_way_and_editing_one_is_not() -> None:
-    assert triggers("tests/unit/test_install.py") == set()
-    assert triggers(deleted=("tests/unit/test_install.py",)) == {5}
-
-
-def test_every_rule_is_tagged_with_its_trigger_number_and_name() -> None:
-    assert {(rule.trigger, rule.name) for rule in RULES} >= {(5, "guardrail")}
-    with pytest.raises(ValueError, match="line 2"):
-        merge_risk.parse_rules("# a comment\ncomputer_history/x.py\n")
+def test_a_rule_without_a_known_trigger_is_refused(text: str, problem: str) -> None:
+    with pytest.raises(ValueError, match=problem):
+        merge_risk.parse_rules(text)
 
 
 def test_a_rename_counts_its_old_path_as_deleted() -> None:
     output = "R090\0computer_history/stable/gate.py\0computer_history/gate.py\0D\0tests/x.py\0"
     assert merge_risk.parse_name_status(output) == [
-        merge_risk.Change("computer_history/stable/gate.py", True),
+        merge_risk.Change("computer_history/stable/gate.py", True, "computer_history/gate.py"),
         merge_risk.Change("computer_history/gate.py", False),
         merge_risk.Change("tests/x.py", True),
     ]
@@ -229,225 +189,799 @@ def test_a_base_without_rules_makes_every_pull_request_one_way(repo: Path) -> No
     ]
 
 
-@pytest.mark.parametrize(
-    ("moved", "to"),
-    [("tests/unit/test_x.py", "scratch/test_x.py"), ("tests/unit/test_x.py", "tests/test_x.py")],
-    ids=["out-of-tests", "within-tests"],
+PYPROJECT = (REPO / "pyproject.toml").read_text(encoding="utf-8")
+CODE = "x = 1\n"
+CHANGED = "x = 2\n"
+INSTALL_TEST = "from computer_history.stable.install import install\n\n\ndef test_it():\n    pass\n"
+ROLLBACK_TEST = (
+    "from computer_history.stable import (\n    capture_agent,\n    layout,\n)\n\n\n"
+    "def test_it():\n    pass\n"
 )
-def test_moving_a_test_counts_as_deleting_it(repo: Path, moved: str, to: str) -> None:
-    write_rules(repo, "deleted tests/**  # 5 guardrail\n")
-    (repo / moved).parent.mkdir(parents=True)
-    (repo / moved).write_text("def test_x():\n    assert True\n" * 5)
-    commit(repo, "base")
-    git(repo, "checkout", "-q", "-b", "pr")
-    (repo / to).parent.mkdir(parents=True, exist_ok=True)
-    git(repo, "mv", moved, to)
-    commit(repo, "move")
-
-    assert judge(repo) == [f"5 guardrail: {moved} (tests/**)", "door=one-way"]
-
-
-def bot_comments(repo: Path, *bodies: str) -> Path:
-    path = repo / ".git" / f"comments-{len(list((repo / '.git').glob('comments-*')))}"
-    path.write_text("".join(json.dumps(body) + "\n" for body in bodies))
-    return path
+RULE_TEST = "from computer_history.scrub.old_rule import x\n\n\ndef test_it():\n    pass\n"
+SKIPPED = "@pytest.mark." + "skip"
+PYTEST = "pytest" + "."
+TEST = "def test_it():\n    pass\n"
+CI = "jobs:\n  unit:\n    steps:\n      - run: pytest tests/unit\n      - run: pyright\n"
+HOOK = "#!/bin/sh\nruff check\npytest tests/unit\n"
+INSERT = 'INSERT = "INSERT INTO observations (source, payload) VALUES (?, ?)"\n'
+INTERFACE = '{"mcp_tools": [], "rest_routes": []}\n'
+SPACED_WORKFLOW = ".github/workflows/my ci.yml"
+ACCENTED_WORKFLOW = ".github/workflows/vérifier.yml"
+QUOTED_WORKFLOW = '.github/workflows/a"b.yml'
 
 
-def record(repo: Path) -> str:
-    done = script(repo, "record", "--base", "main", "--head", "pr")
-    assert done.returncode == 0, done.stderr
-    return done.stdout
+def doc(name: str) -> str:
+    """A Markdown file in the temp repo, named so test_ci_changes doesn't take it for a read."""
+    return f"{name}.md"
 
 
-def approved(repo: Path, comments: Path) -> bool:
-    done = script(
-        repo, "approved", "--base", "main", "--head", "pr", "--comments-file", str(comments)
-    )
-    assert done.returncode in (0, 1), done.stderr
-    return done.returncode == 0
+BASE_FILES = {
+    "computer_history/sources/capture_spool/spool.py": CODE,
+    "computer_history/sources/capture_spool/normalize.py": CODE,
+    "computer_history/sources/commit.py": CODE,
+    "computer_history/sources/backfill.py": CODE,
+    "computer_history/sources/projection.py": CODE,
+    "computer_history/logs/__init__.py": CODE,
+    "computer_history/logs/fields.py": CODE,
+    "computer_history/scrub/old_rule.py": CODE,
+    "capture-agent/Sources/CaptureAgent/SpoolWriter.swift": CODE,
+    "capture-agent/Sources/CaptureAgent/AgentLifecycle.swift": CODE,
+    "capture-agent/Sources/CaptureAgent/Denylist.swift": CODE,
+    "capture-agent/Tests/CaptureAgentTests/SpoolWriterTests.swift": CODE,
+    "capture-agent/Tests/CaptureAgentTests/DenylistTests.swift": CODE,
+    "capture-agent/scripts/install.sh": CODE,
+    "capture-agent/scripts/build.sh": CODE,
+    "computer_history/sources/activitywatch/__init__.py": CODE,
+    "computer_history/sources/activitywatch/pull.py": CODE,
+    "computer_history/synthetic/build.py": CODE,
+    "computer_history/store/migrations/006_observation_lengths.sql": "CREATE TABLE t (x);\n",
+    "computer_history/cli/agent_guard.py": CODE,
+    "computer_history/cli/app.py": CODE,
+    "computer_history/cli/install.py": CODE,
+    "computer_history/cli/ingest.py": CODE,
+    "computer_history/cli/status.py": CODE,
+    "computer_history/cli/update.py": CODE,
+    "computer_history/host/live.py": CODE,
+    "computer_history/host/contract.py": CODE,
+    "computer_history/stable/install.py": CODE,
+    "computer_history/stable/launch_agents.py": CODE,
+    "computer_history/stable/capture_agent.py": CODE,
+    "computer_history/stable/updates/rolling_back.py": CODE,
+    "computer_history/stable/updates/swapping.py": CODE,
+    "computer_history/sources/ingest_health.py": CODE,
+    "computer_history/status/report.py": CODE,
+    "computer_history/watchdog/checks.py": CODE,
+    "computer_history/store/observations.py": INSERT,
+    "computer_history/store/signals.py": CODE,
+    "computer_history/stable/backups.py": CODE,
+    "tests/conftest.py": CODE,
+    "tests/live_data_guard.py": CODE,
+    "tests/unit/conftest.py": CODE,
+    ".claude/hooks/guard-live-data.py": CODE,
+    ".claude/hooks/shell_commands.py": CODE,
+    ".githooks/pre-commit": HOOK,
+    ".github/workflows/ci.yml": CI,
+    ".github/workflows/door.yml": CODE,
+    ".github/workflows/fix-conflicts.yml": CODE,
+    "docs/agents/checks.md": CODE,
+    "docs/agents/public-interface.json": INTERFACE,
+    "docs/DESIGN.md": CODE,
+    doc("docs/PRD"): CODE,
+    doc("docs/milestones"): CODE,
+    doc("GLOSSARY"): CODE,
+    doc("CODING_STANDARDS"): CODE,
+    "history_mcp.py": CODE,
+    "tests/aw_watchers.py": CODE,
+    "tests/unit/test_aw_adapter.py": CODE,
+    "tests/unit/test_ax_text.py": CODE,
+    "tests/unit/test_backfill.py": CODE,
+    "tests/unit/test_rebuild.py": CODE,
+    "tests/unit/test_standards.py": CODE,
+    "tests/unit/test_guard_live_data.py": CODE,
+    "tests/unit/test_agent_install_guard.py": CODE,
+    "tests/unit/test_ingest_health.py": CODE,
+    "tests/unit/test_install.py": INSTALL_TEST,
+    "tests/unit/test_old_rule.py": RULE_TEST,
+    "tests/unit/test_rollback_agent.py": ROLLBACK_TEST,
+    "tests/unit/test_update.py": CODE,
+    "computer_history/stable/gate.py": CODE,
+    "scripts/ci-changes": CODE,
+    "scripts/pr-files": CODE,
+    SPACED_WORKFLOW: CI,
+    ACCENTED_WORKFLOW: CI,
+    QUOTED_WORKFLOW: CI,
+    "pyproject.toml": PYPROJECT,
+}
+MOVE = "moved to "
+CHMOD = "mode "
+
+Edits = Mapping[str, str | None]
 
 
-@pytest.fixture
-def approved_pr(repo: Path) -> tuple[Path, Path]:
-    commit(repo, "base")
-    git(repo, "checkout", "-q", "-b", "pr")
-    (repo / "guard" / "hook.py").write_text("x = 2\n")
-    commit(repo, "change")
-    comments = bot_comments(repo, "looks good", record(repo))
-    return repo, comments
+def edits(*paths: str, deleted: tuple[str, ...] = (), **moved: str) -> Edits:
+    return {**dict.fromkeys(paths, CHANGED), **dict.fromkeys(deleted), **moved}
 
 
-def test_one_way_ok_covers_the_change_it_was_recorded_for(approved_pr: tuple[Path, Path]) -> None:
-    repo, comments = approved_pr
-    assert approved(repo, comments)
+def replaced(path: str, text: str, old: str, new: str) -> Edits:
+    assert old in text
+    return {path: text.replace(old, new)}
 
 
-def test_a_merge_of_main_keeps_one_way_ok(approved_pr: tuple[Path, Path]) -> None:
-    repo, comments = approved_pr
-    git(repo, "checkout", "-q", "main")
-    (repo / "notes.md").write_text("main moved on\n")
-    commit(repo, "main moves")
-    git(repo, "checkout", "-q", "pr")
-    git(repo, "merge", "-q", "--no-edit", "main")
-
-    assert approved(repo, comments)
+def pyproject(old: str, new: str) -> Edits:
+    return replaced("pyproject.toml", PYPROJECT, old, new)
 
 
-def test_a_force_push_of_the_same_change_keeps_one_way_ok(approved_pr: tuple[Path, Path]) -> None:
-    repo, comments = approved_pr
-    git(repo, "commit", "-q", "--amend", "-m", "reworded")
-
-    assert approved(repo, comments)
+def ci(old: str, new: str) -> Edits:
+    return replaced(".github/workflows/ci.yml", CI, old, new)
 
 
-def test_a_push_that_changes_the_change_loses_one_way_ok(approved_pr: tuple[Path, Path]) -> None:
-    repo, comments = approved_pr
-    (repo / "guard" / "hook.py").write_text("x = 3\n")
-    commit(repo, "more")
+REGRESSIONS: list[tuple[str, Edits, set[int]]] = [
+    (
+        "240-spool-deletion",
+        edits(
+            "computer_history/sources/capture_spool/spool.py",
+            "capture-agent/Sources/CaptureAgent/SpoolWriter.swift",
+            "capture-agent/Tests/CaptureAgentTests/SpoolWriterTests.swift",
+            "tests/unit/test_ax_text.py",
+        ),
+        {2},
+    ),
+    (
+        "199-rollback-and-a-test-deleted-alone",
+        edits(
+            "computer_history/stable/updates/rolling_back.py",
+            "computer_history/cli/update.py",
+            "computer_history/stable/capture_agent.py",
+            "computer_history/host/live.py",
+            deleted=("tests/unit/test_rollback_agent.py",),
+        ),
+        {5},
+    ),
+    (
+        "226-hook-loosened",
+        edits(
+            ".claude/hooks/guard-live-data.py",
+            ".claude/hooks/shell_commands.py",
+            "docs/agents/checks.md",
+            "tests/unit/test_guard_live_data.py",
+        ),
+        {5},
+    ),
+    (
+        "183-workflow",
+        edits(
+            ".github/workflows/ci.yml",
+            ".github/workflows/fix-conflicts.yml",
+            "docs/agents/checks.md",
+        ),
+        {5},
+    ),
+    (
+        "lossy-migration",
+        {
+            "computer_history/store/migrations/007_dedup.sql": (
+                "-- keep one row per event\nDELETE FROM observations WHERE id > 1;\n"
+            )
+        },
+        {1},
+    ),
+    (
+        "applied-migration-edited",
+        edits("computer_history/store/migrations/006_observation_lengths.sql"),
+        {1},
+    ),
+    (
+        "241-observations-column",
+        {
+            **edits(
+                "computer_history/sources/activitywatch/__init__.py",
+                "computer_history/sources/activitywatch/pull.py",
+                "computer_history/synthetic/build.py",
+                "docs/DESIGN.md",
+                "tests/aw_watchers.py",
+                "tests/unit/test_aw_adapter.py",
+            ),
+            "computer_history/store/migrations/007_afk_state.sql": (
+                "ALTER TABLE observations ADD COLUMN afk_state TEXT;\n"
+                "CREATE INDEX observations_afk ON observations (afk_state);\n"
+            ),
+        },
+        {1},
+    ),
+    (
+        "observations-rewritten-in-code",
+        {
+            "computer_history/store/observations.py": (
+                'conn.execute("""\n    DELETE FROM\n        observations WHERE id = ?\n""")\n'
+            )
+        },
+        {1},
+    ),
+    (
+        "observations-insert-changed",
+        replaced("computer_history/store/observations.py", INSERT, "payload)", "payload, afk)"),
+        {1},
+    ),
+    ("watchdog", edits("computer_history/watchdog/checks.py"), {3}),
+    ("signing", edits("capture-agent/scripts/build.sh"), {3}),
+    (
+        "242-relaunch",
+        edits(
+            "computer_history/cli/agent_guard.py",
+            "computer_history/cli/app.py",
+            "computer_history/cli/install.py",
+            "computer_history/host/live.py",
+            "computer_history/host/contract.py",
+            "computer_history/stable/install.py",
+            "computer_history/stable/launch_agents.py",
+            "capture-agent/scripts/install.sh",
+            "capture-agent/Sources/CaptureAgent/AgentLifecycle.swift",
+            "tests/unit/test_agent_install_guard.py",
+            "tests/unit/test_install.py",
+        ),
+        {3},
+    ),
+    ("door-workflow", edits(".github/workflows/door.yml"), {5}),
+    ("live-data-guard", edits("tests/live_data_guard.py"), {5}),
+    ("live-data-guard-wiring", edits("tests/conftest.py"), {5}),
+    ("unit-conftest-line-changed", edits("tests/unit/conftest.py"), {5}),
+    ("pyright-config-file", {"pyrightconfig.json": '{"typeCheckingMode": "off"}\n'}, {5}),
+    ("ruff-rule-dropped", pyproject('"B", "RUF022"', '"RUF022"'), {5}),
+    (
+        "ruff-ignore-added",
+        pyproject("[tool.ruff.lint]\n", '[tool.ruff.lint]\nignore = ["E501"]\n'),
+        {5},
+    ),
+    (
+        "pyright-relaxed",
+        pyproject('typeCheckingMode = "standard"', 'typeCheckingMode = "basic"'),
+        {5},
+    ),
+    ("ci-step-removed", ci("      - run: pyright\n", ""), {5}),
+    ("ci-step-softened", ci("pyright\n", "pyright\n        continue-on-error: true\n"), {5}),
+    (
+        "ci-secret-added",
+        ci("pyright\n", "pyright\n      - run: deploy\n        env: {T: ${{ secrets.T }}}\n"),
+        {6},
+    ),
+    ("hook-deleted", edits(deleted=(".githooks/pre-commit",)), {5}),
+    ("hook-line-removed", replaced(".githooks/pre-commit", HOOK, "pytest tests/unit\n", ""), {5}),
+    ("hook-made-unexecutable", {".githooks/pre-commit": f"{CHMOD}644"}, {5}),
+    (
+        "hook-shebang-changed",
+        replaced(".githooks/pre-commit", HOOK, "/bin/sh", "/usr/bin/true"),
+        {5},
+    ),
+    ("hook-exits-early", replaced(".githooks/pre-commit", HOOK, "sh\n", "sh\nexit 0\n"), {5}),
+    ("hook-moved-aside", {".githooks/pre-commit": f"{MOVE}.githooks/off/pre-commit"}, {5}),
+    ("hook-renamed", {".githooks/pre-commit": f"{MOVE}.githooks/pre-commit.off"}, {5}),
+    (
+        "workflow-renamed-off",
+        {".github/workflows/ci.yml": f"{MOVE}.github/workflows/ci.yml.off"},
+        {5},
+    ),
+    ("workflow-moved-out", {".github/workflows/ci.yml": f"{MOVE}docs/ci.yml"}, {5}),
+    (
+        "workflow-moved-to-a-subfolder",
+        {".github/workflows/ci.yml": f"{MOVE}.github/workflows/off/ci.yml"},
+        {5},
+    ),
+    ("conftest-renamed-off", {"tests/unit/conftest.py": f"{MOVE}tests/unit/conftest_off.py"}, {5}),
+    *(
+        (f"step-removed-from-{name}", replaced(path, CI, "      - run: pyright\n", ""), {5})
+        for name, path in (
+            ("a-spaced-workflow", SPACED_WORKFLOW),
+            ("an-accented-workflow", ACCENTED_WORKFLOW),
+            ("a-quoted-workflow", QUOTED_WORKFLOW),
+        )
+    ),
+    *(
+        (f"test-skipped-{name}", {"tests/unit/test_ax_text.py": text}, {5})
+        for name, text in (
+            ("by-skipif", f"import pytest\n\n\n@{PYTEST}mark.skipif(True, reason='x')\n{TEST}"),
+            ("for-the-module", f"import pytest\n\npytestmark = {PYTEST}mark.skip\n\n\n{TEST}"),
+            ("in-its-body", f"import pytest\n\n\ndef test_it():\n    {PYTEST}skip('later')\n"),
+        )
+    ),
+    (
+        "pyright-report-added-as-warning",
+        pyproject("strict = [", 'reportMissingImports = "warning"\nstrict = ['),
+        {5},
+    ),
+    ("release-gate", edits("computer_history/stable/gate.py"), {5}),
+    ("ci-job-selection", edits("scripts/ci-changes", "scripts/pr-files"), {5}),
+    ("test-deleted-alone", edits(deleted=("tests/unit/test_install.py",)), {5}),
+    (
+        "test-deleted-while-its-code-changes",
+        edits("computer_history/stable/install.py", deleted=("tests/unit/test_install.py",)),
+        {5},
+    ),
+    (
+        "swift-test-deleted-alone",
+        edits(deleted=("capture-agent/Tests/CaptureAgentTests/DenylistTests.swift",)),
+        {5},
+    ),
+    (
+        "test-moved-out-of-the-suite",
+        {"tests/unit/test_install.py": f"{MOVE}tests/perf/test_install.py"},
+        {5},
+    ),
+    (
+        "test-skipped",
+        {"tests/unit/test_ax_text.py": f"import pytest\n\n\n{SKIPPED}\ndef test_it():\n    pass\n"},
+        {5},
+    ),
+    (
+        "public-interface-changed",
+        replaced("docs/agents/public-interface.json", INTERFACE, "[]}", '[{"path": "/x"}]}'),
+        {7},
+    ),
+    (
+        "245-mcp-deleted-with-its-snapshot",
+        {
+            **edits(deleted=("history_mcp.py",)),
+            **replaced("docs/agents/public-interface.json", INTERFACE, "[],", '[{"name": "x"}],'),
+        },
+        {7},
+    ),
+    (
+        "311-docs-only",
+        edits(doc("GLOSSARY"), "docs/DESIGN.md", doc("docs/PRD"), doc("docs/milestones")),
+        set(),
+    ),
+    (
+        "302-logs-refactor",
+        {
+            **edits(
+                doc("CODING_STANDARDS"),
+                "computer_history/logs/__init__.py",
+                "computer_history/logs/fields.py",
+                "computer_history/sources/backfill.py",
+                "computer_history/sources/projection.py",
+                "tests/unit/test_backfill.py",
+                "tests/unit/test_rebuild.py",
+                "tests/unit/test_standards.py",
+            ),
+            "computer_history/logs/units.py": CODE,
+        },
+        set(),
+    ),
+    ("303-commit-field-dropped", edits("computer_history/sources/commit.py"), set()),
+    (
+        "stable-updates-changed",
+        edits(
+            "computer_history/stable/updates/rolling_back.py",
+            "computer_history/stable/updates/swapping.py",
+            "computer_history/stable/backups.py",
+            "computer_history/cli/update.py",
+            "tests/unit/test_update.py",
+        ),
+        set(),
+    ),
+    (
+        "214-health-helper",
+        edits(
+            "computer_history/sources/ingest_health.py",
+            "computer_history/cli/ingest.py",
+            "computer_history/cli/status.py",
+            "computer_history/status/report.py",
+            "tests/unit/test_ingest_health.py",
+        ),
+        set(),
+    ),
+    (
+        "derived-table-added",
+        {"computer_history/store/migrations/007_labels.sql": "CREATE TABLE labels (x);\n"},
+        set(),
+    ),
+    (
+        "signals-rebuilt-in-code",
+        {"computer_history/store/signals.py": 'conn.execute("DELETE FROM signals")\n'},
+        set(),
+    ),
+    ("ci-step-added", ci("pyright\n", "pyright\n      - run: ruff check\n"), set()),
+    ("workflow-renamed", {".github/workflows/ci.yml": f"{MOVE}.github/workflows/tests.yml"}, set()),
+    (
+        "pyright-report-added-as-error",
+        pyproject("strict = [", 'reportMissingImports = "error"\nstrict = ['),
+        set(),
+    ),
+    ("hook-line-added", replaced(".githooks/pre-commit", HOOK, "unit\n", "unit\npyright\n"), set()),
+    (
+        "unit-conftest-fixture-added",
+        {"tests/unit/conftest.py": f"{CODE}\n\ndef fixture():\n    pass\n"},
+        set(),
+    ),
+    (
+        "test-deleted-with-its-code",
+        edits(deleted=("computer_history/scrub/old_rule.py", "tests/unit/test_old_rule.py")),
+        set(),
+    ),
+    (
+        "swift-test-deleted-with-its-code",
+        edits(
+            deleted=(
+                "capture-agent/Sources/CaptureAgent/Denylist.swift",
+                "capture-agent/Tests/CaptureAgentTests/DenylistTests.swift",
+            )
+        ),
+        set(),
+    ),
+    (
+        "test-moved-with-its-code",
+        {
+            **edits("computer_history/stable/install.py"),
+            "tests/unit/test_install.py": f"{MOVE}tests/unit/test_install_flow.py",
+        },
+        set(),
+    ),
+    (
+        "test-moved-alone",
+        {"tests/unit/test_install.py": f"{MOVE}tests/data/test_install.py"},
+        set(),
+    ),
+    ("spool-reader-refactor", edits("computer_history/sources/capture_spool/normalize.py"), set()),
+    ("dependency-added", pyproject("dependencies = []", 'dependencies = ["requests>=2"]'), set()),
+    ("dependency-bumped", pyproject('"ruff==0.17.6"', '"ruff==0.18.0"'), set()),
+    ("dependency-removed", pyproject(', "pyright==1.1.414"]', "]"), set()),
+    ("ruff-rule-added", pyproject('"B", "RUF022"', '"B", "SIM", "RUF022"'), set()),
+    (
+        "pyright-tightened",
+        pyproject('typeCheckingMode = "standard"', 'typeCheckingMode = "strict"'),
+        set(),
+    ),
+    (
+        "mutmut-edited",
+        pyproject('also_copy = ["fixtures/"]', 'also_copy = ["fixtures/", "docs/"]'),
+        set(),
+    ),
+]
 
-    assert not approved(repo, comments)
+
+def apply(cwd: Path, changes: Edits) -> None:
+    for path, content in changes.items():
+        if content is None:
+            git(cwd, "rm", "-q", path)
+        elif content.startswith(MOVE):
+            (cwd / content.removeprefix(MOVE)).parent.mkdir(parents=True, exist_ok=True)
+            git(cwd, "mv", path, content.removeprefix(MOVE))
+        elif content.startswith(CHMOD):
+            (cwd / path).chmod(int(content.removeprefix(CHMOD), 8))
+        else:
+            (cwd / path).parent.mkdir(parents=True, exist_ok=True)
+            (cwd / path).write_text(content)
+            if path.startswith(merge_risk.HOOKS):
+                (cwd / path).chmod(0o755)
 
 
-def test_one_way_ok_without_a_record_or_with_a_stale_one_is_not_approval(
-    approved_pr: tuple[Path, Path],
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [case[1:] for case in REGRESSIONS],
+    ids=[case[0] for case in REGRESSIONS],
+)
+def test_past_pull_requests_get_the_door_the_narrowed_rules_give_them(
+    tmp_path: Path, changes: Edits, expected: set[int]
 ) -> None:
-    repo, comments = approved_pr
-    current = comments.read_text()
-    stale = merge_risk.approval_comment("0" * 40)
+    git(tmp_path, "init", "-q", "-b", "main")
+    write_rules(tmp_path, (REPO / merge_risk.RULES).read_text(encoding="utf-8"))
+    apply(tmp_path, BASE_FILES)
+    commit(tmp_path, "base")
+    git(tmp_path, "checkout", "-q", "-b", "pr")
+    apply(tmp_path, changes)
+    commit(tmp_path, "change")
 
-    assert not approved(repo, bot_comments(repo, "looks good"))
-    assert not approved(repo, bot_comments(repo, json.loads(current.split("\n")[1]), stale))
+    lines = judge(tmp_path)
 
-
-def test_a_comment_that_only_quotes_an_approval_record_is_not_one(repo: Path) -> None:
-    commit(repo, "base")
-    git(repo, "checkout", "-q", "-b", "pr")
-    (repo / "guard" / "hook.py").write_text("x = 2\n")
-    commit(repo, "change")
-    quoted = f"Conflict fixer: the tests printed\n```\n{record(repo)}\n```"
-
-    assert not approved(repo, bot_comments(repo, quoted))
-    assert approved(repo, bot_comments(repo, quoted, record(repo)))
+    assert lines[-1] == f"door={'one-way' if expected else 'two-way'}", lines
+    assert {int(line[0]) for line in lines[:-1] if line[0].isdigit()} == expected, lines
 
 
-def test_a_clean_merge_of_main_near_the_change_keeps_one_way_ok(repo: Path) -> None:
-    lines = [f"line {n}\n" for n in range(1, 13)]
-    (repo / "code.py").write_text("".join(lines))
-    commit(repo, "base")
-    git(repo, "checkout", "-q", "-b", "pr")
-    (repo / "code.py").write_text("".join(lines[:4] + ["line 5 on the branch\n"] + lines[5:]))
-    commit(repo, "change line 5")
-    comments = bot_comments(repo, record(repo))
-    git(repo, "checkout", "-q", "main")
-    (repo / "code.py").write_text("".join(lines[:7] + ["line 8 on main\n"] + lines[8:]))
-    commit(repo, "change line 8")
-    git(repo, "checkout", "-q", "pr")
-    git(repo, "merge", "-q", "--no-edit", "main")
+@pytest.mark.parametrize(
+    ("key", "old", "new", "loosened"),
+    [
+        ("tool.ruff.lint.select", ["E", "B"], ["E"], True),
+        ("tool.ruff.lint.select", ["E"], ["E", "B"], False),
+        ("tool.ruff.lint.ignore", None, ["E501"], True),
+        ("tool.ruff.lint.per-file-ignores.tests/*", None, ["E501"], True),
+        ("tool.pytest.ini_options.addopts", None, "-p no:warnings", True),
+        ("tool.pytest.ini_options.markers", ["a"], ["a", "b"], False),
+        ("tool.pyright.reportMissingImports", "error", "warning", True),
+        ("tool.pyright.reportMissingImports", None, "none", True),
+        ("tool.pyright.reportMissingImports", None, "error", False),
+        ("tool.pytest.ini_options.python_files", None, ["nothing_*.py"], True),
+        ("tool.pyright.executionEnvironments", None, [{"root": "x"}], True),
+        ("tool.pyright.strictListInference", True, False, True),
+        ("tool.pyright.strictListInference", False, True, False),
+        ("tool.pyright.typeCheckingMode", "standard", "strict", False),
+        ("tool.ruff.line-length", 100, 120, True),
+        ("tool.pyright.strict", ["computer_history"], None, True),
+        ("tool.pyright.reportMissingImports", None, "warning", True),
+        ("tool.pyright.reportMissingImports", None, "information", True),
+        ("tool.pyright.reportMissingImports", None, True, False),
+        ("tool.pyright.strictListInference", None, False, True),
+        ("tool.pyright.typeCheckingMode", None, "off", True),
+        ("tool.pyright.typeCheckingMode", None, "basic", True),
+        ("tool.pyright.typeCheckingMode", None, "standard", True),
+        ("tool.pyright.typeCheckingMode", None, "strict", False),
+    ],
+)
+def test_a_strictness_change_counts_as_loosening_unless_it_clearly_tightens(
+    key: str, old: object, new: object, loosened: bool
+) -> None:
+    assert merge_risk.loosens(key, old, new) is loosened
 
-    assert (repo / "code.py").read_text().count("on ") == 2
-    assert approved(repo, comments)
+
+ONE_WAY = merge_risk.ONE_WAY_LABEL
+REASON = "5 guardrail: guard/hook.py (guard/**)"
+HEADLINE = (
+    "One-way door: auto-merge is off. Brandon merges this himself after reading the decision box."
+)
+NO_BOX = "the description doesn't open with a decision box"
 
 
-def test_the_risk_items_match_the_pull_request_template() -> None:
-    template = TEMPLATE.read_text(encoding="utf-8")
-    risk = template[template.index("## Risk") : template.index("## Testing")]
-    assert tuple(re.findall(r"^- (.+?):$", risk, re.MULTILINE)) == merge_risk.RISK_ITEMS
+def box_gaps(body: str) -> list[str]:
+    """What door's notice lists as missing from a one-way pull request's decision box."""
+    text = merge_risk.notice(Door.ONE_WAY, [REASON], {ONE_WAY}, body)
+    assert text is not None
+    _, _, gaps = text.partition("\nThe decision box still needs:\n")
+    return [line.removeprefix("- ") for line in gaps.splitlines()]
 
 
-FILLED_RISK = """## Risk
-- Why you're reading this: touches the spool handoff (trigger 2).
-- **What could go wrong**: a spool record is lost.
-- Why we think it won't: the handoff tests pass.
-- Not proven: None.
-- How you’d notice: status shows a gap.
-- How to undo: revert, then rebuild-signals.
-  - nothing else is left behind
-- Merge-conflict resolution: None
+def test_the_box_items_match_the_pull_request_template() -> None:
+    box = merge_risk.decision_box(TEMPLATE.read_text(encoding="utf-8"))
 
-## Testing
+    assert box is not None and box.one_way
+    assert tuple(label for label, _ in merge_risk.box_items(box)) == merge_risk.BOX_LABELS
+
+
+FILLED_BOX = """<!-- a note the template keeps -->
+> \U0001f6aa **Needs your OK: one-way (spool deletion)**
+> - **Decide:** Should ingest delete a spool file only when it is the file it read?
+> - **Why you should care:** captured activity could vanish unread.
+> - **If wrong:** a stretch of the day shows no window text.
+> - **My call:** approve — the new tests failed before the fix.
+> - **Undo:** revert and update.
+>   Files deleted in between stay gone.
+> - ✅ 270 Swift tests pass: Decide: not an item
+> - ❌ the TLA+ model is unchecked
+> - **Approve:** merge it yourself
+
+## What this does
 """
-WRONG = "a spool record is lost."
+WRONG = "a stretch of the day shows no window text."
+CALL = "approve — the new tests failed before the fix."
+ORDER = "decision box: put the items in this order: " + ", ".join(merge_risk.BOX_ITEMS)
+BAD_CALL = "'My call' must be approve or hold, then a reason"
 
 
 @pytest.mark.parametrize(
     ("body", "problem"),
     [
-        (FILLED_RISK, None),
-        (FILLED_RISK.replace("\n", "\r\n"), None),
-        (FILLED_RISK.replace("Not proven: None.", "**Not proven:** _None_"), None),
-        ("## What this does\n- x\n", "no '## Risk' section"),
-        ("## Risk\n\nNone: two-way door\n\n## Testing\n", "'Why you're reading this' is missing"),
+        (FILLED_BOX, None),
+        (FILLED_BOX.replace("\n", "\r\n"), None),
+        (FILLED_BOX.replace("> ", ""), None),
+        (FILLED_BOX.replace(CALL, "**hold** - the model check hasn't run"), None),
+        (FILLED_BOX.replace(WRONG, "None of the callers change."), None),
+        (re.sub(r"^> - ", "> 1. ", FILLED_BOX, flags=re.MULTILINE), None),
+        ("## What this does\n- x\n", "doesn't open with a decision box"),
         (
-            FILLED_RISK.replace("- How to undo: revert, then rebuild-signals.\n", ""),
-            "'How to undo' is missing",
+            "✅ **Two-way, merges itself.** Blast: low (docs)\n",
+            "opens with the two-way line, but this pull request is one-way",
+        ),
+        (FILLED_BOX.replace("(spool deletion)", "(<trigger name>)"), "names no trigger"),
+        (
+            FILLED_BOX.replace("> - **Undo:** revert and update.\n", ""),
+            "'Undo' is missing",
+        ),
+        (
+            FILLED_BOX.replace(
+                "> - **If wrong:** a stretch of the day shows no window text.\n", ""
+            ).replace("> - **Undo:**", f"> - **If wrong:** {WRONG}\n> - **Undo:**"),
+            ORDER,
+        ),
+        (
+            FILLED_BOX.replace(
+                "> - **Decide:**", "> - **Why you should care:** x\n> - **Decide:**"
+            ),
+            "Why you should care appears more than once",
         ),
         *(
-            (FILLED_RISK.replace(WRONG, value), "'What could go wrong' has no real content")
-            for value in ("**None**", "TBD", "_None_", "`None`", "N/A", "", "**None.**")
+            (FILLED_BOX.replace(WRONG, value), "'If wrong' has no real content")
+            for value in (
+                "**None**",
+                "TBD",
+                "_None_",
+                "`None`",
+                "N/A",
+                "",
+                "<what you'd see>",
+                "<what you'd see> mostly",
+            )
         ),
-        (FILLED_RISK.replace("Not proven: None.", "Not proven: TBD"), "'Not proven' has no real"),
-        (FILLED_RISK.replace(WRONG, "None of the callers change; tests cover it."), None),
-        (re.sub(r"^- ", "1. ", FILLED_RISK, flags=re.MULTILINE), None),
-        (
-            FILLED_RISK.replace(
-                "the handoff tests pass.", "the handoff tests pass:\n  ```\n## 3 passed\n  ```"
-            ),
-            None,
+        *(
+            (FILLED_BOX.replace(CALL, value), BAD_CALL)
+            for value in (
+                "approve | hold — <one reason>",
+                "approve / hold — <one reason>",
+                "approve or hold — a reason",
+                "approve — <one reason>",
+                "hold",
+                "approve —",
+                "maybe — why",
+            )
         ),
     ],
     ids=[
         "filled",
         "crlf",
-        "optional-none-in-markup",
-        "no-section",
-        "whole-section-none",
+        "not-quoted",
+        "hold-in-bold",
+        "sentence-starting-with-none",
+        "numbered-items",
+        "no-box",
+        "two-way-line",
+        "trigger-placeholder",
         "item-missing",
+        "out-of-order",
+        "twice",
         "bold-none",
         "tbd",
         "italic-none",
         "code-none",
         "n-a",
         "empty",
-        "bold-none-with-period",
-        "optional-tbd",
-        "sentence-starting-with-none",
-        "numbered-items",
-        "heading-inside-a-code-fence",
+        "template-hint",
+        "partial-template-hint",
+        "call-template",
+        "call-template-slash",
+        "call-template-or",
+        "call-reason-hint",
+        "call-without-reason",
+        "call-dash-only",
+        "call-neither",
     ],
 )
-def test_a_one_way_door_needs_every_risk_item_filled_in(body: str, problem: str | None) -> None:
-    found = merge_risk.risk_problems(body)
+def test_a_one_way_door_needs_every_box_item_filled_in_in_order(
+    body: str, problem: str | None
+) -> None:
+    found = box_gaps(body)
     assert found == [] if problem is None else any(problem in p for p in found), found
 
 
-def test_the_untouched_template_leaves_every_risk_item_empty() -> None:
-    found = merge_risk.risk_problems(TEMPLATE.read_text(encoding="utf-8"))
-    assert len(found) == len(merge_risk.RISK_ITEMS)
+def test_the_untouched_template_leaves_the_box_empty() -> None:
+    box = merge_risk.decision_box(TEMPLATE.read_text(encoding="utf-8"))
+    assert box is not None
+    assert len(merge_risk.box_problems(box)) == 1 + len(merge_risk.BOX_ITEMS)
 
 
-ONE_WAY, APPROVED = merge_risk.ONE_WAY_LABEL, merge_risk.APPROVED_LABEL
+def test_a_two_way_door_gets_no_notice() -> None:
+    assert merge_risk.notice(Door.TWO_WAY, [], set(), "") is None
 
 
-@pytest.mark.parametrize(
-    ("door", "labels", "body", "held"),
-    [
-        (Door.TWO_WAY, set(), "", False),
-        (Door.ONE_WAY, set(), FILLED_RISK, True),
-        (Door.ONE_WAY, {ONE_WAY, APPROVED}, FILLED_RISK, False),
-        (Door.ONE_WAY, {ONE_WAY, APPROVED}, "", True),
-        (Door.TWO_WAY, {ONE_WAY}, FILLED_RISK, True),
-        (Door.TWO_WAY, {ONE_WAY, APPROVED}, FILLED_RISK, False),
-    ],
-    ids=[
-        "two-way",
-        "one-way-unapproved",
-        "one-way-approved",
-        "approved-without-risk",
-        "labelled-by-the-classifier",
-        "labelled-and-approved",
-    ],
-)
-def test_a_one_way_door_is_held_until_brandon_approves_it_with_a_risk_section(
-    door: object, labels: set[str], body: str, held: bool
+def test_a_one_way_door_gets_a_notice_with_the_rules_that_matched() -> None:
+    text = merge_risk.notice(Door.ONE_WAY, [REASON], set(), FILLED_BOX)
+
+    assert text == f"{merge_risk.NOTICE_MARKER}\n{HEADLINE}\n\nWhy it's one-way:\n- `{REASON}`\n"
+
+
+def test_a_missing_decision_box_is_listed_in_the_notice() -> None:
+    assert box_gaps("## What this does\n- x\n") == [
+        f"{NO_BOX} ('Needs your OK: one-way (<trigger>)', docs/agents/pull-requests.md)"
+    ]
+
+
+def test_a_two_way_line_on_a_one_way_pull_request_is_listed_in_the_notice() -> None:
+    assert box_gaps("Two-way, merges itself. Blast: low\n") == [
+        "the description opens with the two-way line, but this pull request is one-way"
+    ]
+
+
+def test_a_labelled_pull_request_stays_one_way_when_no_rule_matches() -> None:
+    text = merge_risk.notice(Door.TWO_WAY, [], {ONE_WAY}, FILLED_BOX)
+
+    assert text is not None
+    assert f"- labelled `{ONE_WAY}`; no path rule matches" in text
+
+
+def test_a_path_in_the_notice_cant_break_out_of_its_code_span() -> None:
+    text = merge_risk.notice(Door.ONE_WAY, ["5 guardrail: a`b\n@c.py (**)"], set(), FILLED_BOX)
+
+    assert text is not None
+    assert "- `5 guardrail: a'b?@c.py (**)`\n" in text
+
+
+def notice_cli(repo: Path, labels: str = "", body: str = "", head: str = "pr") -> tuple[int, str]:
+    (repo / ".git" / "labels").write_text(labels)
+    (repo / ".git" / "body").write_text(body)
+    done = script(
+        repo,
+        *("notice", "--base", "main", "--head", head),
+        *("--labels-file", str(repo / ".git" / "labels")),
+        *("--body-file", str(repo / ".git" / "body")),
+    )
+    return done.returncode, done.stdout
+
+
+@pytest.fixture
+def ruled_repo(repo: Path) -> Path:
+    write_rules(repo, "guard/**  # 5 guardrail\n")
+    commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "pr")
+    return repo
+
+
+def test_the_notice_command_passes_a_one_way_door_with_no_decision_box(
+    ruled_repo: Path,
 ) -> None:
-    assert bool(merge_risk.gate(door, labels, body)) is held
+    (ruled_repo / "guard" / "hook.py").write_text("x = 2\n")
+    commit(ruled_repo, "change")
+
+    code, out = notice_cli(ruled_repo)
+
+    assert code == 0
+    assert out.startswith(f"{merge_risk.NOTICE_MARKER}\n{HEADLINE}\n")
+    assert f"- `{REASON}`" in out
+    assert f"- {NO_BOX}" in out
+
+
+def test_the_notice_command_prints_nothing_for_a_two_way_door(ruled_repo: Path) -> None:
+    (ruled_repo / "notes.md").write_text("changed\n")
+    commit(ruled_repo, "docs")
+
+    assert notice_cli(ruled_repo) == (0, "")
+    assert notice_cli(ruled_repo, labels=f"{ONE_WAY}\n")[1].startswith(merge_risk.NOTICE_MARKER)
+
+
+def test_the_notice_command_fails_when_it_cant_judge_the_change(ruled_repo: Path) -> None:
+    code, out = notice_cli(ruled_repo, head="no-such-ref")
+
+    assert code == 2
+    assert out == ""
+
+
+WORKFLOWS = REPO / ".github" / "workflows"
+DOOR_WORKFLOW = (WORKFLOWS / "door.yml").read_text(encoding="utf-8")
+
+
+def steps(workflow: str) -> list[str]:
+    return re.split(r"^ {6}- ", workflow, flags=re.MULTILINE)[1:]
+
+
+def test_door_reruns_when_auto_merge_is_turned_on() -> None:
+    types = re.search(r"pull_request_target:\n\s+types: \[(.*)\]", DOOR_WORKFLOW)
+
+    assert types is not None
+    assert "auto_merge_enabled" in [t.strip() for t in types[1].split(",")]
+
+
+def test_door_turns_auto_merge_off_in_a_step_that_fails_the_job_if_it_cant() -> None:
+    disable = [step for step in steps(DOOR_WORKFLOW) if "--disable-auto" in step]
+
+    assert len(disable) == 1
+    assert "if: steps.judge.outputs.one_way == 'yes'" in disable[0]
+    assert "continue-on-error" not in disable[0]
+    assert disable[0].rstrip().endswith('[ "$(armed)" = false ]')
+
+
+def test_door_checks_out_the_base_so_no_pull_request_code_runs_with_its_token() -> None:
+    checkout = steps(DOOR_WORKFLOW)[0]
+
+    assert "ref: ${{ github.event.pull_request.base.ref }}" in checkout
+    assert "persist-credentials: false" in checkout
+
+
+def test_door_finds_its_own_comment_by_the_marker_the_script_writes() -> None:
+    post = [step for step in steps(DOOR_WORKFLOW) if "issues/comments/" in step]
+
+    assert len(post) == 1
+    assert f'startswith("{merge_risk.NOTICE_MARKER}")' in post[0]
+
+
+@pytest.mark.parametrize("workflow", sorted(p.name for p in WORKFLOWS.glob("*.yml")))
+def test_no_workflow_turns_auto_merge_on_or_removes_the_one_way_label(workflow: str) -> None:
+    text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+
+    for merge in re.findall(r"gh pr merge[^\n]*", text):
+        assert "--disable-auto" in merge, merge
+    assert f"labels/{ONE_WAY}" not in text
+    assert "--remove-label" not in text

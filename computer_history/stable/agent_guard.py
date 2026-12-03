@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from computer_history.failures import CommandFailed
 from computer_history.host import CheckOutcome, GitState, Host, HostError
 from computer_history.stable.gate import CAPTURE_AGENT_GATE, COMMITS_SEARCHED, gate_verdict
 from computer_history.stable.layout import Layout
@@ -34,7 +35,7 @@ class GuardVerdict:
     unmet: tuple[Unmet, ...]
 
 
-class GuardFailed(Exception):
+class GuardFailed(CommandFailed):
     """The guard could not read the checkout's git state."""
 
 

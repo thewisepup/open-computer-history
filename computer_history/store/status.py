@@ -97,8 +97,7 @@ def status_reads(
     return checked, table_counts(conn)
 
 
-# The earliest start of a source observation that can still reach the time, or '' when unknown.
-_EARLIEST_START = (
+EARLIEST_START = (
     "COALESCE((SELECT strftime('%Y-%m-%dT%H:%M:%S', ?, '-' || longest_seconds || ' seconds')"
     " FROM observation_lengths WHERE source = ?), '')"
 )
@@ -117,7 +116,7 @@ def find_gaps(
         raise ValueError(f"find_gaps range is empty: [{start_text}, {end_text})")
     rows = conn.execute(
         "SELECT started_at, ended_at FROM observations "
-        f"WHERE source = ? AND started_at >= {_EARLIEST_START} AND started_at < ? "
+        f"WHERE source = ? AND started_at >= {EARLIEST_START} AND started_at < ? "
         "AND ended_at > ? AND ended_at > started_at ORDER BY started_at",
         (source, start_text, source, end_text, start_text),
     )
@@ -156,7 +155,7 @@ def payload_values(
     columns = ", ".join(_VALUE for _ in paths)
     rows = conn.execute(
         f"SELECT started_at, ended_at, source_id, {columns} FROM observations "
-        f"WHERE source = ? AND started_at >= {_EARLIEST_START} AND started_at <= ? "
+        f"WHERE source = ? AND started_at >= {EARLIEST_START} AND started_at <= ? "
         "AND ended_at >= ? ORDER BY started_at, id",
         (*paths, source, utc_iso(start), source, utc_iso(end), utc_iso(start)),
     )

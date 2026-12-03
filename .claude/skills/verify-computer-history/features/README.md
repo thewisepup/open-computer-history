@@ -19,6 +19,10 @@ index, then the feature file for what you are verifying.
 - Treat command lines as literal; the quoted output strings are the CLI's own.
 - A feature that needs a fresh database starts its own run (`$C down`, then
   `eval "$($C up)"`).
+- A global flag written before the command (`$C cli --log-level debug ingest`)
+  hides the command from `chv cli`, which then adds no `--aw-url`: pass
+  `--aw-url` yourself, as [global flags](./global-flags.md) shows, or the run
+  reads the real ActivityWatch.
 
 ## Proof and skip reporting
 
@@ -51,3 +55,28 @@ then `Sub-features`, `How to get to it (user POV)`, `Driving it with chv`
 - [Logs](./logs.md): reading the run's JSON log back, filtered.
 - [Watchdog](./watchdog.md): the capture agent, ActivityWatch and backend
   checks the stable install runs every minute.
+- [Dev build-db](./dev-build-db.md): a synthetic dataset built into a folder,
+  the cache, the refusals, `--force` and same-inputs determinism.
+- [Global flags](./global-flags.md): `--aw-url`, `--spool-path`,
+  `--log-level` and `--spool-reads` as a run passes them.
+
+## Not driven by agents
+
+These parts of the CLI README are never driven by a run; report them as not
+driven, with the reason given here.
+
+- `install` / `uninstall`, `update` / `rollback`: they change the stable
+  install and its LaunchAgents. Covered by the fake-host unit tests
+  (`tests/fake_host.py`) and a manual pass on the Mac.
+- `install-agent`: it replaces the real capture agent in `~/Applications`
+  and registers it with launchd. Covered by the fake-host tests in
+  `tests/unit/test_agent_install_guard.py`.
+- `dev snapshot`: its source is always the live database.
+- `check-agent-install`: reads the real checkout, GitHub CI and the stable
+  install. Covered by `tests/unit/test_agent_install_guard.py`; it is
+  planned for deletion.
+- `dev perf` / `dev bench`: CI gates, not user-facing behaviour.
+- A dev run refused the live folder (Profiles): the command has to name the
+  live folder, which `.claude/hooks/guard-live-data.py` blocks. Covered by
+  `tests/unit/test_profile.py` (`test_dev_is_refused_the_live_database`);
+  `dev build-db`'s own refusal is driven on the run's folder instead.

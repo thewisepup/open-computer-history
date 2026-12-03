@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Generator, Iterable
+from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import NamedTuple
 
-from computer_history.logs import progress_step
+from computer_history.failures import CommandFailed
+from computer_history.logs import fields, progress_step
 from computer_history.store.db import transaction
+from computer_history.store.status import EARLIEST_START
+from computer_history.store.timefmt import to_utc, utc_iso
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +41,38 @@ class Signal:
 Projector = Callable[[str, str], Signal | None]
 
 
+@dataclass(frozen=True)
+class SignalSpan:
+    """One signal's source, time and the fields a digest shows."""
+
+    source: str
+    started_at: datetime
+    ended_at: datetime
+    app: str | None
+    domain: str | None
+    title: str | None
+
+
+def signals_between(
+    conn: sqlite3.Connection, sources: Iterable[str], start: datetime, end: datetime
+) -> list[SignalSpan]:
+    """The signals of the sources that overlap the span, oldest first."""
+    start_text, end_text = utc_iso(start), utc_iso(end)
+    found: list[SignalSpan] = []
+    for source in sources:
+        rows = conn.execute(
+            "SELECT started_at, ended_at, app, domain, title FROM signals "
+            f"WHERE source = ? AND started_at >= {EARLIEST_START} AND started_at < ? "
+            "AND ended_at > ?",
+            (source, start_text, source, end_text, start_text),
+        )
+        found += [
+            SignalSpan(source, to_utc(a), to_utc(b), app, domain, title)
+            for a, b, app, domain, title in rows
+        ]
+    return sorted(found, key=lambda span: (span.started_at, span.source))
+
+
 class UnclaimedSource(LookupError):
     def __init__(self, source: str) -> None:
         super().__init__(f"no source adapter projects observations from {source!r}")
@@ -49,6 +86,28 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 SignalRow = tuple[int, str, str, str, Signal]
+
+
+_SET_PROJECTION = """
+INSERT INTO signals_projection (id, version) VALUES (1, ?)
+ON CONFLICT (id) DO UPDATE SET version = excluded.version
+"""
+
+_STAMP_PROJECTION_IF_NO_SIGNALS = """
+INSERT INTO signals_projection (id, version)
+SELECT 1, ? WHERE NOT EXISTS (SELECT 1 FROM signals)
+ON CONFLICT (id) DO UPDATE SET version = excluded.version
+"""
+
+
+def projection_version(conn: sqlite3.Connection) -> int | None:
+    """The projection version stored signals were made with, or None if none is recorded."""
+    row = conn.execute("SELECT version FROM signals_projection WHERE id = 1").fetchone()
+    return None if row is None else row[0]
+
+
+def stamp_projection_if_no_signals(conn: sqlite3.Connection, version: int) -> None:
+    conn.execute(_STAMP_PROJECTION_IF_NO_SIGNALS, (version,))
 
 
 def write_signals(conn: sqlite3.Connection, rows: Iterable[SignalRow]) -> None:
@@ -85,6 +144,18 @@ class RebuildAborted(RuntimeError):
         self.unclaimed = unclaimed
 
 
+class RebuildDatabaseError(CommandFailed, sqlite3.OperationalError):
+    """SQLite refused the rebuild's reads or writes."""
+
+
+@contextmanager
+def _as_rebuild_database_error() -> Generator[None]:
+    try:
+        yield
+    except sqlite3.OperationalError as exc:
+        raise RebuildDatabaseError(str(exc)) from exc
+
+
 def rebuild_signals(
     conn: sqlite3.Connection,
     project: Projector,
@@ -92,8 +163,11 @@ def rebuild_signals(
     claimed: Collection[str] | None = None,
     batch_size: int = DEFAULT_BATCH_SIZE,
     allow_shrink: bool = False,
+    projection: int | None = None,
 ) -> RebuildResult:
-    """Wipe the signals table and re-project every observation in one transaction."""
+    """Wipe the signals table and re-project every observation in one transaction, recording
+    the projection version when given.
+    """
     if conn.in_transaction:
         raise RuntimeError(
             "rebuild_signals opens its own transaction; it must not be called inside transaction()"
@@ -115,7 +189,7 @@ def rebuild_signals(
                 failed_ids=tuple(failed_ids),
             )
 
-    with transaction(conn):
+    with _as_rebuild_database_error(), transaction(conn):
         if claimed is not None:
             _refuse_unclaimed(conn, claimed)
         before = conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
@@ -130,7 +204,7 @@ def rebuild_signals(
             if scanned % step == 0:
                 log.info(
                     "rebuild progress",
-                    extra={"scanned": scanned, "observations": total, "projected": projected},
+                    extra=fields(scanned=scanned, observations=total, projected=projected),
                 )
             try:
                 signal = project(source, payload)
@@ -142,15 +216,13 @@ def rebuild_signals(
                     failed_ids.append(observation_id)
                     log.warning(
                         "observation skipped: its payload cannot be projected",
-                        extra={
-                            "observation_id": observation_id,
-                            "source": source,
-                            "error": type(exc).__name__,
-                        },
+                        extra=fields(
+                            observation_id=observation_id, source=source, error=type(exc).__name__
+                        ),
                     )
                     log.debug(
                         "projection error",
-                        extra={"observation_id": observation_id, "error": repr(exc)},
+                        extra=fields(observation_id=observation_id, error=repr(exc)),
                     )
                 check_failures(total)
                 continue
@@ -166,7 +238,7 @@ def rebuild_signals(
         if failed > MAX_LOGGED_FAILURES:
             log.warning(
                 "more observations skipped, not logged one by one",
-                extra={"unlogged": failed - MAX_LOGGED_FAILURES},
+                extra=fields(unlogged=failed - MAX_LOGGED_FAILURES),
             )
         check_failures(total)
         if (
@@ -181,6 +253,8 @@ def rebuild_signals(
                 failed_ids=tuple(failed_ids),
                 shrink=True,
             )
+        if projection is not None:
+            conn.execute(_SET_PROJECTION, (projection,))
     return RebuildResult(
         signals_before=before,
         signals_after=projected,

@@ -1,8 +1,5 @@
 name: Auto-merge digest
 
-# Once a day, lists on the "Auto-merge digest" issue every pull request that
-# merged since the last digest without Brandon's one-way-ok. No AI, no checkout.
-
 on:
   schedule:
     - cron: "17 14 * * *"
@@ -19,6 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      contents: read
       issues: write
       pull-requests: read
     env:
@@ -26,46 +24,93 @@ jobs:
       REPO: ${{ github.repository }}
       TITLE: Auto-merge digest
     steps:
-      - name: Comment the merges since the last digest
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/merge-risk
+            scripts/script_import.py
+            scripts/waiting-on-you
+          sparse-checkout-cone-mode: false
+      - name: Find the digest issue, creating it the first time
+        id: issue
         run: |
-          issue=$(gh issue list --repo "$REPO" --state open --search "\"$TITLE\" in:title" --json number,title \
-            --jq '.[] | select(.title == "Auto-merge digest") | .number' | head -n 1)
-          since=""
-          if [ -n "$issue" ]; then
-            since=$(gh api --paginate "repos/$REPO/issues/$issue/comments?per_page=100" \
-              --jq '[.[] | select(.user.login == "github-actions[bot]")] | last | .created_at // empty' | tail -n 1)
-          fi
-          since=${since:-$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)}
-          echo "merged after $since"
-          gh pr list --repo "$REPO" --state merged --limit 200 --search "merged:>=${since%%T*}" \
-            --json number,title,body,mergedAt > "$RUNNER_TEMP/merged.json"
-          lines=()
-          while IFS=$'\t' read -r n title door; do
-            approved=$(gh api --paginate "repos/$REPO/issues/$n/events?per_page=100" \
-              --jq '.[] | select(.event == "labeled" and .label.name == "one-way-ok") | .id')
-            [ -z "$approved" ] || continue
-            lines+=("- #$n $title — \`$door\`")
-          done < <(jq -r --arg since "$since" '
-            .[] | select(.mergedAt > $since) | [
-              .number,
-              (.title | gsub("[\t\n\r`]"; " ") | gsub("@"; "@&#8203;")),
-              ((.body // "") | split("\n")
-                | map(select(test("^\\s*([-*]\\s*)?Door:")) | sub("^\\s*([-*]\\s*)?"; ""))
-                | first // "no Door line" | gsub("[\t\r`]"; " "))
-            ] | @tsv' "$RUNNER_TEMP/merged.json" | sort -n)
-          if [ "${#lines[@]}" -eq 0 ]; then
-            echo "nothing merged without one-way-ok since $since"
-            exit 0
-          fi
-          if [ -z "$issue" ]; then
+          read -r issue _ < <(gh issue list --repo "$REPO" --state all --search "\"$TITLE\" in:title" \
+            --json number,title,state | jq -r --arg title "$TITLE" \
+            '[.[] | select(.title == $title)] | sort_by(.state != "OPEN") | .[0] // empty | "\(.number) \(.state)"') || true
+          if [ -z "${issue:-}" ]; then
             url=$(gh issue create --repo "$REPO" --title "$TITLE" \
-              --body "Once a day, the \`digest\` job in \`.github/workflows/digest.yml\` lists here every pull request that merged without \`one-way-ok\`, with its Door and Blast line.")
+              --body "Once a day, the \`digest\` job in \`.github/workflows/digest.yml\` comments here every pull request that auto-merged (merged without \`door:one-way\`), with the decision box line it merged with, and keeps the list below of one-way pull requests waiting for you.")
             issue=${url##*/}
           fi
+          [[ "$issue" =~ ^[0-9]+$ ]] || { echo "unexpected issue number: $issue"; exit 1; }
+          echo "number=$issue" >> "$GITHUB_OUTPUT"
+      - name: Comment the merges since the last digest
+        env:
+          ISSUE: ${{ steps.issue.outputs.number }}
+        run: |
+          until=$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          since=$(gh api --paginate "repos/$REPO/issues/$ISSUE/comments?per_page=100" \
+            --jq '.[] | select(.user.login == "github-actions[bot]") | .body' \
+            | sed -n 's/^<!-- digest until=\([0-9TZ:-]*\) -->$/\1/p' | tail -n 1)
+          since=${since:-$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)}
+          echo "merged after $since, up to $until"
+          gh api --paginate -X GET search/issues -f per_page=100 \
+            -f q="repo:$REPO is:pr is:merged merged:>=${since%%T*}" --jq '.items[]' \
+            | jq -s . > "$RUNNER_TEMP/merged.json"
+          mapfile -t lines < <(jq -r --arg since "$since" --arg until "$until" '
+            .[]
+            | select(.pull_request.merged_at > $since and .pull_request.merged_at <= $until)
+            | select([.labels[].name] | index("door:one-way") | not)
+            | [
+                .number,
+                (.title | gsub("[\t\n\r`]"; " ") | gsub("@"; "@&#8203;")),
+                ((.body // "") | split("\n")
+                  | map(select(test("Two-way, merges itself|Needs your OK: one-way|^\\s*([-*]\\s*)?Door:"))
+                    | sub("^\\s*>?\\s*([-*]\\s*)?"; ""))
+                  | first // "no decision box" | gsub("[\t\r`]"; " ") | gsub("\\*"; "") | .[0:200])
+              ]
+            | "- #\(.[0]) \(.[1]) — `\(.[2])`"' "$RUNNER_TEMP/merged.json" | sort -t'#' -k2 -n)
+          if [ "${#lines[@]}" -eq 0 ]; then
+            echo "nothing merged without door:one-way between $since and $until"
+            exit 0
+          fi
+          gh api -X PATCH "repos/$REPO/issues/$ISSUE" -f state=open > /dev/null
           {
-            echo "Merged since $since without \`one-way-ok\`:"
+            echo "Auto-merged between $since and $until (no \`door:one-way\`):"
             echo
             printf '%s\n' "${lines[@]}"
+            echo
+            echo "<!-- digest until=$until -->"
           } > "$RUNNER_TEMP/digest.md"
           cat "$RUNNER_TEMP/digest.md"
-          gh issue comment "$issue" --repo "$REPO" --body-file "$RUNNER_TEMP/digest.md"
+          gh issue comment "$ISSUE" --repo "$REPO" --body-file "$RUNNER_TEMP/digest.md"
+      - name: Keep the list of one-way pull requests waiting for Brandon
+        env:
+          ISSUE: ${{ steps.issue.outputs.number }}
+        run: |
+          gh api --paginate "repos/$REPO/issues?state=open&labels=door%3Aone-way&per_page=100" \
+            --jq '.[] | select(.pull_request)
+              | {number, body, created_at}' | jq -s . > "$RUNNER_TEMP/open.json"
+          : > "$RUNNER_TEMP/since"
+          for n in $(jq -r '.[].number' "$RUNNER_TEMP/open.json"); do
+            since=$(gh api --paginate "repos/$REPO/issues/$n/events?per_page=100" \
+              --jq '.[] | select(.event == "labeled" and .label.name == "door:one-way") | .created_at' | sed -n '$p')
+            jq -n --argjson n "$n" --arg since "$since" '{($n | tostring): $since}' >> "$RUNNER_TEMP/since"
+          done
+          jq -s 'add // {}' "$RUNNER_TEMP/since" > "$RUNNER_TEMP/since.json"
+          jq --slurpfile since "$RUNNER_TEMP/since.json" \
+            '[.[] | .since = (($since[0][.number | tostring] // "") as $s | if $s == "" then .created_at else $s end)]' \
+            "$RUNNER_TEMP/open.json" > "$RUNNER_TEMP/prs.json"
+          gh api "repos/$REPO/issues/$ISSUE" --jq '.body // ""' > "$RUNNER_TEMP/body.md"
+          python3 -I scripts/waiting-on-you --prs "$RUNNER_TEMP/prs.json" \
+            --issue-body "$RUNNER_TEMP/body.md" --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --body-out "$RUNNER_TEMP/new.md" --comment-out "$RUNNER_TEMP/mention.md"
+          if [ "$(cat "$RUNNER_TEMP/body.md")" != "$(cat "$RUNNER_TEMP/new.md")" ]; then
+            gh api -X PATCH "repos/$REPO/issues/$ISSUE" -F "body=@$RUNNER_TEMP/new.md" > /dev/null
+          fi
+          if [ -s "$RUNNER_TEMP/mention.md" ]; then
+            gh api -X PATCH "repos/$REPO/issues/$ISSUE" -f state=open > /dev/null
+            gh issue comment "$ISSUE" --repo "$REPO" --body-file "$RUNNER_TEMP/mention.md"
+          fi

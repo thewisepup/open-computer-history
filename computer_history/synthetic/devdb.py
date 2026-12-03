@@ -6,8 +6,10 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from computer_history.failures import LIBRARY_FAILURES, named
 from computer_history.sources.capture_spool import configured_spool_path
 from computer_history.store import (
+    LiveDatabaseRefused,
     Profile,
     configured_db_path,
     default_db_path,
@@ -16,8 +18,13 @@ from computer_history.store import (
     refuse_live,
     sidecars,
 )
-from computer_history.synthetic.build import DATABASE_NAME, MANIFEST_NAME
-from computer_history.synthetic.cache import CachedDataset, cached_dataset, copy_dataset
+from computer_history.synthetic.build import DATABASE_NAME, MANIFEST_NAME, BuildFailed
+from computer_history.synthetic.cache import (
+    CachedDataset,
+    cache_root,
+    cached_dataset,
+    copy_dataset,
+)
 from computer_history.synthetic.generate import DatasetInputs
 
 KNOWN_DATABASE_NAMES = (DATABASE_NAME, *(path.name for path in sidecars(Path(DATABASE_NAME))))
@@ -38,7 +45,7 @@ class DevDatabase:
     copied: tuple[Path, ...]
 
 
-def live_folders(explicit_db: str | os.PathLike[str] | None, profile: Profile) -> tuple[Path, ...]:
+def _live_folders(explicit_db: str | os.PathLike[str] | None, profile: Profile) -> tuple[Path, ...]:
     default = default_db_path(profile)
     configured = (configured_db_path(None, profile), configured_db_path(explicit_db, profile))
     folders = {live_folder(), default.parent, *(db.parent for db in configured)}
@@ -50,27 +57,35 @@ def make_dev_database(
     inputs: DatasetInputs,
     out: Path,
     *,
-    cache: Path,
-    live: Sequence[Path],
+    explicit_db: str | os.PathLike[str] | None,
+    profile: Profile,
     force: bool = False,
 ) -> DevDatabase:
-    """Build or reuse the cached dataset and copy its files into the out folder."""
-    target = out.expanduser().resolve()
-    refuse_live([target], live)
-    if target.exists() and not target.is_dir():
-        raise OutputNotAFolder(f"{out} is a file, not a folder")
-    _refuse_existing(out, _in_the_way(target, KNOWN_NAMES), force)
-    dataset = cached_dataset(inputs, cache)
-    names = [*(item.name for item in sorted(dataset.folder.iterdir())), *KNOWN_NAMES]
-    refuse_live([target / name for name in names], live, replaced=True)
-    in_the_way = _in_the_way(target, names)
-    _refuse_existing(out, in_the_way, force)
-    for path in in_the_way:
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
-        else:
-            path.unlink()
-    return DevDatabase(dataset, copy_dataset(dataset, target))
+    """Build or reuse the cached dataset and copy its files into the out folder, never one of
+    the profile's live folders.
+    """
+    try:
+        live = _live_folders(explicit_db, profile)
+        target = out.expanduser().resolve()
+        refuse_live([target], live)
+        if target.exists() and not target.is_dir():
+            raise OutputNotAFolder(f"{out} is a file, not a folder")
+        _refuse_existing(out, _in_the_way(target, KNOWN_NAMES), force)
+        dataset = cached_dataset(inputs, cache_root())
+        names = [*(item.name for item in sorted(dataset.folder.iterdir())), *KNOWN_NAMES]
+        refuse_live([target / name for name in names], live, replaced=True)
+        in_the_way = _in_the_way(target, names)
+        _refuse_existing(out, in_the_way, force)
+        for path in in_the_way:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+        return DevDatabase(dataset, copy_dataset(dataset, target))
+    except (LiveDatabaseRefused, OutputExists, OutputNotAFolder):
+        raise
+    except LIBRARY_FAILURES as exc:
+        raise BuildFailed(named(exc)) from exc
 
 
 def _refuse_existing(out: Path, in_the_way: Sequence[Path], force: bool) -> None:

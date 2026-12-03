@@ -432,6 +432,9 @@ Screenshots:
 Rows:
   ...
 
+Classification:
+  off: no API key, run `classifier set-key`
+
 Backups:
   latest        2026-11-20, taken 2026-11-20 08:14 (11h 13m ago), 18.8 MB
   daily         7 kept (the newest 7), oldest 2026-11-14
@@ -462,7 +465,9 @@ Stable watchdog:
 ```
 
 Read-only: it never creates, migrates or writes, never changes the spool, and
-never notifies. Everything down to `Backups:` is the given database's own; the
+never notifies. Everything down to `Backups:` is the given database's own, and
+`Classification:` checks this profile's Keychain entry for the OpenRouter key
+without reading the key; the
 three `Stable` sections describe the stable install whichever profile runs.
 `Watchdog checks` are the watchdog's findings, judged now by its thresholds,
 in the same words as `Stable watchdog`. Gaps are unobserved time, never assumed
@@ -485,6 +490,17 @@ Watchdog checks (run now, nothing notified):
   backend        FAILING: running, but its cycles fail (ingest alerts on that), last seen 2026-12-01 15:46 (8s ago) (aw-afk: database is locked)
 ```
 
+When the stored signals were projected before this code's scrubber (older
+signals may still hold API keys, tokens and passwords), the database section
+says so and names the fix:
+
+```
+Database:      .../history.db (5.2 MB, schema v7)
+ActivityWatch: http://127.0.0.1:5600/api/0 (sources: aw-afk, aw-web, aw-window)
+Ingest:        ok, last cycle 2026-12-02 10:10 (20s ago)
+  note: signals were projected with projection v0, before this code's v1, and may still hold secrets; run `computer-history rebuild-signals`
+```
+
 Before the agent has stored anything, or with no screenshot records, its
 section is one line:
 
@@ -499,7 +515,8 @@ profile line moves to stderr), with the same exit code. Times are UTC ISO
 8601, sizes and durations raw numbers, enum values lowercase names
 (`ok`/`problem`/`failing`/`unknown`), and every coverage gap carries `"state":
 "unobserved"`. Sections the database cannot answer yet (`sources`,
-`coverage_gaps`, `capture_agent`, `screenshots`, `rows`) are `null`, and a
+`coverage_gaps`, `capture_agent`, `screenshots`, `rows`, `signals_projection`)
+are `null`, and a
 database not created yet reads `"state": "missing", "created": false`. Real
 output on a `dev build-db` day dataset with ActivityWatch down, trimmed to
 one entry per list:
@@ -564,6 +581,7 @@ computer-history status --db-path /tmp/dev/history.db --aw-url http://127.0.0.1:
   "capture_agent": {"reported": true, "spool": {"waiting": 0, "...": "..."}, "...": "..."},
   "screenshots": {"reported": true, "...": "..."},
   "rows": {"observations": 6564, "signals": 6515, "...": "..."},
+  "signals_projection": {"stored": 1, "code": 1, "current": true},
   "backups": {"overdue": true, "daily": [], "pre_update": [], "...": "..."},
   "stable_install": {"this_run": "dev", "...": "..."},
   "launch_agents": {"error": null, "agents": ["..."]},
@@ -604,11 +622,15 @@ Rebuilt signals in .../history.db from stored observations
   signals before        5,960
   signals after         5,960
   skipped                   0  (malformed payloads)
+  projection               v1  (secrets scrubbed)
 ```
 
 Wipes `signals` and re-projects every stored observation through its source
-adapter's projector. Needed only after changing a projector
-(`activitywatch/normalize.py`, `capture_spool/normalize.py`) or `text.py`. It
+adapter's projector, which also strips invisible characters and replaces
+secrets with typed markers such as `[secret:github-pat]`; observations keep the
+original. It records the projection version, so `status` stops saying to run
+it. Needed after changing how signals are projected, and once after updating
+to a version whose projection is newer. It
 aborts and rolls back when too many rows fail to project, when the result
 would shrink suspiciously, or when observations come from a source this
 version has no adapter for:
@@ -678,6 +700,148 @@ refuses while another process has the target open. It copies the database
 only, so screenshot paths in the copy point at files dev doesn't have, and it
 never migrates: `ingest` does.
 
+## classifier set-key — the OpenRouter API key
+
+```bash
+computer-history classifier set-key   # asks for the key; typing is hidden
+computer-history status               # Classification: api key set
+```
+
+```
+$ computer-history classifier set-key
+Profile dev (branch 281-model-client-seam at 1a2b3c4)
+OpenRouter API key (typing is hidden):
+Stored the OpenRouter API key in the Keychain entry "ComputerHistory-dev OpenRouter API key".
+$ computer-history classifier set-key
+Profile dev (branch 281-model-client-seam at 1a2b3c4)
+OpenRouter API key (typing is hidden):
+classifier set-key failed: no key given, nothing stored
+```
+
+The key goes into the login Keychain, never a file, the database or a log:
+dev's entry is `ComputerHistory-dev OpenRouter API key`, stable's
+`ComputerHistory OpenRouter API key`, so each profile can carry its own key
+and spending limit. Running it again replaces the key. With no key,
+classification is off and `status` says so.
+
+## classify — label settled time
+
+```bash
+computer-history classify --once   # one run over every settled window not yet decided
+```
+
+```
+$ computer-history classify --once
+Profile dev (branch 282-classify-tracer at 1a2b3c4)
+Classified 5 windows from 2026-11-17 10:00 to 2026-11-17 10:25 (run 1): 3 labelled, 2 afk
+  1 model call, 20000 input and 300 output tokens, $0.0004
+  1 block rebuilt
+$ computer-history classify --once
+Profile dev (branch 282-classify-tracer at 1a2b3c4)
+Nothing to classify: every settled window from 2026-11-17 10:00 to 2026-11-17 10:25 is decided.
+```
+
+Without an API key it refuses:
+
+```
+$ computer-history classify --once
+Profile dev (branch 282-classify-tracer at 1a2b3c4)
+classify failed: no API key, run `classifier set-key`
+```
+
+Each model call keeps a row with its exact prompt, raw reply, errors, tokens,
+cost and latency for 30 days; every run prunes older ones. The log carries
+only counts, ids, timings and error types, never captured or reply text, and
+each call's records name the run and the call (`classification_run=2
+call=2`), the ids `classify inspect` and `classify runs` show.
+
+## classify inspect — why a window got its outcome
+
+```bash
+computer-history classify inspect --window 2026-11-17T10:07                 # local time
+computer-history classify inspect --window 2026-11-17T18:05:00Z --show-prompt
+```
+
+It shows the window holding that time: its ledger row, the run that decided
+it, and every kept call that asked about it, with the reply and errors. The
+prompt holds captured titles and text, so it is printed only with
+`--show-prompt`. Real output:
+
+```
+$ computer-history classify inspect --window 2026-11-17T10:07
+Profile dev (branch 286-classify-inspect-runs at 1a2b3c4)
+Window 2026-11-17 10:05-10:10 (local time), 2026-11-17T18:05:00Z
+Ledger: labelled by run 1, attempt 1
+  Computer History, confidence 0.90
+  summary: Wrote the call audit
+  tags: sqlite
+Run 1: completed, started 2026-11-17 11:00, openai/gpt-oss-120b, digest v1
+  5 windows from 2026-11-17 10:00 to 2026-11-17 10:25: 3 labelled, 2 afk
+  20000 input and 300 output tokens, $0.0004
+Call 1 (run 1) at 2026-11-17 11:00: 3 windows, 0.0s, 20000 input and 300 output tokens, $0.0004
+  prompt: 2 messages, 853 characters (--show-prompt prints it)
+  reply:
+    {"labels": [{"window": "2026-11-17T18:00:00Z", "project": "Computer History", ...}]}
+  errors: none
+```
+
+With `--show-prompt` each message follows `prompt:` under its role:
+
+```
+  prompt:
+    [system]
+    You label how a person spent five-minute classification windows of computer activity.
+    ...
+    [user]
+    [2026-11-17T18:00:00Z] attended 5m · AFK 0s · unobserved 0s
+    Cursor (5m): store/calls.py (5m)
+```
+
+A window with no ledger row says `Ledger: no row, so the window is still to
+do`; a call that brought nothing back shows `reply: none, the call brought
+nothing back` and its error, such as `ModelTimeout: OpenRouter did not answer
+within 120s`.
+
+## classify runs — recent classification runs
+
+```bash
+computer-history classify runs              # the 20 most recent
+computer-history classify runs --limit 5
+```
+
+```
+$ computer-history classify runs
+Profile dev (branch 286-classify-inspect-runs at 1a2b3c4)
+Recent classification runs, newest first:
+  run 2  2026-11-17 12:00  failed (ModelTimeout)  7 windows (7 unobserved)  1 call, 1 failed  $0.0000
+  run 1  2026-11-17 11:00  completed  5 windows (3 labelled, 2 afk)  1 call, 0 failed  $0.0004
+```
+
+A failed call is one whose reply was rejected or that brought nothing back.
+A run older than 30 days shows `calls pruned` once its calls are gone.
+
+## timeline — where a day went
+
+```bash
+computer-history timeline                     # today, local time
+computer-history timeline --date 2026-11-17   # another day
+computer-history timeline --json              # the same day as one JSON object
+```
+
+```
+$ computer-history timeline --date 2026-11-17
+Profile dev (branch 282-classify-tracer at 1a2b3c4)
+Timeline for 2026-11-17 (local time):
+  23:30-23:40      10m  Computer History: second
+  23:40-23:45       5m  Wedding: Planned the wedding
+  23:45-23:50       5m  AFK
+  23:50-00:00      10m  Wedding: Planned the wedding (until 2026-11-18 00:10)
+Total: labelled 25m, AFK 5m
+```
+
+A block crossing midnight counts only its part inside the day, and says where
+it really starts or ends.
+
 ## logs — what the commands did
 
 ```bash
@@ -705,8 +869,10 @@ fields; nested ones (`streams`, `failures`) are in the JSON. Real output:
   | sqlite3.OperationalError: database is locked
 ```
 
-A command that crashes logs `command crashed` as CRITICAL with its traceback
-and exits 1. With no records yet, `logs` says `no log records yet in
+A command that fails for a reason it knows prints `<command> failed:
+<reason>` on stderr, with no traceback, and exits 1 (`update failed: ...`,
+`dev snapshot failed: ...`). A command that crashes logs `command crashed`
+as CRITICAL with its traceback and exits 1. With no records yet, `logs` says `no log records yet in
 <folder>`. Lines that are not a JSON record with a time are skipped, and
 `logs` counts them on stderr (`skipped 3 log lines that are not a JSON
 record with a time`).

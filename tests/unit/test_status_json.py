@@ -32,6 +32,8 @@ SECTIONS = {
     "capture_agent",
     "screenshots",
     "rows",
+    "signals_projection",
+    "classification",
     "backups",
     "stable_install",
     "launch_agents",

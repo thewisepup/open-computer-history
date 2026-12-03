@@ -6,9 +6,11 @@ import pytest
 from chv_run import Chv, needs_tools
 from fake_aw import UnreachableAW
 from fake_host import FakeHost
+from fake_model import NoLiveModel
 from hypothesis import HealthCheck, settings
 
 from computer_history.cli import app as cli_app
+from computer_history.cli import classify as cli_classify
 from computer_history.cli import update as cli_update
 from computer_history.host import GIT_LOCATION_VARS, NOTIFY_ENV_VAR
 from computer_history.logs import LOG_DIR_ENV_VAR, LOG_LEVEL_ENV_VAR
@@ -58,6 +60,11 @@ def no_db_env(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def no_live_host(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli_app, "LiveHost", FakeHost)
+
+
+@pytest.fixture(autouse=True)
+def no_live_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli_classify, "OpenRouterClient", NoLiveModel)
 
 
 @pytest.fixture(autouse=True)

@@ -272,23 +272,24 @@ MODEL_DESCRIPTIONS = next(m.version for m in load_migrations() if "model_written
 
 
 @pytest.mark.schema_rule
-def test_descriptions_stored_before_the_flag_existed_are_marked_model_written(
-    db_path: Path,
-) -> None:
+def test_descriptions_are_model_written_unless_a_writer_says_otherwise(db_path: Path) -> None:
     raw = raw_connection(db_path)
     migrate(raw, load_migrations()[: MODEL_DESCRIPTIONS - 1])
-    raw.executescript(
-        "INSERT INTO projects (name, match_key, description, status, created_at) VALUES"
-        " ('Wedding', 'wedding', 'the invitations', 'proposed', 'now'),"
-        " ('Garden', 'garden', NULL, 'confirmed', 'now');"
+    raw.execute(
+        "INSERT INTO projects (name, match_key, description, status, created_at)"
+        " VALUES ('Wedding', 'wedding', 'the invitations', 'proposed', 'now')"
     )
     raw.close()
 
     conn = connect(db_path)
     try:
+        conn.execute(
+            "INSERT INTO projects (name, match_key, description, status, created_at)"
+            " VALUES ('Garden', 'garden', 'the beds', 'confirmed', 'now')"
+        )
         assert [
             tuple(row) for row in conn.execute("SELECT name, description_by_model FROM projects")
-        ] == [("Wedding", 1), ("Garden", 0)]
+        ] == [("Wedding", 1), ("Garden", 1)]
     finally:
         conn.close()
 

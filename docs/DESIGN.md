@@ -175,7 +175,7 @@ projects (
   name           TEXT NOT NULL,    -- display name, as first written
   match_key      TEXT NOT NULL UNIQUE,
   description    TEXT,             -- one line; model-written for a proposal
-  description_by_model INTEGER NOT NULL DEFAULT 0,  -- 1 while the description is the model's words
+  description_by_model INTEGER NOT NULL DEFAULT 1,  -- 0 once the user wrote the description
   status         TEXT NOT NULL,    -- 'proposed' | 'confirmed' | 'archived'
   merged_into_id INTEGER REFERENCES projects(id),  -- merge tombstone
   created_at     TEXT NOT NULL

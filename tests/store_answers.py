@@ -9,6 +9,8 @@ from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from shared_datasets import SharedDataset
+
 from computer_history.sources.activitywatch import (
     AFK_SOURCE,
     WEB_SOURCE,
@@ -26,7 +28,7 @@ from computer_history.store import (
     Gap,
     WindowOutcome,
     blocks_between,
-    connect,
+    connect_immutable,
     find_gaps,
     ledger_rows,
     payload_values,
@@ -90,10 +92,10 @@ def _seconds_by_key(
     return {key: ms / 1000 for key, ms in sorted(found.items())}
 
 
-def stored_gaps(dataset: Dataset) -> tuple[dict[str, tuple[Gap, ...]], list, list]:
+def stored_gaps(dataset: Dataset | SharedDataset) -> tuple[dict[str, tuple[Gap, ...]], list, list]:
     """Each source's unobserved gaps over the range, plus the capture records and AFK spans read."""
     start, end = dataset.timeline.start, dataset.timeline.end
-    conn = connect(dataset.db_path)
+    conn = connect_immutable(dataset.db_path)
     try:
         gaps = {
             source: tuple(find_gaps(conn, source, start, end, min_gap_seconds=1))

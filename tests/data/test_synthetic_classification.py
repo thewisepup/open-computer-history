@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from shared_datasets import SharedDatasets
 from store_answers import expected_blocks, expected_outcomes, stored_blocks, stored_outcomes
 
 from computer_history.classify.labels import NEW_PROJECT
@@ -311,8 +312,10 @@ def test_pruning_calls_keeps_only_the_calls_made_since(
     assert run_call_counts(scratch, messy.manifest.start) == {final.id: counts[final.id]}
 
 
-def test_a_dataset_with_no_faults_is_classified_by_the_final_run_alone(tmp_path: Path) -> None:
-    dataset = build_dataset(TYPICAL_DAY, tmp_path / "typical")
+def test_a_dataset_with_no_faults_is_classified_by_the_final_run_alone(
+    shared_dataset: SharedDatasets,
+) -> None:
+    dataset = shared_dataset(TYPICAL_DAY)
     conn = connect_immutable(dataset.db_path)
     try:
         runs = _runs(conn)

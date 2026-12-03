@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from shared_datasets import SharedDatasets
 from store_answers import stored_days, stored_totals
 
 from computer_history.sources import (
@@ -19,7 +20,13 @@ from computer_history.sources import (
     StreamProjector,
     reproject_signals,
 )
-from computer_history.store import connect, content_digest, source_summary, to_utc
+from computer_history.store import (
+    connect,
+    connect_immutable,
+    content_digest,
+    source_summary,
+    to_utc,
+)
 from computer_history.synthetic import (
     DATABASE_NAME,
     HEAVY,
@@ -36,6 +43,7 @@ from computer_history.synthetic import (
 )
 from computer_history.synthetic import build as synthetic_build
 from computer_history.synthetic.activitywatch import ActivityWatchRenderer
+from computer_history.synthetic.cache import copy_dataset
 from computer_history.synthetic.renderer import Feed
 from computer_history.synthetic.spool import RENDERED_SPOOL_FOLDER
 
@@ -49,8 +57,10 @@ SCENARIO_DAYS = pytest.mark.parametrize(
 )
 
 
-def test_the_same_inputs_build_the_same_dataset(tmp_path: Path) -> None:
-    first = build_dataset(DEVELOPER_DAY, tmp_path / "first")
+def test_the_same_inputs_build_the_same_dataset(
+    tmp_path: Path, shared_dataset: SharedDatasets
+) -> None:
+    first = shared_dataset(DEVELOPER_DAY)
     second = build_dataset(DEVELOPER_DAY, tmp_path / "second")
 
     assert first.timeline == second.timeline
@@ -59,8 +69,10 @@ def test_the_same_inputs_build_the_same_dataset(tmp_path: Path) -> None:
     assert first.manifest == second.manifest
 
 
-def test_another_seed_builds_a_different_dataset(tmp_path: Path) -> None:
-    first = build_dataset(DEVELOPER_DAY, tmp_path / "first")
+def test_another_seed_builds_a_different_dataset(
+    tmp_path: Path, shared_dataset: SharedDatasets
+) -> None:
+    first = shared_dataset(DEVELOPER_DAY)
     other = build_dataset(
         DatasetInputs(persona="developer", scenario="typical", tier="day", seed=2),
         tmp_path / "other",
@@ -70,10 +82,12 @@ def test_another_seed_builds_a_different_dataset(tmp_path: Path) -> None:
 
 
 @SCENARIO_DAYS
-def test_stored_time_equals_the_manifest(tmp_path: Path, inputs: DatasetInputs) -> None:
-    dataset = build_dataset(inputs, tmp_path / "day")
+def test_stored_time_equals_the_manifest(
+    shared_dataset: SharedDatasets, inputs: DatasetInputs
+) -> None:
+    dataset = shared_dataset(inputs)
     manifest = dataset.manifest
-    conn = connect(dataset.db_path)
+    conn = connect_immutable(dataset.db_path)
     try:
         stored = stored_totals(conn, manifest.start, manifest.end)
         days = stored_days(conn, manifest)
@@ -96,10 +110,13 @@ def test_stored_time_equals_the_manifest(tmp_path: Path, inputs: DatasetInputs) 
 
 
 @SCENARIO_DAYS
-def test_ingesting_the_dataset_again_adds_nothing(tmp_path: Path, inputs: DatasetInputs) -> None:
-    dataset = build_dataset(inputs, tmp_path / "day")
+def test_ingesting_the_dataset_again_adds_nothing(
+    tmp_path: Path, shared_dataset: SharedDatasets, inputs: DatasetInputs
+) -> None:
+    dataset = shared_dataset(inputs)
+    copy_dataset(dataset.entry, tmp_path / "day")
     feeds = tuple(source.feed(tmp_path / "again") for source in dataset.rendered.values())
-    conn = connect(dataset.db_path)
+    conn = connect(tmp_path / "day" / DATABASE_NAME)
     try:
         polled = poll_feeds(conn, feeds, now=dataset.now)
         backfilled = backfill_feeds(conn, feeds, start=dataset.timeline.start, now=dataset.now)
@@ -129,9 +146,12 @@ def test_a_failed_build_leaves_no_database_manifest_or_sidecar(
 
 
 @SCENARIO_DAYS
-def test_rebuilding_signals_gives_the_same_signals(tmp_path: Path, inputs: DatasetInputs) -> None:
-    dataset = build_dataset(inputs, tmp_path / "day")
-    conn = connect(dataset.db_path)
+def test_rebuilding_signals_gives_the_same_signals(
+    tmp_path: Path, shared_dataset: SharedDatasets, inputs: DatasetInputs
+) -> None:
+    dataset = shared_dataset(inputs)
+    copy_dataset(dataset.entry, tmp_path / "day")
+    conn = connect(tmp_path / "day" / DATABASE_NAME)
     try:
         rebuilt = reproject_signals(conn)
         digest = content_digest(conn)
@@ -208,7 +228,7 @@ print(build_dataset(inputs, Path(folder)).manifest_path.read_text(), end="")
     ids=["typical", "messy", "heavy-developer-day", "content-creator-week"],
 )
 def test_separate_processes_with_other_hash_seeds_and_timezones_build_the_same_dataset(
-    tmp_path: Path, inputs: DatasetInputs
+    tmp_path: Path, shared_dataset: SharedDatasets, inputs: DatasetInputs
 ) -> None:
     manifests = []
     with ExitStack() as running:
@@ -226,7 +246,7 @@ def test_separate_processes_with_other_hash_seeds_and_timezones_build_the_same_d
                 text=True,
             )
             builds.append(running.enter_context(build))
-        here = json.loads(build_dataset(inputs, tmp_path / "here").manifest_path.read_text())
+        here = json.loads(shared_dataset(inputs).manifest_path.read_text())
         for build in builds:
             out, err = build.communicate()
             assert build.returncode == 0, err
@@ -265,9 +285,9 @@ class _NoisyRenderer:
 
 
 def test_a_new_renderer_does_not_change_what_the_others_produce(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_dataset: SharedDatasets
 ) -> None:
-    before = build_dataset(DEVELOPER_DAY, tmp_path / "before")
+    before = shared_dataset(DEVELOPER_DAY)
     monkeypatch.setattr(
         synthetic_build, "RENDERERS", (_NoisyRenderer(), *synthetic_build.RENDERERS)
     )

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from shared_datasets import SharedDatasets
 from store_answers import DATASET_FILES
 
 from computer_history.sources.capture_spool import (
@@ -31,8 +32,15 @@ from computer_history.sources.capture_spool import (
 )
 from computer_history.sources.capture_spool.record import WINDOW_TEXT_KINDS
 from computer_history.sources.capture_spool.spool import FINISHED_NAME_FORMAT, finished_files
-from computer_history.store import connect, content_digest, payload_values, source_summary
+from computer_history.store import (
+    connect,
+    connect_immutable,
+    content_digest,
+    payload_values,
+    source_summary,
+)
 from computer_history.synthetic import (
+    DATABASE_NAME,
     CaptureCounts,
     DatasetInputs,
     Fault,
@@ -40,13 +48,13 @@ from computer_history.synthetic import (
     Stretch,
     StretchKind,
     Timeline,
-    build_dataset,
     build_timeline,
     generate_timeline,
     poll_feeds,
 )
 from computer_history.synthetic import build as synthetic_build
 from computer_history.synthetic.activitywatch import ActivityWatchRenderer
+from computer_history.synthetic.cache import copy_dataset
 from computer_history.synthetic.captures import IDLE_THRESHOLD, agent_captures
 from computer_history.synthetic.spool import (
     BUNDLE_IDS,
@@ -200,9 +208,9 @@ def _encoded_like_the_agent(line: str) -> str:
 
 @pytest.mark.parametrize("scenario", ["typical", "messy"])
 def test_every_rendered_line_parses_and_matches_the_fixture_format(
-    tmp_path: Path, scenario: str
+    shared_dataset: SharedDatasets, scenario: str
 ) -> None:
-    dataset = build_dataset(replace(DEVELOPER_DAY, scenario=scenario), tmp_path / "day")
+    dataset = shared_dataset(replace(DEVELOPER_DAY, scenario=scenario))
     fixture = {_shape(json.loads(line)): json.loads(line) for line in _fixture_lines()}
     lines = _spool_lines(dataset.db_path.parent / RENDERED_SPOOL_FOLDER)
 
@@ -243,11 +251,11 @@ def _stretch_at(timeline: Timeline, moment: datetime) -> Stretch:
 
 
 def test_stored_captures_equal_the_manifest_and_fall_in_their_apps_stretches(
-    tmp_path: Path,
+    shared_dataset: SharedDatasets,
 ) -> None:
-    dataset = build_dataset(DEVELOPER_DAY, tmp_path / "day")
+    dataset = shared_dataset(DEVELOPER_DAY)
     start, end = dataset.timeline.start, dataset.timeline.end
-    conn = connect(dataset.db_path)
+    conn = connect_immutable(dataset.db_path)
     try:
         records = stored_records(conn, start, end)
         values = payload_values(
@@ -279,15 +287,16 @@ def test_stored_captures_equal_the_manifest_and_fall_in_their_apps_stretches(
 
 
 def test_the_rendered_spool_survives_ingest_and_ingesting_it_again_adds_nothing(
-    tmp_path: Path,
+    tmp_path: Path, shared_dataset: SharedDatasets
 ) -> None:
-    dataset = build_dataset(DEVELOPER_DAY, tmp_path / "day")
-    folder = dataset.db_path.parent
+    dataset = shared_dataset(DEVELOPER_DAY)
+    folder = tmp_path / "day"
+    copy_dataset(dataset.entry, folder)
     built = sorted(path.name for path in folder.iterdir())
     rendered = dataset.rendered[SpoolRenderer.name]
     assert isinstance(rendered, RenderedSpool)
     on_disk = {path.name: path.read_bytes() for path in (folder / RENDERED_SPOOL_FOLDER).iterdir()}
-    conn = connect(dataset.db_path)
+    conn = connect(folder / DATABASE_NAME)
     try:
         again = poll_feeds(conn, [rendered.feed(folder)], now=dataset.now)
         digest = content_digest(conn)
@@ -467,10 +476,12 @@ def test_text_past_the_cap_is_cut_on_a_character_and_the_cut_off_recorded(
     )
 
 
-def test_a_developer_day_stores_hostile_titles_and_text_as_captured(tmp_path: Path) -> None:
-    dataset = build_dataset(DEVELOPER_DAY, tmp_path / "day")
+def test_a_developer_day_stores_hostile_titles_and_text_as_captured(
+    shared_dataset: SharedDatasets,
+) -> None:
+    dataset = shared_dataset(DEVELOPER_DAY)
     start, end = dataset.timeline.start, dataset.timeline.end
-    conn = connect(dataset.db_path)
+    conn = connect_immutable(dataset.db_path)
     try:
         rows = payload_values(
             conn, WINDOW_TEXT_SOURCE, start, end, ("$.window_title", "$.text", "$.text_cut_off")
@@ -504,7 +515,9 @@ def _spool_digest(folder: Path) -> str:
     return digest.hexdigest()
 
 
-def test_separate_processes_render_the_same_spool_and_digest(tmp_path: Path) -> None:
+def test_separate_processes_render_the_same_spool_and_digest(
+    tmp_path: Path, shared_dataset: SharedDatasets
+) -> None:
     built = {}
     for hash_seed, timezone in (("0", "UTC"), ("4242", "Asia/Kolkata")):
         env = {**os.environ, "PYTHONHASHSEED": hash_seed, "TZ": timezone}
@@ -518,14 +531,14 @@ def test_separate_processes_render_the_same_spool_and_digest(tmp_path: Path) -> 
             check=True,
         )
         built[hash_seed] = (run.stdout, _spool_digest(folder))
-    here = build_dataset(DEVELOPER_DAY, tmp_path / "here")
+    here = shared_dataset(DEVELOPER_DAY)
 
     assert (
         built["0"]
         == built["4242"]
         == (
             here.manifest.content_digest,
-            _spool_digest(tmp_path / "here"),
+            _spool_digest(here.entry.folder),
         )
     )
 

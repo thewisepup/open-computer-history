@@ -9,6 +9,7 @@ from random import Random
 from zoneinfo import ZoneInfo
 
 import pytest
+from shared_datasets import SharedDataset, SharedDatasets
 from store_answers import stored_gaps
 
 from computer_history.sources.activitywatch import AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE
@@ -19,7 +20,7 @@ from computer_history.sources.capture_spool import (
     capture_coverage,
     parse_record,
 )
-from computer_history.store import Gap, connect, payload_values, source_summary
+from computer_history.store import Gap, connect, connect_immutable, payload_values, source_summary
 from computer_history.synthetic import (
     PERSONAS,
     SCENARIOS,
@@ -32,7 +33,6 @@ from computer_history.synthetic import (
     StretchKind,
     Timeline,
     Totals,
-    build_dataset,
     build_timeline,
     generate_timeline,
 )
@@ -219,9 +219,9 @@ def _overlaps(a: tuple[datetime, datetime], b: tuple[datetime, datetime]) -> boo
 
 
 def test_on_a_messy_day_every_source_reports_the_manifests_gaps_and_none_as_idle(
-    tmp_path: Path,
+    shared_dataset: SharedDatasets,
 ) -> None:
-    dataset = build_dataset(MESSY_DAY, tmp_path / "messy")
+    dataset = shared_dataset(MESSY_DAY)
     manifest = dataset.manifest
     gaps, _, afk = stored_gaps(dataset)
     outages = dataset.timeline.faults_of(FaultKind.AW_DOWN)
@@ -240,9 +240,9 @@ def test_on_a_messy_day_every_source_reports_the_manifests_gaps_and_none_as_idle
 
 
 def test_on_a_messy_day_capture_coverage_explains_the_exclusion_and_the_pause(
-    tmp_path: Path,
+    shared_dataset: SharedDatasets,
 ) -> None:
-    dataset = build_dataset(MESSY_DAY, tmp_path / "messy")
+    dataset = shared_dataset(MESSY_DAY)
     gaps, records, _ = stored_gaps(dataset)
     explained = [gap for gap in dataset.manifest.explained if gap.kind != RecordKind.SLEPT]
     by_kind = {gap.kind: gap for gap in explained}
@@ -271,9 +271,9 @@ def test_on_a_messy_day_capture_coverage_explains_the_exclusion_and_the_pause(
 
 
 def test_on_a_messy_day_each_sleep_is_explained_from_its_slept_to_its_woke_record(
-    tmp_path: Path,
+    shared_dataset: SharedDatasets,
 ) -> None:
-    dataset = build_dataset(MESSY_DAY, tmp_path / "messy")
+    dataset = shared_dataset(MESSY_DAY)
     gaps, records, afk = stored_gaps(dataset)
     timeline = dataset.timeline
     sleeps = [(g.start, g.end) for g in dataset.manifest.explained if g.kind == RecordKind.SLEPT]
@@ -300,8 +300,8 @@ def test_on_a_messy_day_each_sleep_is_explained_from_its_slept_to_its_woke_recor
     ]
 
 
-def _triggers(dataset) -> list[str | None]:
-    conn = connect(dataset.db_path)
+def _triggers(dataset: SharedDataset) -> list[str | None]:
+    conn = connect_immutable(dataset.db_path)
     try:
         rows = payload_values(
             conn, WINDOW_TEXT_SOURCE, dataset.timeline.start, dataset.timeline.end, ("$.trigger",)

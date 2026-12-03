@@ -4,9 +4,9 @@ the day's blocks read back.
     run.py       classify_once: refuse while signals are behind the projection version,
       |          prune calls past the 30-day retention, then per local day, the windows
       |          without a ledger row or failed with attempts left: decided without a call
-      |          (afk, empty, unobserved) or labelled in batches of up to six; a timed-out
-      |          call or malformed reply is asked again once, then one call per window, and
-      |          a window still unlabelled is failed; each call's row written with its exact
+      |          (afk, empty, unobserved) or labelled in batches of up to six, retried as
+      |          the glossary's window attempt says, the run ending when every call for a
+      |          batch times out; each call's row written with its exact
       |          prompt, raw reply and errors, each batch's ledger rows and rebuilt blocks
       |          written in one transaction; log records name the run and the call, never
       |          their text

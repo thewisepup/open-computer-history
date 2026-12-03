@@ -134,15 +134,15 @@ def test_every_attempt_keeps_its_row_with_its_errors(
     morning.settle(5)
     morning.active(120, 125)
     morning.settle(125)
-    model = FakeModel(labels_reply(), timed_out(), rate_limited())
+    model = FakeModel(labels_reply(label(morning.key(0), summary="")), timed_out(), rate_limited())
 
     code, _, _ = cli("classify", "--once", model=model)
 
     assert code == 1
     rejected, timed, failed = call_rows(conn)
     assert (rejected["reply"], rejected["validation_errors"]) == (
-        '{"labels": []}',
-        '["missing-window: 2026-11-17T18:00:00Z"]',
+        json.dumps({"labels": [label(morning.key(0), summary="")]}),
+        '["empty-summary: 2026-11-17T18:00:00Z"]',
     )
     assert (timed["reply"], timed["input_tokens"], timed["cost"]) == (None, None, None)
     assert json.loads(str(timed["validation_errors"])) == [
@@ -260,7 +260,8 @@ def test_runs_lists_recent_runs_with_outcome_cost_and_error_counts(
     morning.active(0, 5)
     morning.afk(5, 10, afk=True)
     morning.settle(10)
-    assert cli("classify", "--once", model=FakeModel(labels_reply()))[0] == 0
+    empty_summary = labels_reply(label(morning.key(0), summary=""))
+    assert cli("classify", "--once", model=FakeModel(empty_summary))[0] == 0
     morning.active(120, 125)
     morning.settle(125)
     assert cli("classify", "--once", model=FakeModel(rate_limited()))[0] == 1

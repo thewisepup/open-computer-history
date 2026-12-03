@@ -56,18 +56,28 @@ class StoredBlock:
     status: BlockStatus
 
 
+@dataclass(frozen=True)
+class RecordedWindows:
+    """The windows whose ledger rows were written, and how many blocks were rebuilt."""
+
+    written: tuple[DecidedWindow, ...]
+    blocks: int
+
+
 def record_windows(
     conn: sqlite3.Connection, run_id: int, windows: Sequence[DecidedWindow], *, now: datetime
-) -> int:
+) -> RecordedWindows:
     """Write the windows' ledger rows and rebuild the uncorrected blocks around them in one
-    transaction, returning how many blocks were written."""
+    transaction."""
     if not windows:
-        return 0
-    start = min(window.start for window in windows)
-    end = max(window.start for window in windows) + CLASSIFICATION_WINDOW
+        return RecordedWindows((), 0)
     with transaction(conn):
-        insert_windows(conn, run_id, windows)
-        return _rebuild_blocks(conn, start, end, now)
+        written = tuple(insert_windows(conn, run_id, windows))
+        if not written:
+            return RecordedWindows((), 0)
+        start = min(window.start for window in written)
+        end = max(window.start for window in written) + CLASSIFICATION_WINDOW
+        return RecordedWindows(written, _rebuild_blocks(conn, start, end, now))
 
 
 def _rebuild_blocks(conn: sqlite3.Connection, start: datetime, end: datetime, now: datetime) -> int:

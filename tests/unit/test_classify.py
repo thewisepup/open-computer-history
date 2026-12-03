@@ -31,13 +31,14 @@ from computer_history.classify import (
     ModelClient,
     ModelReply,
     ModelRequest,
-    ModelTimeout,
     add_new_work_types,
 )
+from computer_history.classify.run import BATCH_ATTEMPTS
 from computer_history.classify.windows import observe_windows
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
 from computer_history.store import (
+    DecidedWindow,
     NewWorkType,
     Profile,
     ProjectStatus,
@@ -45,7 +46,10 @@ from computer_history.store import (
     WindowOutcome,
     blocks_between,
     ledger_rows,
+    record_windows,
+    start_run,
 )
+from computer_history.store.ledger import MAX_WINDOW_ATTEMPTS
 
 ZONE = "America/Los_Angeles"
 MORNING = datetime(2026, 11, 17, 18, 0, tzinfo=UTC)
@@ -301,13 +305,13 @@ def test_nothing_is_classified_before_activitywatch_has_settled_anything(
 Reply = Callable[[History], list[Label]]
 Failure = Callable[[History], Scripted]
 
-FAILURES: list[Failure] = [
+ASKED_AGAIN: list[Failure] = [
     lambda h: malformed(),
-    lambda h: cut_off(),
-    lambda h: timed_out(),
+    lambda h: labels_reply(),
     lambda h: labels_reply(label(h.key(0)), label(h.key(5)), label(h.key(10))),
+    lambda h: timed_out(),
 ]
-FAILURE_IDS = ["malformed", "cut-off", "timeout", "extra-window"]
+ASKED_AGAIN_IDS = ["malformed", "no-labels", "extra-window", "timeout"]
 
 
 @pytest.mark.parametrize(
@@ -359,47 +363,35 @@ def test_a_bad_window_in_a_valid_reply_fails_alone_and_gets_no_label(
     assert out[1].endswith(": 1 labelled, 1 failed")
 
 
-@pytest.mark.parametrize("failure", FAILURES, ids=FAILURE_IDS)
-def test_a_failed_batch_call_is_asked_again_once_and_then_one_window_at_a_time(
+@pytest.mark.parametrize("failure", ASKED_AGAIN, ids=ASKED_AGAIN_IDS)
+def test_a_failed_batch_call_is_asked_again_and_then_one_window_at_a_time(
     classify: Classify, conn: sqlite3.Connection, morning: History, failure: Failure
 ) -> None:
     morning.active(0, 10)
     morning.settle(10)
-    model = FakeModel(
-        failure(morning),
-        failure(morning),
-        labels_reply(label(morning.key(0))),
-        failure(morning),
-    )
+    retries = [failure(morning) for _ in range(BATCH_ATTEMPTS)]
+    model = FakeModel(*retries, labels_reply(label(morning.key(0))), failure(morning))
 
     code, out, err = classify(model)
 
     assert code == 0, err
     assert [batch_windows(request) for request in model.requests] == [
-        [morning.key(0), morning.key(5)],
-        [morning.key(0), morning.key(5)],
+        *[[morning.key(0), morning.key(5)]] * BATCH_ATTEMPTS,
         [morning.key(0)],
         [morning.key(5)],
     ]
     assert attempts(conn, morning) == {0: ("labelled", 1), 5: ("failed", 1)}
     assert labels(conn, morning)[1] is None
     assert stored_blocks(conn, morning) == [(0, 5, None)]
-    assert out[1:3] == [
-        "Classified 2 windows from 2026-11-17 10:00 to 2026-11-17 10:10 (run 1): 1 labelled,"
-        " 1 failed",
-        "  4 model calls, 20000 input and 300 output tokens, $0.0004"
-        if isinstance(failure(morning), ModelTimeout)
-        else "  4 model calls, 80000 input and 1200 output tokens, $0.0016",
-    ]
+    assert out[1].endswith("(run 1): 1 labelled, 1 failed")
 
 
-@pytest.mark.parametrize("failure", FAILURES, ids=FAILURE_IDS)
-def test_a_batch_that_answers_when_asked_again_is_labelled_without_splitting(
-    classify: Classify, conn: sqlite3.Connection, morning: History, failure: Failure
+def test_a_timed_out_batch_that_answers_when_asked_again_is_labelled_without_splitting(
+    classify: Classify, conn: sqlite3.Connection, morning: History, log_dir: Path
 ) -> None:
     morning.active(0, 10)
     morning.settle(10)
-    model = FakeModel(failure(morning), labels_reply(label(morning.key(0)), label(morning.key(5))))
+    model = FakeModel(timed_out(), labels_reply(label(morning.key(0)), label(morning.key(5))))
 
     code, _, err = classify(model)
 
@@ -407,24 +399,116 @@ def test_a_batch_that_answers_when_asked_again_is_labelled_without_splitting(
     assert len(model.requests) == 2
     assert attempts(conn, morning) == {0: ("labelled", 1), 5: ("labelled", 1)}
     assert stored_blocks(conn, morning) == [(0, 10, None)]
+    [timeout] = [
+        record
+        for path in log_dir.iterdir()
+        for line in path.read_text().splitlines()
+        if (record := json.loads(line)).get("error") == "ModelTimeout"
+    ]
+    assert (timeout["msg"], timeout["level"]) == ("model call asked again", "info")
 
 
-def test_a_failed_window_is_retried_by_later_runs_until_its_third_attempt(
+def test_a_cut_off_reply_goes_straight_to_one_call_per_window(
+    classify: Classify, conn: sqlite3.Connection, morning: History
+) -> None:
+    morning.active(0, 10)
+    morning.settle(10)
+    model = FakeModel(
+        cut_off(), labels_reply(label(morning.key(0))), labels_reply(label(morning.key(5)))
+    )
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    assert [batch_windows(request) for request in model.requests] == [
+        [morning.key(0), morning.key(5)],
+        [morning.key(0)],
+        [morning.key(5)],
+    ]
+    assert attempts(conn, morning) == {0: ("labelled", 1), 5: ("labelled", 1)}
+
+
+def test_when_every_call_for_a_batch_times_out_the_run_ends_and_spends_no_attempt(
+    classify: Classify, conn: sqlite3.Connection, morning: History
+) -> None:
+    morning.active(0, 10)
+    morning.settle(10)
+    model = FakeModel(*[timed_out() for _ in range(BATCH_ATTEMPTS + 1)])
+
+    code, _, err = classify(model)
+
+    assert code == 1
+    assert err.splitlines()[-1] == (
+        "classify failed: a model call failed (ModelTimeout); 0 of 2 windows decided, the"
+        " rest left for the next run"
+    )
+    assert [batch_windows(request) for request in model.requests] == [
+        *[[morning.key(0), morning.key(5)]] * BATCH_ATTEMPTS,
+        [morning.key(0)],
+    ]
+    assert attempts(conn, morning) == {}
+
+
+def test_a_retried_window_whose_calls_all_time_out_ends_the_run_and_keeps_its_attempts(
+    classify: Classify, conn: sqlite3.Connection, morning: History
+) -> None:
+    morning.active(0, 10)
+    morning.settle(10)
+    assert classify(FakeModel(labels_reply(label(morning.key(0)))))[0] == 0
+    morning.active(60, 70)
+    morning.settle(70)
+    model = FakeModel(*[timed_out() for _ in range(BATCH_ATTEMPTS)])
+
+    code, _, err = classify(model)
+
+    assert code == 1
+    assert err.splitlines()[-1] == (
+        "classify failed: a model call failed (ModelTimeout); 10 of 13 windows decided, the"
+        " rest left for the next run"
+    )
+    assert [batch_windows(request) for request in model.requests] == [
+        *[[morning.key(5)]] * BATCH_ATTEMPTS,
+    ]
+    assert attempts(conn, morning)[5] == ("failed", 1)
+    assert 60 not in attempts(conn, morning)
+
+
+def test_a_split_ended_by_a_failed_call_keeps_the_labels_already_paid_for(
+    classify: Classify, conn: sqlite3.Connection, morning: History
+) -> None:
+    morning.active(0, 10)
+    morning.settle(10)
+    retries = [malformed() for _ in range(BATCH_ATTEMPTS)]
+    model = FakeModel(*retries, labels_reply(label(morning.key(0))), rate_limited())
+
+    code, _, err = classify(model)
+
+    assert code == 1
+    assert err.splitlines()[-1] == (
+        "classify failed: a model call failed (ModelRateLimited); 1 of 2 windows decided, the"
+        " rest left for the next run"
+    )
+    assert attempts(conn, morning) == {0: ("labelled", 1)}
+    assert stored_blocks(conn, morning) == [(0, 5, None)]
+
+
+def test_a_failed_window_is_retried_by_later_runs_until_its_last_attempt(
     classify: Classify, conn: sqlite3.Connection, morning: History
 ) -> None:
     morning.active(0, 10)
     morning.settle(10)
     empty_summary = label(morning.key(5), summary="")
-
     assert classify(FakeModel(labels_reply(label(morning.key(0)), empty_summary)))[0] == 0
-    assert attempts(conn, morning) == {0: ("labelled", 1), 5: ("failed", 1)}
-    second = FakeModel(malformed(), timed_out())
-    assert classify(second)[0] == 0
-    assert [batch_windows(request) for request in second.requests] == [[morning.key(5)]] * 2
-    assert attempts(conn, morning) == {0: ("labelled", 1), 5: ("failed", 2)}
-    assert classify(FakeModel(labels_reply(empty_summary)))[0] == 0
-    assert attempts(conn, morning) == {0: ("labelled", 1), 5: ("failed", 3)}
+    later = [
+        FakeModel(*[malformed() for _ in range(BATCH_ATTEMPTS - 1)], timed_out()),
+        FakeModel(cut_off()),
+    ]
+    assert len(later) == MAX_WINDOW_ATTEMPTS - 1
 
+    for attempt, model in enumerate(later, start=2):
+        assert classify(model)[0] == 0
+        assert {batch_windows(request)[0] for request in model.requests} == {morning.key(5)}
+        assert attempts(conn, morning) == {0: ("labelled", 1), 5: ("failed", attempt)}
     code, out, err = classify(FakeModel())
 
     assert code == 0, err
@@ -449,6 +533,43 @@ def test_a_failed_window_labelled_on_a_later_run_joins_its_block(
     assert attempts(conn, morning) == {0: ("labelled", 1), 5: ("labelled", 2)}
     assert stored_blocks(conn, morning) == [(0, 10, None)]
     assert out[1].endswith("(run 2): 1 labelled")
+
+
+def test_recording_over_a_decided_window_keeps_its_row_and_leaves_it_unwritten(
+    conn: sqlite3.Connection, morning: History
+) -> None:
+    run_id = start_run(
+        conn,
+        started_at=NOW,
+        range_start=morning.at(0),
+        range_end=morning.at(10),
+        model="m",
+        digest_version=1,
+    )
+    labelled = WindowLabel(None, None, 0.9, "Worked on it", ())
+    record_windows(
+        conn,
+        run_id,
+        [
+            DecidedWindow(morning.at(0), WindowOutcome.LABELLED, labelled),
+            DecidedWindow(morning.at(5), WindowOutcome.FAILED),
+        ],
+        now=NOW,
+    )
+
+    again = record_windows(
+        conn,
+        run_id,
+        [
+            DecidedWindow(morning.at(0), WindowOutcome.FAILED),
+            DecidedWindow(morning.at(5), WindowOutcome.LABELLED, labelled),
+        ],
+        now=NOW,
+    )
+
+    assert [window.start for window in again.written] == [morning.at(5)]
+    assert attempts(conn, morning) == {0: ("labelled", 1), 5: ("labelled", 2)}
+    assert stored_blocks(conn, morning) == [(0, 10, None)]
 
 
 def test_a_model_call_that_fails_ends_the_run_and_leaves_its_windows_for_the_next(

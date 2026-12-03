@@ -20,6 +20,7 @@ class Rejection(Enum):
     CUT_OFF = "cut-off"
     NOT_JSON = "not-json"
     WRONG_SHAPE = "wrong-shape"
+    NO_LABELS = "no-labels"
     UNKNOWN_WINDOW = "unknown-window"
     DUPLICATE_WINDOW = "duplicate-window"
     MISSING_WINDOW = "missing-window"
@@ -83,9 +84,8 @@ def parse_labels(
     projects: Sequence[str],
     work_types: Sequence[str],
 ) -> dict[str, ParsedLabel | Rejection]:
-    """Each window's label from the reply, or why that window has none: missing, repeated, or a
-    label that breaks the rules. Raises InvalidReply when the reply is malformed: cut off, not
-    JSON, the wrong shape, or naming a window outside the batch."""
+    """Each window's label from the reply or why it has none, raising InvalidReply for a
+    malformed reply."""
     if cut_off:
         raise InvalidReply(Rejection.CUT_OFF)
     try:
@@ -95,6 +95,8 @@ def parse_labels(
     labels = _object(found).get("labels")
     if not isinstance(labels, list):
         raise InvalidReply(Rejection.WRONG_SHAPE)
+    if not labels:
+        raise InvalidReply(Rejection.NO_LABELS)
     answers: dict[str, list[Mapping[str, object]]] = {window: [] for window in windows}
     for item in cast(list[object], labels):
         label = _object(item)

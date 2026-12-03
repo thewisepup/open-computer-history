@@ -267,8 +267,12 @@ The model's validated answer for one classification window: project, work type, 
 _Avoid_: Prediction, result, classification
 
 **Classified frontier**:
-How far classification has got, kept as a ledger with one row per classification window: its outcome (labelled, AFK, empty, unobserved, failed or capped), the sources missing when it was decided, and its window label. A window with no row is still to do, and so is a failed one until its third attempt; redoing time means deleting its rows.
+How far classification has got, kept as a ledger with one row per classification window: its outcome (labelled, AFK, empty, unobserved, failed or capped), the sources missing when it was decided, and its window label. A window with no row is still to do, and so is a failed one with window attempts left; redoing time means deleting its rows.
 _Avoid_: Watermark, cursor, progress (that word is ingest's)
+
+**Window attempt**:
+One run's try at labelling a classification window, counted on its ledger row; a window is retried by later runs until its third. Within a run, a timed-out call or malformed reply is asked again once (a reply cut off at the output cap is not), then each window is asked alone, and a window still without a valid label, or one bad label in a valid reply, spends the attempt as failed. When every call for a batch times out, the run ends and no attempt is spent, so an outage doesn't fail the backlog.
+_Avoid_: Retry count, try
 
 **Call audit**:
 One row per model call, kept for 30 days: the exact prompt, the raw reply, the validation errors, tokens, cost and latency. `classify inspect` reads it back for a classification window; the log names a call only by its id.

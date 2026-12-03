@@ -161,31 +161,36 @@ def labelled_time_since(conn: sqlite3.Connection, since: datetime) -> timedelta:
     return CLASSIFICATION_WINDOW * count
 
 
-def insert_windows(conn: sqlite3.Connection, run_id: int, windows: Iterable[DecidedWindow]) -> None:
-    """Write each window's ledger row, a failed window's row taking its new outcome and one
-    more attempt; any other row already there is kept."""
-    conn.executemany(
-        _INSERT_WINDOW,
-        (
+def insert_windows(
+    conn: sqlite3.Connection, run_id: int, windows: Iterable[DecidedWindow]
+) -> list[DecidedWindow]:
+    """Write each window's ledger row unless a row other than a failed one is already there,
+    returning the windows written."""
+    written: list[DecidedWindow] = []
+    for window in windows:
+        label = window.label
+        cursor = conn.execute(
+            _INSERT_WINDOW,
             (
                 utc_iso(window.start),
                 run_id,
                 window.outcome.value,
                 *(
                     (None,) * 5
-                    if window.label is None
+                    if label is None
                     else (
-                        window.label.project_id,
-                        window.label.work_type_id,
-                        window.label.confidence,
-                        window.label.summary,
-                        json.dumps(list(window.label.tags)),
+                        label.project_id,
+                        label.work_type_id,
+                        label.confidence,
+                        label.summary,
+                        json.dumps(list(label.tags)),
                     )
                 ),
-            )
-            for window in windows
-        ),
-    )
+            ),
+        )
+        if cursor.rowcount:
+            written.append(window)
+    return written
 
 
 @dataclass(frozen=True)

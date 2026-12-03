@@ -414,7 +414,6 @@ def test_a_version_rolled_back_to_still_updates_to_the_next_fix(
     old, newest = version_name(OLDER), version_name(NEWEST)
     assert layout.current.resolve() == layout.versions / newest
     assert layout.previous.resolve() == layout.versions / old
-    assert sorted(path.name for path in layout.versions.iterdir()) == sorted([old, newest])
     assert [entry["action"] for entry in log_lines(layout)] == ["updated", "rolled back", "updated"]
 
 

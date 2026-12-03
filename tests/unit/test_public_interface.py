@@ -26,7 +26,7 @@ def tool_name(call: ast.Call | None, function: str) -> str:
 
 
 def parameters(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
-    """The arguments a caller passes; a framework-injected `Context` is not one."""
+    """The arguments a caller passes to the tool."""
     found = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
     return [
         arg.arg

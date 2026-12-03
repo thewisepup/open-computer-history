@@ -244,7 +244,14 @@ class _Asker:
             if not retry_left and not self._answered:
                 audit.write(None, exc.usage, type(exc).__name__, str(exc))
                 raise
-            audit.write(None, exc.usage, type(exc).__name__, str(exc), retried=retry_left)
+            audit.write(
+                None,
+                exc.usage,
+                type(exc).__name__,
+                str(exc),
+                retried=retry_left,
+                fails_windows=not retry_left,
+            )
             self._report.add_usage(exc.usage)
             return _Miss.TIMED_OUT
         except Exception as exc:
@@ -393,6 +400,7 @@ class _CallAudit:
         *,
         rejected: Sequence[str] = (),
         retried: bool = False,
+        fails_windows: bool = False,
     ) -> int:
         """Record the call with its error, or with the windows its reply left unlabelled."""
         latency_ms = round((time.monotonic() - self._began) * 1000)
@@ -435,6 +443,8 @@ class _CallAudit:
             log.info("model call asked again", extra=fields(**record))
         elif reply is not None:
             log.warning("model reply rejected", extra=fields(**record))
+        elif fails_windows:
+            log.warning("model call timed out", extra=fields(**record))
         return call_id
 
 

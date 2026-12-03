@@ -16,12 +16,11 @@ from fake_model import Label, LabellingModel, label
 
 from computer_history.classify import API_KEY_ACCOUNT, API_KEY_SERVICES, ModelRequest
 from computer_history.classify import add_new_work_types as add_work_types
-from computer_history.classify.labels import MAX_DESCRIPTION_LENGTH
+from computer_history.classify.labels import MAX_DESCRIPTION_LENGTH, MIN_CONFIDENCE
 from computer_history.classify.prompt import HANDLE_PREFIX
 from computer_history.classify.proposals import (
     MAX_NAME_LENGTH,
     MAX_PROPOSALS_PER_RUN,
-    MIN_CONFIDENCE,
 )
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify

@@ -11,6 +11,7 @@ from computer_history.text import clean_text, strip_invisible
 
 NO_PROJECT = "none"
 NEW_PROJECT = "new"
+MIN_CONFIDENCE = 0.5
 NO_WORK_TYPE = "none"
 MAX_TAGS = 8
 MAX_TAG_LENGTH = 32
@@ -157,7 +158,7 @@ def _label(
     if tags is None:
         return Rejection.WRONG_SHAPE
     proposal = _proposal(label.get("new_project")) if project == NEW_PROJECT else None
-    if proposal is not None and not proposal.name.strip():
+    if proposal is not None and not proposal.name.strip() and confidence >= MIN_CONFIDENCE:
         return Rejection.EMPTY_PROJECT_NAME
     work_type = label.get("work_type")
     return ParsedLabel(

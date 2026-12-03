@@ -40,6 +40,7 @@ from computer_history.classify import (
     ModelRequest,
     add_new_work_types,
 )
+from computer_history.classify.labels import MIN_CONFIDENCE
 from computer_history.classify.run import BATCH_ATTEMPTS
 from computer_history.classify.windows import observe_windows
 from computer_history.cli import app as cli_app
@@ -396,6 +397,44 @@ def test_a_failed_batch_call_is_asked_again_and_then_one_window_at_a_time(
     assert labels(conn, morning)[1] is None
     assert stored_blocks(conn, morning) == [(0, 5, None)]
     assert out[1].endswith("(run 1): 1 labelled, 1 failed")
+
+
+def test_a_last_call_that_times_out_after_another_answered_fails_its_window_with_a_warning(
+    classify: Classify, conn: sqlite3.Connection, morning: History, log_dir: Path
+) -> None:
+    morning.active(0, 10)
+    morning.settle(10)
+    retries = [malformed() for _ in range(BATCH_ATTEMPTS)]
+    model = FakeModel(*retries, labels_reply(label(morning.key(0))), timed_out())
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    assert attempts(conn, morning) == {0: ("labelled", 1), 5: ("failed", 1)}
+    timeouts = [
+        (record["msg"], record["level"])
+        for path in log_dir.iterdir()
+        for line in path.read_text().splitlines()
+        if (record := json.loads(line)).get("error") == "ModelTimeout"
+    ]
+    assert timeouts == [("model call timed out", "warning")]
+
+
+def test_a_blank_new_project_below_the_confidence_floor_is_unassigned_not_failed(
+    classify: Classify, conn: sqlite3.Connection, morning: History
+) -> None:
+    morning.active(0, 5)
+    morning.settle(5)
+    blank = {
+        **label(morning.key(0), "new", confidence=MIN_CONFIDENCE - 0.2),
+        "new_project": {"name": "", "description": "x"},
+    }
+
+    code, _, err = classify(FakeModel(labels_reply(blank)))
+
+    assert code == 0, err
+    assert outcomes(conn, morning) == {0: WindowOutcome.LABELLED}
+    assert [label.project_id for label in filter(None, labels(conn, morning))] == [None]
 
 
 def test_a_timed_out_batch_that_answers_when_asked_again_is_labelled_without_splitting(

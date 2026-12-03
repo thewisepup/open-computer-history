@@ -9,11 +9,13 @@ from computer_history.store import (
     CapLimit,
     capped_runs_since,
     cost_per_sent_window,
+    cost_per_token,
     run_cost_since,
 )
 
 ESTIMATE_LOOKBACK = timedelta(days=7)
 UNMEASURED_COST_PER_WINDOW_USD = 0.01
+UNMEASURED_COST_PER_TOKEN_USD = 0.000003
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,15 @@ def call_estimate(conn: sqlite3.Connection, windows: int, now: datetime) -> floa
     return windows * (UNMEASURED_COST_PER_WINDOW_USD if per_window is None else per_window)
 
 
+def token_estimate(conn: sqlite3.Connection, tokens: int, now: datetime) -> float:
+    """What a call using that many tokens should cost: the mean cost per token over the last
+    week, else over all runs, or a cautious guess before any was used."""
+    per_token = cost_per_token(conn, now - ESTIMATE_LOOKBACK)
+    if per_token is None:
+        per_token = cost_per_token(conn, None)
+    return tokens * (UNMEASURED_COST_PER_TOKEN_USD if per_token is None else per_token)
+
+
 def limit_reached(cap: SpendCap, spent: Spend, estimate: float) -> CapLimit | None:
     """The limit the call would cross, the monthly one first since it lasts longer."""
     if spent.month_usd + estimate > cap.monthly_usd:
@@ -82,7 +93,14 @@ def first_cap_of_period(conn: sqlite3.Connection, limit: CapLimit, at: datetime)
 
 def current_cap(conn: sqlite3.Connection, cap: SpendCap, now: datetime) -> Capped | None:
     """The limit a full call would cross now, and when it resets, or None."""
-    limit = limit_reached(cap, spend(conn, now), call_estimate(conn, MAX_BATCH_WINDOWS, now))
+    return cap_reached(conn, cap, now, call_estimate(conn, MAX_BATCH_WINDOWS, now))
+
+
+def cap_reached(
+    conn: sqlite3.Connection, cap: SpendCap, now: datetime, estimate: float
+) -> Capped | None:
+    """The limit a call of the estimated cost would cross now, and when it resets, or None."""
+    limit = limit_reached(cap, spend(conn, now), estimate)
     return None if limit is None else Capped(limit, capped_until(limit, now))
 
 

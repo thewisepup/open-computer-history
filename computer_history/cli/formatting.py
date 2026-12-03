@@ -6,25 +6,12 @@ from pathlib import Path
 
 from computer_history.stable import RELEASE_GATE, GateVerdict, version_name
 from computer_history.store import DatabaseCopy
+from computer_history.text import duration
 from computer_history.watchdog import Check, Finding, Reason, Verdict
 
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
-
-
-def duration(seconds: float) -> str:
-    total = max(0, round(seconds))
-    if total < 60:
-        return f"{total}s"
-    parts: list[str] = []
-    for suffix, size in (("d", 86400), ("h", 3600), ("m", 60), ("s", 1)):
-        value, total = divmod(total, size)
-        if value:
-            parts.append(f"{value}{suffix}")
-            if len(parts) == 2:
-                break
-    return " ".join(parts)
 
 
 def before_now(delta: timedelta, suffix: str = "") -> str:

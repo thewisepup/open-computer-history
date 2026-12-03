@@ -6,6 +6,7 @@ from computer_history.classify.client import Message, ModelRequest, Role
 from computer_history.classify.digest import digest, window_key
 from computer_history.classify.labels import MAX_TAGS, NO_PROJECT, NO_WORK_TYPE, reply_schema
 from computer_history.classify.windows import WindowActivity
+from computer_history.classify.work_types import work_type_line
 from computer_history.store import ActiveWorkType, ListedProject
 
 SCHEMA_NAME = "window_labels"
@@ -34,9 +35,10 @@ def build_request(
     if work_types:
         system += [
             "",
-            f'work_type: the kind of labor, from this list, or "{NO_WORK_TYPE}" when none fits.',
+            f'work_type: the kind of labor, from this list, or "{NO_WORK_TYPE}" when none fits;'
+            ' "includes" names other words for a type, "not" the types it must not be taken for.',
             "Work types:",
-            *(_listed(w.name, w.definition) for w in work_types),
+            *(work_type_line(w.name, w.definition, w.includes, w.excludes) for w in work_types),
         ]
     return ModelRequest(
         messages=(

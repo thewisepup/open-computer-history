@@ -6,7 +6,8 @@ insert_observations  -> observations + longest lengths + signals + ingest progre
 rebuild_signals      -> signals re-projected from stored observations, and their projection version;
                         signals_between, the signals over a span
 status, screenshots  -> read queries
-projects, work_types -> the projects and work types a window may be labelled with
+projects, work_types -> the projects and work types a window may be labelled with;
+                        add_work_types, the user's new work types in one transaction
 ledger               -> the classified frontier (one row per decided classification window,
                         its window label) and classification_runs
 blocks               -> record_windows: ledger rows + blocks rebuilt from window labels, one
@@ -46,6 +47,7 @@ from computer_history.store.ledger import (
     WindowOutcome,
     decided_window_starts,
     finish_run,
+    labelled_time_since,
     ledger_rows,
     start_run,
 )
@@ -116,7 +118,13 @@ from computer_history.store.status import (
     table_counts,
 )
 from computer_history.store.timefmt import to_utc, utc_iso
-from computer_history.store.work_types import ActiveWorkType, active_work_types
+from computer_history.store.work_types import (
+    ActiveWorkType,
+    NewWorkType,
+    active_work_types,
+    add_work_types,
+    work_type_names,
+)
 
 __all__ = [
     "CLASSIFICATION_WINDOW",
@@ -141,6 +149,7 @@ __all__ = [
     "ListedProject",
     "LiveDatabaseRefused",
     "Migration",
+    "NewWorkType",
     "Observation",
     "OpenedStore",
     "Profile",
@@ -165,6 +174,7 @@ __all__ = [
     "WindowLabel",
     "WindowOutcome",
     "active_work_types",
+    "add_work_types",
     "backup_database",
     "blocks_between",
     "configured_db_path",
@@ -181,6 +191,7 @@ __all__ = [
     "first_screenshot_at",
     "get_progress",
     "insert_observations",
+    "labelled_time_since",
     "latest_payload_value",
     "ledger_rows",
     "listed_projects",
@@ -216,4 +227,5 @@ __all__ = [
     "to_utc",
     "transaction",
     "utc_iso",
+    "work_type_names",
 ]

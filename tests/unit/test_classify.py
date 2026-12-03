@@ -8,7 +8,16 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import pytest
-from classify_history import History
+from classify_history import (
+    KEYED_HOST,
+    NOW,
+    OTHER,
+    PROJECT,
+    ZONE,
+    History,
+    add_project,
+    outcomes,
+)
 from cli_output import PinNow, RunCli
 from fake_host import FakeHost
 from fake_model import (
@@ -26,8 +35,6 @@ from fake_model import (
 )
 
 from computer_history.classify import (
-    API_KEY_ACCOUNT,
-    API_KEY_SERVICES,
     ModelClient,
     ModelReply,
     ModelRequest,
@@ -40,8 +47,6 @@ from computer_history.cli import classify as cli_classify
 from computer_history.store import (
     DecidedWindow,
     NewWorkType,
-    Profile,
-    ProjectStatus,
     WindowLabel,
     WindowOutcome,
     blocks_between,
@@ -51,14 +56,8 @@ from computer_history.store import (
 )
 from computer_history.store.ledger import MAX_WINDOW_ATTEMPTS
 
-ZONE = "America/Los_Angeles"
 MORNING = datetime(2026, 11, 17, 18, 0, tzinfo=UTC)
 LATE_EVENING = datetime(2026, 11, 18, 7, 30, tzinfo=UTC)
-NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
-KEY = "sk-or-v1-" + "0123456789abcdef" * 4
-KEYED_HOST = {(API_KEY_SERVICES[Profile.DEV], API_KEY_ACCOUNT): KEY}
-PROJECT = "Computer History"
-OTHER = "Wedding"
 
 
 class Classify(Protocol):
@@ -105,27 +104,12 @@ def morning(conn: sqlite3.Connection) -> History:
     return History(conn, MORNING)
 
 
-def add_project(conn: sqlite3.Connection, name: str) -> int:
-    cursor = conn.execute(
-        "INSERT INTO projects (name, match_key, status, created_at)"
-        " VALUES (?, ?, ?, '2026-11-01T00:00:00.000000Z')",
-        (name, name.lower(), ProjectStatus.CONFIRMED.value),
-    )
-    assert cursor.lastrowid is not None
-    return cursor.lastrowid
-
-
 def attempts(conn: sqlite3.Connection, history: History) -> dict[float, tuple[str, int]]:
     rows = conn.execute("SELECT window_start, outcome, attempts FROM classification_windows")
     return {
         (datetime.fromisoformat(start) - history.start).total_seconds() / 60: (outcome, tries)
         for start, outcome, tries in rows
     }
-
-
-def outcomes(conn: sqlite3.Connection, history: History) -> dict[float, WindowOutcome]:
-    rows = ledger_rows(conn, history.at(-60), history.at(24 * 60))
-    return {(row.start - history.start).total_seconds() / 60: row.outcome for row in rows}
 
 
 def labels(conn: sqlite3.Connection, history: History) -> list[WindowLabel | None]:
@@ -709,8 +693,8 @@ def test_blocks_split_at_a_project_change_and_an_afk_window_and_cross_midnight(
 
     assert code == 0, err
     assert [batch_windows(request) for request in model.requests] == [
-        [evening.key(m) for m in (0, 5, 10, 20, 25)],
         [evening.key(30), evening.key(35)],
+        [evening.key(m) for m in (0, 5, 10, 20, 25)],
     ]
     assert stored_blocks(conn, evening) == [(0, 10, PROJECT), (10, 15, OTHER), (20, 40, OTHER)]
     code, out, err = timeline("--date", "2026-11-17")

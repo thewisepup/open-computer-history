@@ -767,6 +767,7 @@ Classified 4 windows from 2026-11-18 03:30 to 2026-11-18 04:00 (run 2): 2 labell
 The model may propose a project (GLOSSARY: Proposal). The run prints how
 many it stored as `proposed` and how many it refused, whose windows stay
 Unassigned; the log names refused proposals by window, never by their text.
+A `new` with no name at confidence 0.5 or above is a bad label, and its window is failed.
 Real output (fake model) of a run whose fourth new name was refused:
 
 ```

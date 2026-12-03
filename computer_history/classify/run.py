@@ -117,7 +117,8 @@ def classify_once(
     if span is None:
         return None
     fresh = pending_windows(conn, span.start, span.end)
-    late = late_windows(conn, span.start, span.end)
+    fresh_starts = set(fresh)
+    late = [s for s in late_windows(conn, span.start, span.end) if s not in fresh_starts]
     report = RunReport(span, taken_again=frozenset(late))
     if not fresh and not late:
         return report

@@ -35,4 +35,4 @@ def test_each_run_adds_a_sample_and_a_skipped_job_counts_as_a_skip() -> None:
     assert jobs["data"].seconds == [240.0, 120.0]
     assert (jobs["lint"].seconds, jobs["lint"].skipped) == ([30.0], 1)
     assert steps["data | pytest"].seconds == [240.0, 120.0]
-    assert "data" in ci_timings.report(jobs, steps).splitlines()[2]
+    assert jobs["data"].row("data").split()[1:6] == ["2", "0", "3.0", "4.0", "4.0"]

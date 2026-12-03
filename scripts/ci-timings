@@ -3,11 +3,7 @@
 
     scripts/ci-timings                          # the last 30 completed CI runs, any branch
     scripts/ci-timings --runs 50 --branch main
-    scripts/ci-timings --branch my-branch       # compare jobs that ran side by side on one branch
-
-A job counts once per run attempt it ran in, so a rerun adds a sample; a skipped job counts
-toward "skip". Times are wall
-clock from the job's start to its end, in minutes; queueing before the start is left out.
+    scripts/ci-timings --branch my-branch       # each rerun on the branch adds a sample
 """
 
 from __future__ import annotations
@@ -23,6 +19,8 @@ from datetime import datetime
 from typing import Any
 
 STEPS_SHOWN = 8
+NAME_WIDTH = 40
+P90 = 0.9
 
 
 @dataclass
@@ -32,12 +30,12 @@ class Timings:
 
     def row(self, name: str) -> str:
         if not self.seconds:
-            return f"{name:40} {0:4} {self.skipped:5}"
+            return f"{name:{NAME_WIDTH}} {0:4} {self.skipped:5}"
         ordered = sorted(self.seconds)
-        p90 = ordered[min(len(ordered) - 1, int(len(ordered) * 0.9))]
+        p90 = ordered[min(len(ordered) - 1, int(len(ordered) * P90))]
         median = statistics.median(ordered)
         return (
-            f"{name:40} {len(ordered):4} {self.skipped:5} {median / 60:6.1f} "
+            f"{name:{NAME_WIDTH}} {len(ordered):4} {self.skipped:5} {median / 60:6.1f} "
             f"{p90 / 60:6.1f} {ordered[-1] / 60:6.1f} {sum(ordered) / 60:7.0f}"
         )
 
@@ -65,12 +63,12 @@ def summarize(
             for step in job.get("steps") or []:
                 step_took = _seconds(step.get("started_at"), step.get("completed_at"))
                 if step.get("conclusion") != "skipped" and step_took is not None:
-                    steps[f"{job['name']} | {step['name']}"[:40]].seconds.append(step_took)
+                    steps[f"{job['name']} | {step['name']}"[:NAME_WIDTH]].seconds.append(step_took)
     return dict(jobs), dict(steps)
 
 
 def report(jobs: dict[str, Timings], steps: dict[str, Timings]) -> str:
-    header = f"{'':40} {'ran':>4} {'skip':>5} {'med':>6} {'p90':>6} {'max':>6} {'total':>7}"
+    header = f"{'':{NAME_WIDTH}} {'ran':>4} {'skip':>5} {'med':>6} {'p90':>6} {'max':>6} {'total':>7}"
     by_total = sorted(jobs.items(), key=lambda item: -sum(item[1].seconds))
     slowest = sorted(steps.items(), key=lambda item: -sum(item[1].seconds))[:STEPS_SHOWN]
     return "\n".join(

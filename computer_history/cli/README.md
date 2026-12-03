@@ -468,10 +468,8 @@ Stable watchdog:
 Read-only: it never creates, migrates or writes, never changes the spool, and
 never notifies. Everything down to `Backups:` is the given database's own, and
 `Classification:` checks this profile's Keychain entry for the OpenRouter key
-without reading the key, and counts the active work types; with none it
-nudges: "none yet, suggestions after a few hours of activity" under 4 hours of
-labelled windows in the last 7 days, and "Run `computer-history work-types
-suggest`" from 4 hours on. The
+without reading the key, and counts the active work types, or nudges toward
+adding some while there are none. The
 three `Stable` sections describe the stable install whichever profile runs.
 `Watchdog checks` are the watchdog's findings, judged now by its thresholds,
 in the same words as `Stable watchdog`. Gaps are unobserved time, never assumed
@@ -773,11 +771,12 @@ Profile dev (branch 282-classify-tracer at 1a2b3c4)
 classify failed: no API key, run `classifier set-key`
 ```
 
-Each model call keeps a row with its exact prompt, raw reply, errors, tokens,
-cost and latency for 30 days; every run prunes older ones. The log carries
-only counts, ids, timings and error types, never captured or reply text, and
-each call's records name the run and the call (`classification_run=2
-call=2`), the ids `classify inspect` and `classify runs` show.
+Each model call keeps a row in the [call audit](../../GLOSSARY.md), and
+`classify --once` prunes expired rows first, even when it then has nothing to
+do or no key. The log carries only counts, ids, timings and error types,
+never captured or reply text, and an answered or rejected call's records name
+the run and the call (`classification_run=2 call=2`), the ids `classify
+inspect` and `classify runs` show.
 
 ## classify inspect — why a window got its outcome
 
@@ -800,7 +799,7 @@ Ledger: labelled by run 1, attempt 1
   summary: Wrote the call audit
   tags: sqlite
 Run 1: completed, started 2026-11-17 11:00, openai/gpt-oss-120b, digest v1
-  5 windows from 2026-11-17 10:00 to 2026-11-17 10:25: 3 labelled, 2 afk
+  5 windows (3 labelled, 2 afk) from 2026-11-17 10:00 to 2026-11-17 10:25
   20000 input and 300 output tokens, $0.0004
 Call 1 (run 1) at 2026-11-17 11:00: 3 windows, 0.0s, 20000 input and 300 output tokens, $0.0004
   prompt: 2 messages, 853 characters (--show-prompt prints it)
@@ -842,8 +841,8 @@ Recent classification runs, newest first:
 ```
 
 A failed call is one whose reply, or the label for one of its windows, was
-rejected, or that brought nothing back; a timed-out call is asked again.
-A run older than 30 days shows `calls pruned` once its calls are gone.
+rejected, or that brought nothing back. A run that made calls shows `calls
+pruned` once the call audit has dropped them.
 
 ## timeline — where a day went
 
@@ -887,22 +886,21 @@ Work types (2 active):
     not: coding
   coding: writing, changing or debugging code
     includes: programming, debugging
+```
+
+A name is compared on its match key, so a type that differs only by case or
+`-` is refused, and nothing in that command is stored:
+
+```
 $ computer-history work-types add --type Code-Review --definition again
 Profile dev (branch 293-work-types at 1a2b3c4), database .../ComputerHistory-dev/history.db
 work-types add failed: "code-review" is already the work type "code review"
 ```
 
-Only you add work types; the classifier picks one per window from the active
-ones, or `none`, and has no work-type field at all while none exist. Each
-`--type NAME` opens a type that the `--definition` (one line, required),
-`--includes` (other words for it) and `--not` (types it must not be taken
-for, existing or added in the same command) after it fill; `--includes` and
-`--not` take comma-separated lists and repeat. A name is 1-3 words of letters,
-numbers and `-.&+'`, stored lowercased and unique on its match key, so
-`Code-Review` and `code review` are one type. Each type's line in the prompt,
-`- code review: reading someone else's change (not: coding)`, may be at most
-300 characters; a longer one is refused with its length. One invalid type
-refuses the whole command, and nothing is stored.
+Only you add work types; the classifier picks one of the active ones per
+window, or `none`. Each `--type NAME` opens a type that the `--definition`,
+`--includes` and `--not` after it fill (`work-types add --help` has each
+one's rules); `--not` may name a type added in the same command.
 
 ## logs — what the commands did
 

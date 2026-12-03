@@ -13,8 +13,9 @@ from computer_history.logs import fields
 from computer_history.store import (
     NewWorkType,
     active_work_types,
-    add_work_types,
+    insert_work_types,
     labelled_time_since,
+    transaction,
     work_type_names,
 )
 from computer_history.text import match_key
@@ -52,29 +53,36 @@ def work_type_line(
 def add_new_work_types(
     conn: sqlite3.Connection, requested: Sequence[NewWorkType], *, now: datetime
 ) -> list[NewWorkType]:
-    """Store the work types, each cleaned and its "not" references named as stored, refusing
-    them all if any is invalid, taken or names an unknown type."""
+    """Store all the work types in one transaction, or none of them if any is refused."""
     if not requested:
         raise WorkTypeRefused("no work type given")
     cleaned = [_cleaned(work_type) for work_type in requested]
-    taken = work_type_names(conn)
-    known = {match_key(w.name): w.name for w in active_work_types(conn)}
-    for work_type in cleaned:
-        key = match_key(work_type.name)
-        if key in taken:
-            raise WorkTypeRefused(f'"{work_type.name}" is already the work type "{taken[key]}"')
-        if key in known:
-            raise WorkTypeRefused(f'"{work_type.name}" is given twice')
-        known[key] = work_type.name
-    resolved = [_resolved(work_type, known) for work_type in cleaned]
-    add_work_types(conn, resolved, created_at=now)
+    with transaction(conn):
+        taken = work_type_names(conn)
+        known = {match_key(w.name): w.name for w in active_work_types(conn)}
+        for work_type in cleaned:
+            key = match_key(work_type.name)
+            if key in taken:
+                raise WorkTypeRefused(f'"{work_type.name}" is already the work type "{taken[key]}"')
+            if key in known:
+                raise WorkTypeRefused(f'"{work_type.name}" is given twice')
+            known[key] = work_type.name
+        resolved = [_resolved(work_type, known) for work_type in cleaned]
+        try:
+            insert_work_types(conn, resolved, created_at=now)
+        except sqlite3.IntegrityError:
+            raise WorkTypeRefused(
+                "a work type with one of these names was added meanwhile; nothing stored"
+            ) from None
     log.info("work types added", extra=fields(inserted=len(resolved)))
     return resolved
 
 
-def work_type_nudge(conn: sqlite3.Connection, *, now: datetime) -> WorkTypeNudge | None:
+def work_type_nudge(
+    conn: sqlite3.Connection, active_types: int, *, now: datetime
+) -> WorkTypeNudge | None:
     """With no active work type, whether enough of the last week is classified to suggest some."""
-    if active_work_types(conn):
+    if active_types:
         return None
     if labelled_time_since(conn, now - SUGGEST_LOOKBACK) < SUGGEST_MIN_CLASSIFIED:
         return WorkTypeNudge.NONE_YET

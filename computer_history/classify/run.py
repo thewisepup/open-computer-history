@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 
-from computer_history.classify.audit import CALL_RETENTION, stored_prompt
+from computer_history.classify.audit import stored_prompt
 from computer_history.classify.client import (
     MODEL,
     ModelCallFailed,
@@ -41,7 +41,6 @@ from computer_history.store import (
     finish_run,
     insert_call,
     listed_projects,
-    prune_calls,
     record_windows,
     start_run,
 )
@@ -75,7 +74,6 @@ class RunReport:
     output_tokens: int = 0
     cost: float = 0.0
     blocks: int = 0
-    pruned_calls: int = 0
 
     def add_usage(self, usage: Usage | None) -> None:
         if usage is not None:
@@ -119,7 +117,6 @@ def classify_once(
     status, error = RunStatus.FAILED, None
     with unit(log, "classification run finished", failed=(ClassifyFailed,)) as summary:
         try:
-            report.pruned_calls = prune_calls(conn, now - CALL_RETENTION)
             for day in _local_days(pending):
                 _classify_day(conn, client, report, day, now)
             status = RunStatus.COMPLETED
@@ -209,7 +206,10 @@ class _Asker:
     def __init__(
         self, conn: sqlite3.Connection, client: ModelClient, report: RunReport, now: datetime
     ) -> None:
+        if report.run_id is None:
+            raise RuntimeError("a model call outside a run")
         self._conn, self._client, self._report, self._now = conn, client, report, now
+        self._run_id = report.run_id
         self._projects, self._work_types = listed_projects(conn), active_work_types(conn)
         self._answered = False
 
@@ -218,7 +218,7 @@ class _Asker:
     ) -> list[DecidedWindow] | _Miss:
         """The windows decided from one call, or why it decided none."""
         request = build_request(windows, self._projects, self._work_types)
-        audit = _CallAudit(self._conn, self._report, windows, stored_prompt(request), self._now)
+        audit = _CallAudit(self._conn, self._run_id, windows, stored_prompt(request), self._now)
         self._report.calls += 1
         try:
             reply = self._client.complete(request)
@@ -229,8 +229,14 @@ class _Asker:
             audit.write(None, exc.usage, type(exc).__name__, str(exc), retried=retry_left)
             self._report.add_usage(exc.usage)
             return _Miss.TIMED_OUT
-        except ModelCallFailed as exc:
-            audit.write(None, exc.usage, type(exc).__name__, str(exc))
+        except Exception as exc:
+            failed = exc if isinstance(exc, ModelCallFailed) else None
+            audit.write(
+                None,
+                None if failed is None else failed.usage,
+                type(exc).__name__,
+                "" if failed is None else str(failed),
+            )
             raise
         self._answered = True
         self._report.add_usage(reply.usage)
@@ -305,19 +311,18 @@ def _decided(
 
 
 class _CallAudit:
-    """Writes one model call's row and its log record, naming the run and the call."""
+    """Writes one model call's row and, unless the call failed for good, its log record naming
+    the run and the call."""
 
     def __init__(
         self,
         conn: sqlite3.Connection,
-        report: RunReport,
+        run_id: int,
         batch: Sequence[WindowActivity],
         prompt: str,
         now: datetime,
     ) -> None:
-        if report.run_id is None:
-            raise RuntimeError("a model call outside a run")
-        self._conn, self._run_id, self._now = conn, report.run_id, now
+        self._conn, self._run_id, self._now = conn, run_id, now
         self._starts = tuple(activity.start for activity in batch)
         self._prompt = prompt
         self._began = time.monotonic()
@@ -371,9 +376,7 @@ class _CallAudit:
         record["error"] = error
         if retried:
             log.info("model call asked again", extra=fields(**record))
-        elif reply is None:
-            log.warning("model call failed", extra=fields(**record))
-        else:
+        elif reply is not None:
             log.warning("model reply rejected", extra=fields(**record))
         return call_id
 
@@ -423,7 +426,6 @@ def _run_summary(report: RunReport, error: str | None) -> Fields:
         "failed": report.windows[WindowOutcome.FAILED],
         "blocks": report.blocks,
         "calls": report.calls,
-        "pruned_calls": report.pruned_calls,
         "input_tokens": report.input_tokens,
         "output_tokens": report.output_tokens,
         "cost_usd": report.cost,

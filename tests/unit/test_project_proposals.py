@@ -426,6 +426,20 @@ def test_a_confirmed_project_keeps_its_model_written_description_fenced(
     assert window_projects(conn, morning) == [wedding]
 
 
+def test_with_nothing_model_written_the_prompt_points_at_no_project_section_in_the_fence(
+    classify: Classify, conn: sqlite3.Connection, morning: History
+) -> None:
+    add_project(conn, "Garden", ProjectStatus.CONFIRMED, by_model=True)
+    morning.active(0, 5)
+    morning.settle(5)
+
+    _, _, model = classify(lambda window: label(window, "Garden"))
+
+    [request] = model.requests
+    assert "inside the fence" not in request.messages[0].content
+    assert "Projects a model named" not in fenced(request)
+
+
 def test_a_confirmed_project_named_like_a_reply_word_is_chosen_by_its_handle(
     classify: Classify, conn: sqlite3.Connection, morning: History
 ) -> None:

@@ -24,24 +24,32 @@ class ListedProject:
     name: str
     description: str | None
     status: ProjectStatus
+    description_by_model: bool
+
+
+@dataclass(frozen=True)
+class ProposedProject:
+    """The project a proposed name now labels, and whether this proposal made it."""
+
+    id: int
+    created: bool
 
 
 def listed_projects(conn: sqlite3.Connection) -> list[ListedProject]:
     """The projects a window may be labelled with: neither archived nor merged, by match key."""
     rows = conn.execute(
-        "SELECT id, name, description, status FROM projects"
+        "SELECT id, name, description, status, description_by_model FROM projects"
         " WHERE status IN (?, ?) AND merged_into_id IS NULL ORDER BY match_key",
         (ProjectStatus.PROPOSED.value, ProjectStatus.CONFIRMED.value),
     )
     return [
-        ListedProject(id, name, description, ProjectStatus(status))
-        for id, name, description, status in rows
+        ListedProject(id, name, description, ProjectStatus(status), bool(by_model))
+        for id, name, description, status, by_model in rows
     ]
 
 
 def project_for_name(conn: sqlite3.Connection, name: str) -> int | None:
-    """The project a name labels: the one sharing its match key whatever its status, or the
-    survivor its merges lead to; None when no project has that key."""
+    """The project whose match key the name shares, or the survivor its merges lead to."""
     row = conn.execute(
         "SELECT id, merged_into_id FROM projects WHERE match_key = ?", (match_key(name),)
     ).fetchone()
@@ -61,13 +69,17 @@ def project_for_name(conn: sqlite3.Connection, name: str) -> int | None:
 
 def add_proposed_project(
     conn: sqlite3.Connection, name: str, description: str | None, *, created_at: datetime
-) -> int:
-    """Insert the model's project as proposed and return its id."""
-    project_id = conn.execute(
-        "INSERT INTO projects (name, match_key, description, status, created_at)"
-        " VALUES (?, ?, ?, ?, ?)",
+) -> ProposedProject:
+    """Insert the model's project as proposed, or find the project another writer gave its
+    match key first."""
+    cursor = conn.execute(
+        "INSERT INTO projects (name, match_key, description, description_by_model, status,"
+        " created_at) VALUES (?, ?, ?, 1, ?, ?) ON CONFLICT (match_key) DO NOTHING",
         (name, match_key(name), description, ProjectStatus.PROPOSED.value, utc_iso(created_at)),
-    ).lastrowid
-    if project_id is None:
-        raise RuntimeError("projects insert returned no id")
-    return project_id
+    )
+    if cursor.rowcount == 1 and cursor.lastrowid is not None:
+        return ProposedProject(cursor.lastrowid, created=True)
+    found = project_for_name(conn, name)
+    if found is None:
+        raise RuntimeError("a proposed project's match key is taken by no project")
+    return ProposedProject(found, created=False)

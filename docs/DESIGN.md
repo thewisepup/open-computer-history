@@ -175,6 +175,7 @@ projects (
   name           TEXT NOT NULL,    -- display name, as first written
   match_key      TEXT NOT NULL UNIQUE,
   description    TEXT,             -- one line; model-written for a proposal
+  description_by_model INTEGER NOT NULL DEFAULT 1,  -- 0 once the user wrote the description
   status         TEXT NOT NULL,    -- 'proposed' | 'confirmed' | 'archived'
   merged_into_id INTEGER REFERENCES projects(id),  -- merge tombstone
   created_at     TEXT NOT NULL
@@ -655,15 +656,20 @@ going". AI clients never classify on the fly; they read stored results.
      descriptions, active work types, and one hint line with the previous
      window's project and work type.
    - **Fenced part**, inside a per-call random tag
-     (`<data-7f3a9c>…</data-7f3a9c>`): the digests, and proposed projects'
-     descriptions labelled "model-written, unconfirmed" and capped at 100
-     characters.
+     (`<data-7f3a9c>…</data-7f3a9c>`): the digests, proposed projects'
+     names, and every description the model wrote (also once its project
+     is confirmed), labelled "unconfirmed" and capped at 100 characters.
+     The rule naming the tag is the system message's last line, so the rest
+     can be prompt-cached.
    - The project list is rebuilt for every batch, so a proposal made early
      in a run is an option later in it. Archived projects are not listed.
    - **Reply: strict JSON schema, one window label per window.** `window`
      is an enum of the batch's window starts. `project` is an enum of
-     listed names plus `new` (with a name and a one-line description, the
-     only free text about projects) and `none` (not project work).
+     confirmed projects' names, proposed projects' handles (`#12`, a form
+     no name passes the rules in), plus `new` (with a name and a one-line
+     description, the only free text about projects) and `none` (not
+     project work). A confirmed project named `new` or `none` is listed by
+     its handle too.
      `work_type` is an enum of active names plus `none`, dropped when no
      work types exist. `confidence` is about the project only. `tags`:
      lowercased, deduped, at most 8 of at most 32 characters, extras
@@ -725,9 +731,10 @@ over MCP to other assistants.
 - Project names follow the name rules above. Summaries and tags are
   stripped of invisible characters and capped as above. No further content
   filtering, and no injection detector: rewording defeats one.
-- A proposed project's description stays fenced until Brandon confirms the
-  project, so one poisoned reply can't steer every later call. The 3-per-run
-  proposal cap limits how fast it spreads.
+- A proposed project's name and any model-written description stay
+  fenced, the description even after Brandon confirms the project, so one
+  poisoned reply can't steer every later call. The 3-per-run proposal cap
+  limits how fast it spreads.
 - The output cap per call stops injected "write 10,000 words" text from
   inflating the bill; a cut-off reply is malformed and retried.
 - `work-types suggest` reads model output derived from captured text; its

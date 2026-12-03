@@ -11,13 +11,15 @@ the day's blocks read back.
       |               the 14-day horizon), the windows still to do, and what each holds:
       |               attended, AFK and unobserved time, apps ranked by attended time
       +-- digest.py   one window as text: its coverage header and apps with titles and domains
-      +-- prompt.py   one call's request: the rules, the confirmed projects and work types
+      +-- prompt.py   one call's request: the rules, confirmed projects and work types
       |               (each type's line from work_types.py), then fenced under a tag new
-      |               for every call, the proposed projects and the digests
+      |               for every call, proposed projects by handle (#12), descriptions
+      |               the model wrote, and the digests
       +-- labels.py   the reply's strict schema, and its validation into window labels:
       |               rejected whole when a window is missing, repeated or unknown, or a
       |               project is neither listed, "new" nor "none"
-      +-- proposals.py  each label's project: none below confidence 0.5, a listed one, or
+      +-- proposals.py
+      |               each label's project: none below confidence 0.5, a listed one, or
       |               a "new" name checked against the name rules and resolved on its
       |               match key (through merges, archived ones too), else stored as a
       |               proposed project while the run has made fewer than 3

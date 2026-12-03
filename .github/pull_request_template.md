@@ -8,7 +8,7 @@
 > - **Undo:** <what reverting costs, and anything it leaves behind>
 > - ✅ <each thing a test or command run for this change proves>
 > - ❌ <each thing nothing proves: the [Gap]s>
-> - **Approve:** merge it yourself
+> - **Approve:** merge it yourself, or `gh pr edit <number> --add-label approved`
 
 ## What this does
 

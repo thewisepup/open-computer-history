@@ -11,6 +11,7 @@ from computer_history.text import clean_text, strip_invisible
 
 NO_PROJECT = "none"
 NEW_PROJECT = "new"
+MIN_CONFIDENCE = 0.5
 NO_WORK_TYPE = "none"
 MAX_TAGS = 8
 MAX_TAG_LENGTH = 32
@@ -22,16 +23,18 @@ class Rejection(Enum):
     CUT_OFF = "cut-off"
     NOT_JSON = "not-json"
     WRONG_SHAPE = "wrong-shape"
+    NO_LABELS = "no-labels"
     UNKNOWN_WINDOW = "unknown-window"
     DUPLICATE_WINDOW = "duplicate-window"
     MISSING_WINDOW = "missing-window"
     UNLISTED_PROJECT = "unlisted-project"
     BAD_CONFIDENCE = "bad-confidence"
     EMPTY_SUMMARY = "empty-summary"
+    EMPTY_PROJECT_NAME = "empty-project-name"
 
 
 class InvalidReply(Exception):
-    """A reply that failed validation, so none of its labels are written."""
+    """A malformed reply, so none of its labels are written."""
 
     def __init__(self, rejection: Rejection) -> None:
         super().__init__(rejection.value)
@@ -100,9 +103,9 @@ def parse_labels(
     windows: Sequence[str],
     projects: Sequence[str],
     work_types: Sequence[str],
-) -> dict[str, ParsedLabel]:
-    """Each window's label from the reply, raising InvalidReply unless every window has exactly
-    one label naming a listed project, a new one or none."""
+) -> dict[str, ParsedLabel | Rejection]:
+    """Each window's label from the reply or why it has none, raising InvalidReply for a
+    malformed reply."""
     if cut_off:
         raise InvalidReply(Rejection.CUT_OFF)
     try:
@@ -112,26 +115,34 @@ def parse_labels(
     labels = _object(found).get("labels")
     if not isinstance(labels, list):
         raise InvalidReply(Rejection.WRONG_SHAPE)
-    parsed: dict[str, ParsedLabel] = {}
+    if not labels:
+        raise InvalidReply(Rejection.NO_LABELS)
+    answers: dict[str, list[Mapping[str, object]]] = {window: [] for window in windows}
     for item in cast(list[object], labels):
         label = _object(item)
         window = label.get("window")
-        if not isinstance(window, str) or window not in windows:
+        if not isinstance(window, str) or window not in answers:
             raise InvalidReply(Rejection.UNKNOWN_WINDOW)
-        if window in parsed:
-            raise InvalidReply(Rejection.DUPLICATE_WINDOW)
-        parsed[window] = _label(label, projects, work_types)
-    if len(parsed) != len(windows):
-        raise InvalidReply(Rejection.MISSING_WINDOW)
-    return parsed
+        answers[window].append(label)
+    return {window: _answer(given, projects, work_types) for window, given in answers.items()}
+
+
+def _answer(
+    labels: Sequence[Mapping[str, object]], projects: Sequence[str], work_types: Sequence[str]
+) -> ParsedLabel | Rejection:
+    if not labels:
+        return Rejection.MISSING_WINDOW
+    if len(labels) > 1:
+        return Rejection.DUPLICATE_WINDOW
+    return _label(labels[0], projects, work_types)
 
 
 def _label(
     label: Mapping[str, object], projects: Sequence[str], work_types: Sequence[str]
-) -> ParsedLabel:
+) -> ParsedLabel | Rejection:
     project = label.get("project")
     if not isinstance(project, str) or project not in (*projects, NEW_PROJECT, NO_PROJECT):
-        raise InvalidReply(Rejection.UNLISTED_PROJECT)
+        return Rejection.UNLISTED_PROJECT
     confidence = label.get("confidence")
     if (
         isinstance(confidence, bool)
@@ -139,18 +150,24 @@ def _label(
         or not math.isfinite(confidence)
         or not 0 <= confidence <= 1
     ):
-        raise InvalidReply(Rejection.BAD_CONFIDENCE)
+        return Rejection.BAD_CONFIDENCE
     summary = _line(label.get("summary"), MAX_SUMMARY_LENGTH)
     if not summary:
-        raise InvalidReply(Rejection.EMPTY_SUMMARY)
+        return Rejection.EMPTY_SUMMARY
+    tags = _tags(label.get("tags"))
+    if tags is None:
+        return Rejection.WRONG_SHAPE
+    proposal = _proposal(label.get("new_project")) if project == NEW_PROJECT else None
+    if proposal is not None and not proposal.name.strip() and confidence >= MIN_CONFIDENCE:
+        return Rejection.EMPTY_PROJECT_NAME
     work_type = label.get("work_type")
     return ParsedLabel(
         None if project in (NEW_PROJECT, NO_PROJECT) else project,
         work_type if isinstance(work_type, str) and work_type in work_types else None,
         float(confidence),
         summary,
-        _tags(label.get("tags")),
-        _proposal(label.get("new_project")) if project == NEW_PROJECT else None,
+        tags,
+        proposal,
     )
 
 
@@ -164,9 +181,9 @@ def _proposal(value: object) -> Proposal:
     return Proposal(name if isinstance(name, str) else "", description or None)
 
 
-def _tags(value: object) -> tuple[str, ...]:
+def _tags(value: object) -> tuple[str, ...] | None:
     if not isinstance(value, list):
-        raise InvalidReply(Rejection.WRONG_SHAPE)
+        return None
     tags: list[str] = []
     for item in cast(list[object], value):
         tag = _line(item, MAX_TAG_LENGTH).lower()

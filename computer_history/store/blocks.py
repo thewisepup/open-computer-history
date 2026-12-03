@@ -20,6 +20,8 @@ from computer_history.store.ledger import (
     DecidedWindow,
     LedgerRow,
     WindowLabel,
+    WindowOutcome,
+    add_attempts,
     delete_windows,
     grid_floor,
     insert_windows,
@@ -65,6 +67,14 @@ class StoredBlock:
     status: BlockStatus
 
 
+@dataclass(frozen=True)
+class RecordedWindows:
+    """The windows whose ledger rows were written, and how many blocks were rebuilt."""
+
+    written: tuple[DecidedWindow, ...]
+    blocks: int
+
+
 def record_windows(
     conn: sqlite3.Connection,
     run_id: int,
@@ -72,18 +82,21 @@ def record_windows(
     *,
     now: datetime,
     replacing: Collection[datetime] = (),
-) -> int:
-    """Write the windows' ledger rows, first deleting the rows of those being replaced, and
-    rebuild the uncorrected blocks around them in one transaction, returning how many blocks were
-    written."""
+) -> RecordedWindows:
+    """Write the windows' ledger rows, replacing the rows of those taken again unless the redo
+    failed, and rebuild the uncorrected blocks around them in one transaction."""
     if not windows:
-        return 0
-    start = min(window.start for window in windows)
-    end = max(window.start for window in windows) + CLASSIFICATION_WINDOW
+        return RecordedWindows((), 0)
     with transaction(conn):
-        delete_windows(conn, [window.start for window in windows if window.start in replacing])
-        insert_windows(conn, run_id, windows)
-        return _rebuild_blocks(conn, start, end, now)
+        redone = [window for window in windows if window.start in replacing]
+        delete_windows(conn, [w.start for w in redone if w.outcome is not WindowOutcome.FAILED])
+        add_attempts(conn, [w.start for w in redone if w.outcome is WindowOutcome.FAILED])
+        written = tuple(insert_windows(conn, run_id, windows))
+        if not written:
+            return RecordedWindows((), 0)
+        start = min(window.start for window in written)
+        end = max(window.start for window in written) + CLASSIFICATION_WINDOW
+        return RecordedWindows(written, _rebuild_blocks(conn, start, end, now))
 
 
 class CorrectionOverlaps(ValueError):

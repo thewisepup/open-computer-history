@@ -790,6 +790,27 @@ Classified 4 windows from 2026-11-18 03:30 to 2026-11-18 04:00 (run 2): 2 labell
 `classify inspect` shows the streams a window was decided without as
 `decided without: aw-afk, aw-web, aw-window`.
 
+The model picks a listed project, says `none`, or proposes a new one with a
+name and a one-line description. A proposal whose name shares a project's
+match key (lowercase, runs of space, `-` and `_` as one space) labels that
+project instead: a merged one's survivor, or an archived one, which stays
+archived. Otherwise it becomes a `proposed` project, never confirmed by the
+classifier, and the next batch lists it with its description inside the
+data fence, marked model-written and unconfirmed. A name outside the rules (1 to 48 letters,
+digits, spaces and `-.&+'`), a fourth new project in one run, or any window
+below confidence 0.5 gets no project (Unassigned) and keeps its work type;
+the log names refused proposals by window, never by their text. Real output
+(fake model) of a run whose fourth new name was refused:
+
+```
+$ computer-history classify --once
+Profile dev (branch 284-project-proposals at 1a2b3c4)
+Classified 13 windows from 2026-11-17 10:00 to 2026-11-17 11:05 (run 1): 7 labelled, 6 unobserved
+  2 model calls, 40000 input and 600 output tokens, $0.0008
+  7 blocks rebuilt
+  3 projects proposed, 1 proposal refused (their windows left Unassigned)
+```
+
 Without an API key it refuses:
 
 ```

@@ -166,13 +166,19 @@ def report_lines(report: RunReport | None) -> list[str]:
             "  decided without "
             + ", ".join(f"{stream} ({count})" for stream, count in sorted(report.without.items()))
         )
-    return [
-        *lines,
+    lines += [
         f"  {report.calls} model {formatting.plural('call', report.calls)},"
         f" {report.input_tokens} input and {report.output_tokens} output tokens,"
         f" ${report.cost:.4f}",
         f"  {report.blocks} {formatting.plural('block', report.blocks)} rebuilt",
     ]
+    if report.proposed or report.proposals_refused:
+        lines.append(
+            f"  {report.proposed} {formatting.plural('project', report.proposed)} proposed,"
+            f" {report.proposals_refused} {formatting.plural('proposal', report.proposals_refused)}"
+            " refused (their windows left Unassigned)"
+        )
+    return lines
 
 
 def inspect_lines(audit: WindowAudit, *, show_prompt: bool) -> list[str]:

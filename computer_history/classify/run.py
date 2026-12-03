@@ -5,7 +5,7 @@ import sqlite3
 import time
 from collections import Counter
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 from computer_history.classify.audit import CALL_RETENTION, stored_prompt
@@ -14,6 +14,8 @@ from computer_history.classify.digest import DIGEST_VERSION, window_key
 from computer_history.classify.labels import InvalidReply, parse_labels
 from computer_history.classify.prompt import build_request
 from computer_history.classify.windows import (
+    CaptureAgent,
+    SettledSpan,
     WindowActivity,
     observe_windows,
     pending_windows,
@@ -36,6 +38,7 @@ from computer_history.store import (
     listed_projects,
     prune_calls,
     record_windows,
+    reopen_late_windows,
     start_run,
 )
 
@@ -56,12 +59,14 @@ class ClassifyFailed(CommandFailed):
 
 @dataclass
 class RunReport:
-    """What one run took and decided, and what it cost."""
+    """What one run took and decided, the windows it took again for late data and those it
+    decided without a stream, and what it cost."""
 
-    start: datetime
-    end: datetime
+    span: SettledSpan
     run_id: int | None = None
     windows: Counter[WindowOutcome] = field(default_factory=Counter[WindowOutcome])
+    reopened: int = 0
+    without: Counter[str] = field(default_factory=Counter[str])
     calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
@@ -76,14 +81,23 @@ class RunReport:
             self.cost += usage.cost
 
     @property
+    def start(self) -> datetime:
+        return self.span.start
+
+    @property
+    def end(self) -> datetime:
+        return self.span.end
+
+    @property
     def totals(self) -> RunTotals:
         return RunTotals(self.windows, self.input_tokens, self.output_tokens, self.cost)
 
 
 def classify_once(
-    conn: sqlite3.Connection, client: ModelClient, *, now: datetime
+    conn: sqlite3.Connection, client: ModelClient, *, now: datetime, agent: CaptureAgent
 ) -> RunReport | None:
-    """Label every settled classification window without a ledger row, and return the run's
+    """Label every settled classification window without a ledger row, newest local day first
+    and each day oldest first, after deleting the rows late data has reached; return the run's
     report, or None when nothing has settled."""
     projection = projection_state(conn)
     if not projection.current:
@@ -92,18 +106,19 @@ def classify_once(
             f" v{projection.code}, and may still hold secrets; run `computer-history"
             " rebuild-signals` first"
         )
-    span = settled_range(conn, now)
+    span = settled_range(conn, now, agent)
     if span is None:
         return None
-    report = RunReport(*span)
-    pending = pending_windows(conn, *span)
+    report = RunReport(span)
+    report.reopened = reopen_late_windows(conn, span.start, span.end, now=now)
+    pending = pending_windows(conn, span.start, span.end)
     if not pending:
         return report
     report.run_id = start_run(
         conn,
         started_at=now,
-        range_start=span[0],
-        range_end=span[1],
+        range_start=span.start,
+        range_end=span.end,
         model=MODEL,
         digest_version=DIGEST_VERSION,
     )
@@ -112,7 +127,7 @@ def classify_once(
     with unit(log, "classification run finished", failed=(ClassifyFailed,)) as summary:
         try:
             report.pruned_calls = prune_calls(conn, now - CALL_RETENTION)
-            for day in _local_days(pending):
+            for day in reversed(list(_local_days(pending))):
                 _classify_day(conn, client, report, day, now)
             status = RunStatus.COMPLETED
         except ModelCallFailed as exc:
@@ -282,8 +297,13 @@ def _record(
 ) -> None:
     if report.run_id is None:
         raise RuntimeError("windows recorded outside a run")
+    windows = [
+        replace(window, missing_sources=report.span.missing_sources(window.start))
+        for window in windows
+    ]
     report.blocks += record_windows(conn, report.run_id, windows, now=now)
     report.windows.update(window.outcome for window in windows)
+    report.without.update(stream for window in windows for stream in window.missing_sources)
 
 
 def _local_days(starts: Sequence[datetime]) -> Iterator[list[datetime]]:
@@ -319,6 +339,7 @@ def _run_summary(report: RunReport, error: str | None) -> Fields:
         "empty": report.windows[WindowOutcome.EMPTY],
         "unobserved": report.windows[WindowOutcome.UNOBSERVED],
         "failed": report.windows[WindowOutcome.FAILED],
+        "reopened": report.reopened,
         "blocks": report.blocks,
         "calls": report.calls,
         "pruned_calls": report.pruned_calls,

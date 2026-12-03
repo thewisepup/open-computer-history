@@ -2,14 +2,19 @@
 the day's blocks read back.
 
     run.py       classify_once: refuse while signals are behind the projection version,
-      |          prune calls past the 30-day retention, then per local day, the windows
-      |          without a ledger row: decided without a call (afk, empty, unobserved) or
+      |          delete the ledger rows late data has reached, prune calls past the 30-day
+      |          retention, then per local day (newest first, each oldest first) the windows
+      |          without a ledger row, each marked with the streams it went without:
+      |          decided without a call (afk, empty, unobserved) or
       |          labelled in batches of up to six, each call's row written with its exact
       |          prompt and raw reply, each batch's ledger rows and rebuilt blocks written
       |          in one transaction; log records name the run and the call, never their text
-      +-- windows.py  the settled span on the 5-minute grid (ActivityWatch's settled-until,
-      |               the 14-day horizon), the windows still to do, and what each holds:
-      |               attended, AFK and unobserved time, apps ranked by attended time
+      +-- windows.py  the settled span on the 5-minute grid (each working ActivityWatch
+      |               stream's settled-until, the finished spool files, the 14-day horizon)
+      |               and the streams missing in it (a stalled ActivityWatch stream, a dead
+      |               capture agent), the windows still to do, and what each holds:
+      |               attended, AFK and unobserved time (captures standing in for a missing
+      |               AFK verdict and window focus), apps ranked by attended time
       +-- digest.py   one window as text: its coverage header and apps with titles and domains
       +-- prompt.py   one call's request: the rules, the project and work-type lists (each
       |               type's line from work_types.py), the digests
@@ -80,6 +85,7 @@ from computer_history.classify.client import (
 from computer_history.classify.digest import window_key
 from computer_history.classify.run import RunReport, classify_once
 from computer_history.classify.timeline import DayTimeline, TimelineEntry, day_timeline
+from computer_history.classify.windows import CaptureAgent
 from computer_history.classify.work_types import (
     MAX_PROMPT_LINE_LENGTH,
     WorkTypeNudge,
@@ -98,6 +104,7 @@ __all__ = [
     "OPENROUTER_URL",
     "PROVIDER_ROUTING",
     "ApiKeyNotStored",
+    "CaptureAgent",
     "DayTimeline",
     "HttpAnswer",
     "Message",

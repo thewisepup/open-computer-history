@@ -13,7 +13,8 @@ ledger               -> the classified frontier (one row per decided classificat
 calls                -> the call audit: each model call's prompt, reply, errors and cost,
                         pruned by age
 blocks               -> record_windows: ledger rows + blocks rebuilt from window labels, one
-                        transaction; blocks_between for the timeline
+                        transaction; reopen_late_windows: the rows late data has reached
+                        deleted + blocks rebuilt, one transaction; blocks_between for the timeline
 backup, contents -> copies and digests
 paths, spool_hold    -> database location, live-folder refusal, atomic swaps, the spool hold file
 """
@@ -26,7 +27,7 @@ from computer_history.store.backup import (
     restore_database,
     snapshot_database,
 )
-from computer_history.store.blocks import blocks_between, record_windows
+from computer_history.store.blocks import blocks_between, record_windows, reopen_late_windows
 from computer_history.store.calls import (
     CallCounts,
     ClassificationCall,
@@ -230,6 +231,7 @@ __all__ = [
     "record_windows",
     "refuse_live",
     "refuse_live_in_dev",
+    "reopen_late_windows",
     "replace_atomically",
     "resolve_db_path",
     "resolve_dev_db_path",

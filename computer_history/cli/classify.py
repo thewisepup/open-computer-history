@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 
 from computer_history.classify import (
+    CaptureAgent,
     OpenRouterClient,
     RunAudit,
     RunReport,
@@ -18,6 +19,7 @@ from computer_history.classify import (
 )
 from computer_history.cli import formatting
 from computer_history.cli.db import db_path_after_command, store_unavailable
+from computer_history.sources import resolve_spool_path
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
     Purpose,
@@ -27,6 +29,7 @@ from computer_history.store import (
     WindowRecord,
     open_store,
 )
+from computer_history.watchdog import Check, WatchdogFile, dead_since
 
 DEFAULT_RUNS_SHOWN = 20
 
@@ -95,9 +98,15 @@ def cmd_classify_once(args: argparse.Namespace) -> int:
     conn = store.conn
     if conn is None:
         return store_unavailable(store)
+    now = formatting.utc_now()
+    watchdog, _ = WatchdogFile.beside(args.database).read()
+    agent = CaptureAgent(
+        resolve_spool_path(args.spool_path, args.database, args.profile),
+        dead_since(watchdog, Check.CAPTURE_AGENT, now),
+    )
     with store:
         client = OpenRouterClient(require_api_key(args.host, args.profile))
-        report = classify_once(conn, client, now=formatting.utc_now())
+        report = classify_once(conn, client, now=now, agent=agent)
     for line in report_lines(report):
         print(line)
     return 0
@@ -141,9 +150,22 @@ def report_lines(report: RunReport | None) -> list[str]:
     if report.run_id is None:
         return [f"Nothing to classify: every settled window from {span} is decided."]
     windows = report.windows.total()
-    return [
+    lines = [
         f"Classified {windows} {formatting.plural('window', windows)} from {span}"
         f" (run {report.run_id}): {_counts(report.windows)}",
+    ]
+    if report.reopened:
+        lines.append(
+            f"  {report.reopened} {formatting.plural('window', report.reopened)} taken again:"
+            " late data for a source they were decided without"
+        )
+    if report.without:
+        lines.append(
+            "  decided without "
+            + ", ".join(f"{stream} ({count})" for stream, count in sorted(report.without.items()))
+        )
+    return [
+        *lines,
         f"  {report.calls} model {formatting.plural('call', report.calls)},"
         f" {report.input_tokens} input and {report.output_tokens} output tokens,"
         f" ${report.cost:.4f}",
@@ -177,7 +199,7 @@ def _ledger_lines(record: WindowRecord | None) -> list[str]:
         return ["Ledger: no row, so the window is still to do"]
     lines = [f"Ledger: {record.outcome.value} by run {record.run_id}, attempt {record.attempts}"]
     if record.missing_sources:
-        lines.append(f"  missing sources: {formatting.printable(record.missing_sources)}")
+        lines.append(f"  decided without: {', '.join(record.missing_sources)}")
     label = record.label
     if label is None:
         return lines

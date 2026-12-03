@@ -423,8 +423,8 @@ def test_blocks_split_at_a_project_change_and_an_afk_window_and_cross_midnight(
 
     assert code == 0, err
     assert [batch_windows(request) for request in model.requests] == [
-        [evening.key(m) for m in (0, 5, 10, 20, 25)],
         [evening.key(30), evening.key(35)],
+        [evening.key(m) for m in (0, 5, 10, 20, 25)],
     ]
     assert stored_blocks(conn, evening) == [(0, 10, PROJECT), (10, 15, OTHER), (20, 40, OTHER)]
     code, out, err = timeline("--date", "2026-11-17")

@@ -152,6 +152,11 @@ def _status_arguments(sub: argparse.ArgumentParser) -> None:
     )
 
 
+def _classify_arguments(sub: argparse.ArgumentParser) -> None:
+    _spool_path_argument(sub)
+    classify_arguments(sub)
+
+
 def _ingest_arguments(sub: argparse.ArgumentParser) -> None:
     _spool_path_argument(sub)
     sub.add_argument(
@@ -387,7 +392,7 @@ COMMANDS: dict[str, Command] = {
             " blocks around them, inspect shows why a window got its outcome, runs lists recent"
             " runs.",
             cmd_classify,
-            classify_arguments,
+            _classify_arguments,
             needs_db=True,
         ),
         Command(

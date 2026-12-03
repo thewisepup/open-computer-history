@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 
+from computer_history.store.status import stored_after
 from computer_history.store.timefmt import to_utc, utc_iso
 
 CLASSIFICATION_WINDOW = timedelta(minutes=5)
@@ -43,11 +44,13 @@ class WindowLabel:
 
 @dataclass(frozen=True)
 class DecidedWindow:
-    """A classification window's outcome, with its label when it was labelled."""
+    """A classification window's outcome, with its label when it was labelled and the streams it
+    was decided without."""
 
     start: datetime
     outcome: WindowOutcome
     label: WindowLabel | None = None
+    missing_sources: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if (self.label is None) == (self.outcome is WindowOutcome.LABELLED):
@@ -66,8 +69,9 @@ _COUNT_COLUMNS = {outcome: f"{outcome.value}_windows" for outcome in WindowOutco
 
 _INSERT_WINDOW = """
 INSERT INTO classification_windows
-  (window_start, run_id, outcome, attempts, project_id, work_type_id, confidence, summary, tags)
-VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)
+  (window_start, run_id, outcome, missing_sources, attempts, project_id, work_type_id, confidence,
+   summary, tags)
+VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
 """
 
 
@@ -155,6 +159,7 @@ def insert_windows(conn: sqlite3.Connection, run_id: int, windows: Iterable[Deci
                 utc_iso(window.start),
                 run_id,
                 window.outcome.value,
+                _missing_text(window.missing_sources),
                 *(
                     (None,) * 5
                     if window.label is None
@@ -169,6 +174,37 @@ def insert_windows(conn: sqlite3.Connection, run_id: int, windows: Iterable[Deci
             )
             for window in windows
         ),
+    )
+
+
+def _missing_text(streams: tuple[str, ...]) -> str | None:
+    return json.dumps(sorted(streams)) if streams else None
+
+
+def late_windows(conn: sqlite3.Connection, start: datetime, end: datetime) -> list[datetime]:
+    """The classification windows in the span decided without a stream that has since stored an
+    observation inside them, after the run that decided them started."""
+    rows = conn.execute(
+        "SELECT w.window_start, w.missing_sources, r.started_at FROM classification_windows AS w"
+        " JOIN classification_runs AS r ON r.id = w.run_id"
+        " WHERE w.window_start >= ? AND w.window_start < ? AND w.missing_sources IS NOT NULL",
+        (utc_iso(start), utc_iso(end)),
+    )
+    late: list[datetime] = []
+    for window_start, missing, decided_at in rows.fetchall():
+        window = to_utc(window_start)
+        if any(
+            stored_after(conn, stream, window, window + CLASSIFICATION_WINDOW, to_utc(decided_at))
+            for stream in json.loads(missing)
+        ):
+            late.append(window)
+    return late
+
+
+def delete_windows(conn: sqlite3.Connection, starts: Iterable[datetime]) -> None:
+    conn.executemany(
+        "DELETE FROM classification_windows WHERE window_start = ?",
+        ((utc_iso(start),) for start in starts),
     )
 
 
@@ -221,7 +257,7 @@ class WindowRecord:
     run_id: int
     outcome: WindowOutcome
     attempts: int
-    missing_sources: str | None
+    missing_sources: tuple[str, ...]
     label: WindowLabel | None
     project: str | None
     work_type: str | None
@@ -243,7 +279,14 @@ def window_record(conn: sqlite3.Connection, start: datetime) -> WindowRecord | N
     ledger = _ledger_row(*row[:7])
     run_id, attempts, missing, project, work_type = row[7:]
     return WindowRecord(
-        ledger.start, run_id, ledger.outcome, attempts, missing, ledger.label, project, work_type
+        ledger.start,
+        run_id,
+        ledger.outcome,
+        attempts,
+        tuple(json.loads(missing)) if missing else (),
+        ledger.label,
+        project,
+        work_type,
     )
 
 

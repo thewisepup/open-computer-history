@@ -17,7 +17,9 @@ from computer_history.store.ledger import (
     DecidedWindow,
     LedgerRow,
     WindowLabel,
+    delete_windows,
     insert_windows,
+    late_windows,
     ledger_rows,
 )
 from computer_history.store.timefmt import to_utc, utc_iso
@@ -68,6 +70,20 @@ def record_windows(
     with transaction(conn):
         insert_windows(conn, run_id, windows)
         return _rebuild_blocks(conn, start, end, now)
+
+
+def reopen_late_windows(
+    conn: sqlite3.Connection, start: datetime, end: datetime, *, now: datetime
+) -> int:
+    """Delete the ledger rows of the windows in the span that late data for a stream they were
+    decided without has reached, and rebuild the uncorrected blocks around them, in one
+    transaction; return how many."""
+    with transaction(conn):
+        late = late_windows(conn, start, end)
+        if late:
+            delete_windows(conn, late)
+            _rebuild_blocks(conn, min(late), max(late) + CLASSIFICATION_WINDOW, now)
+    return len(late)
 
 
 def _rebuild_blocks(conn: sqlite3.Connection, start: datetime, end: datetime, now: datetime) -> int:

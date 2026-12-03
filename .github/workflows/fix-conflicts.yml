@@ -429,6 +429,7 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
         run: |
           pkg="$RUNNER_TEMP/check-sonnet"
           if [ -f "$RUNNER_TEMP/check-opus/status" ]; then pkg="$RUNNER_TEMP/check-opus"; fi
@@ -478,16 +479,23 @@ jobs:
           git show "origin/$DEFAULT_BRANCH:scripts/merge-resolution" > "$t/merge-resolution" || finish needs-you judge
           gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name' > "$t/labels" || finish needs-you labels
           gh api --paginate "repos/$REPO/issues/$PR/comments" \
-            --jq '.[] | {user: .user.login, body, created_at, updated_at} | @json' > "$t/comments" || finish needs-you labels
+            --jq '.[] | {user: .user.login, body, created_at, updated_at} | @json' > "$t/comments" || finish needs-you comments
+          gh api --paginate "repos/$REPO/issues/$PR/events" \
+            --jq '.[] | select(.event == "labeled") | {event, label: .label.name, actor: .actor.login, created_at} | @json' \
+            > "$t/events" || finish needs-you comments
           judged=()
           approved=()
           if git show "origin/$DEFAULT_BRANCH:scripts/merge-risk" > "$t/merge-risk"; then
             if python3 -I "$t/merge-risk" judge --base "origin/$BASE_BRANCH" --head "$result" > "$t/judged"; then
               judged=(--judged "$t/judged")
             fi
-            # Brandon's approval of the tip this merge builds on; door checks the merge's own.
-            if python3 -I "$t/merge-risk" approval --head "$(git rev-parse "$result^1")" \
-              --labels-file "$t/labels" --comments-file "$t/comments" \
+            # The tip as it was judged when approved: the rules from where it split off.
+            if python3 -I "$t/merge-risk" judge --base "$(git merge-base "$result^1" "$result^2")" \
+              --head "$result^1" > "$t/judged-tip"; then
+              judged+=(--judged-tip "$t/judged-tip")
+            fi
+            if python3 -I "$t/merge-risk" approval --head "$(git rev-parse "$result^1")" --owner "$OWNER" \
+              --labels-file "$t/labels" --comments-file "$t/comments" --events-file "$t/events" \
               --revocation-file "$t/revocation" > "$t/approval" \
               && grep -qx 'approval=approved' "$t/approval"; then
               approved=(--approved)
@@ -532,12 +540,13 @@ jobs:
             finish needs-you secret
           fi
 
-          # Recorded before the push, so door's run for the new head finds it.
+          # Before the push, so door's run for the new head finds it.
           if [ "$APPROVAL" = carries ]; then
             python3 -I "$RUNNER_TEMP/judge/merge-risk" mark --sha "$RESULT" --by fixer > "$RUNNER_TEMP/marker" \
               && gh api -X POST "repos/$REPO/issues/$PR/comments" -F "body=@$RUNNER_TEMP/marker" > /dev/null \
               || APPROVAL=lost
           fi
+          echo "approval=$APPROVAL" >> "$GITHUB_OUTPUT"
 
           if [ "$ONE_WAY" != no ]; then
             gh label create door:one-way --repo "$REPO" --color B60205 --force \
@@ -582,6 +591,7 @@ jobs:
           WHY: ${{ steps.push.outputs.why || steps.check.outputs.why }}
           FILES: ${{ steps.check.outputs.files }}
           MODEL: ${{ steps.check.outputs.model }}
+          APPROVAL: ${{ steps.push.outputs.approval }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           files=${FILES// /\`, \`}
@@ -603,6 +613,10 @@ jobs:
               echo "Merged \`$BASE_BRANCH\` into this branch and resolved conflicts in \`$files\` ($MODEL). Ruff and \`tests/unit\` passed in the fixer's run before the push; CI is checking the rest."
               echo
               cat "$RUNNER_TEMP/judge/account.md"
+              if [ "$APPROVAL" = lost ]; then
+                echo
+                echo "The fixer couldn't record the approval for the merge, so \`door\` revokes it after all; re-approve with \`gh pr edit $PR --add-label approved\`."
+              fi
               echo
               echo "[Workflow run]($RUN_URL)."
             } > "$RUNNER_TEMP/comment.md"
@@ -624,6 +638,7 @@ jobs:
             token) why="the fixer couldn't get the Claude app's token to push." ;;
             judge) why="the fixer couldn't check its resolution with \`$DEFAULT_BRANCH\`'s \`scripts/merge-resolution\`, so it didn't push." ;;
             labels) why="the fixer couldn't set the door labels, so it didn't push." ;;
+            comments) why="the fixer couldn't read the comments and label events that hold Brandon's approval, so it didn't push." ;;
             auto-merge) why="the fixer couldn't turn auto-merge off on this one-way pull request, so it didn't push." ;;
             rejected) why="the push was rejected, most likely because someone pushed to the branch meanwhile." ;;
             *) why="the conflict fixer stopped without resolving \`$files\`." ;;

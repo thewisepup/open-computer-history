@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """PreToolUse guard: blocks Bash calls that add the `approved` label or write an approval marker.
 
-The label approves a one-way pull request to auto-merge (docs/agents/merge-risk.md, "Approving
-a one-way pull request"), and only Brandon adds it. Agents run gh with his login, so GitHub
-can't tell them apart: this hook and the docs are the guard, against accidents, not a security
-boundary. Taking the label off is allowed, since that only withdraws an approval.
+Only Brandon approves a one-way pull request (docs/agents/merge-risk.md), and agents run gh with
+his login. Taking the label off stays allowed.
 """
 
 import json
@@ -17,7 +15,9 @@ APPROVED = re.compile(r"\bapproved\b", re.IGNORECASE)
 LABELS = re.compile(r"label", re.IGNORECASE)
 MARKER = "approved-sha"
 LABEL_FLAGS = {"edit": ("--add-label",), "create": ("--label", "-l")}
-WRITE_FLAGS = ("-f", "-F", "--field", "--raw-field", "--input", "-X", "--method")
+FIELD_FLAGS = ("-f", "-F", "--field", "--raw-field", "--input")
+METHOD_FLAGS = ("-X", "--method")
+COMMENTS = ("comment", "edit", "create")
 MESSAGE = (
     "Blocked by .claude/hooks/guard-approved-label.py: the `approved` label approves a one-way "
     "pull request so it merges itself on green CI, and only Brandon adds it "
@@ -52,13 +52,21 @@ def adds_label(args):
     return any(name.strip().lower() == LABEL for value in values for name in value.split(","))
 
 
+def api_writes(args):
+    """Whether gh api arguments send a write: a method other than GET, or fields without one."""
+    methods = [m.upper() for m in flag_values(args, METHOD_FLAGS)]
+    if methods:
+        return methods[-1] != "GET"
+    return bool(flag_values(args, FIELD_FLAGS)) or any(a in FIELD_FLAGS for a in args)
+
+
 def api_writes_label(args, command):
-    """Whether a gh api call writes and names both a label and `approved`, heredocs included."""
-    writes = any(a == f or a.startswith(f) for a in args for f in WRITE_FLAGS)
-    text = " ".join(args) + "\n" + command
-    return writes and (
-        "addLabelsToLabelable" in text or bool(APPROVED.search(text) and LABELS.search(text))
-    )
+    """Whether a gh api write names both a label and `approved`, in its arguments or, with
+    --input, anywhere in the command, where a heredoc's body sits."""
+    text = " ".join(args) + ("\n" + command if "--input" in args else "")
+    if MARKER in text:
+        return True
+    return "addLabelsToLabelable" in text or bool(APPROVED.search(text) and LABELS.search(text))
 
 
 def blocked_reason(tool_name, tool_input):
@@ -72,9 +80,10 @@ def blocked_reason(tool_name, tool_input):
     for word, args in command_calls(command):
         if os.path.basename(word) != "gh":
             continue
-        if adds_label(args) or any(MARKER in arg for arg in args):
+        writes_comment = len(args) > 1 and args[0] in ("pr", "issue") and args[1] in COMMENTS
+        if adds_label(args) or (writes_comment and any(MARKER in arg for arg in args)):
             return MESSAGE
-        if args[:1] == ["api"] and api_writes_label(args[1:], command):
+        if args[:1] == ["api"] and api_writes(args[1:]) and api_writes_label(args[1:], command):
             return MESSAGE
     return None
 

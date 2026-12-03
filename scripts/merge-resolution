@@ -52,13 +52,21 @@ class Door:
     reasons: list[str]
 
 
-class Approval(Enum):
+class Carry(Enum):
+    """What becomes of Brandon's approval of the branch's tip at the merge."""
+
     CARRIES = "carries"
     REVOKED = "revoked"
     NONE = "none"
 
     def __str__(self) -> str:
         return self.value
+
+
+@dataclass(frozen=True)
+class Approval:
+    carry: Carry
+    reasons: list[str]
 
 
 def git(*args: str) -> str:
@@ -224,12 +232,33 @@ def rewrote(f: FileResolution) -> bool:
     return f.not_text or f.outside or bool(f.invented) or bool(f.dropped)
 
 
-def carried(approved: bool, files: list[FileResolution]) -> Approval:
+def one_way_reasons(judged: str) -> set[str]:
+    """The trigger and path of each line merge-risk judge printed, without the line's detail."""
+    return {
+        line.partition(" (")[0]
+        for line in judged.splitlines()
+        if line and not line.startswith(("door=", "no changed file"))
+    }
+
+
+def carried(
+    approved: bool, files: list[FileResolution], judged_tip: str | None, judged: str | None
+) -> Approval:
     """Whether an approval of the branch's tip carries over to the merge: only when the merge
-    kept both sides of every conflict and wrote, dropped and changed nothing else."""
+    kept both sides of every conflict, changed nothing else, and is one-way for no reason the
+    tip wasn't."""
     if not approved:
-        return Approval.NONE
-    return Approval.REVOKED if any(rewrote(f) for f in files) else Approval.CARRIES
+        return Approval(Carry.NONE, [])
+    reasons: list[str] = []
+    if rewritten := [f for f in files if rewrote(f)]:
+        names = ", ".join(f"`{tidy(f.path)}`" for f in rewritten)
+        reasons.append(f"the merge did more than keep both sides, in {names}")
+    if judged_tip is None or judged is None:
+        reasons.append("the base's `scripts/merge-risk` couldn't judge the tip and the merge")
+    elif new := sorted(one_way_reasons(judged) - one_way_reasons(judged_tip)):
+        found = "; ".join(tidy(reason) for reason in new)
+        reasons.append(f"the merged diff is one-way for reasons the approved tip wasn't: {found}")
+    return Approval(Carry.REVOKED if reasons else Carry.CARRIES, reasons)
 
 
 def door(judged: str | None, labels: set[str], files: list[FileResolution]) -> Door:
@@ -297,7 +326,7 @@ def account(
     files: list[FileResolution],
     verdict: Door,
     base_name: str,
-    approval: Approval = Approval.NONE,
+    approval: Approval | None = None,
     pr: str = "<number>",
 ) -> str:
     """The comment's per-file bullets and door paragraph."""
@@ -316,18 +345,18 @@ def account(
         )
     else:
         lines.append(f"Door: one-way. Became one-way during conflict resolution: {why}.")
-    if approval is Approval.CARRIES:
+    carry = approval.carry if approval else Carry.NONE
+    if carry is Carry.CARRIES:
         lines.append(
             "Brandon's approval carries over: the merge only kept both sides of each conflict, "
             "so auto-merge stays on and merges this once CI is green."
         )
         return "\n".join(lines) + "\n"
-    if approval is Approval.REVOKED:
+    if approval and carry is Carry.REVOKED:
         lines.append(
-            f"Brandon's approval doesn't carry over: the merge did more than keep both sides "
-            f"(the lines above say where), so `door` takes off the `{APPROVED_LABEL}` label. "
-            f"Re-approve with `gh pr edit {pr} --add-label {APPROVED_LABEL}` after reading "
-            "this."
+            f"Brandon's approval doesn't carry over: {'; '.join(approval.reasons)}. `door` "
+            f"takes off the `{APPROVED_LABEL}` label; re-approve with "
+            f"`gh pr edit {pr} --add-label {APPROVED_LABEL}` after reading this."
         )
     lines.append(
         "Auto-merge is off: Brandon merges this himself. Quote this comment as a line in "
@@ -341,6 +370,9 @@ def main() -> int:
     parser.add_argument("--merge", required=True, help="merge commit: this branch, then the base")
     parser.add_argument("--base-name", required=True, help="base branch's name, for the account")
     parser.add_argument("--judged", type=Path, help="merge-risk judge's output; omit if it failed")
+    parser.add_argument(
+        "--judged-tip", type=Path, help="merge-risk judge's output for the branch's tip"
+    )
     parser.add_argument("--labels-file", type=Path, required=True, help="one label per line")
     parser.add_argument("--account", type=Path, required=True, help="where to write the account")
     parser.add_argument(
@@ -361,13 +393,14 @@ def main() -> int:
     judged = args.judged.read_text() if args.judged else None
     labels = {line.strip() for line in args.labels_file.read_text().splitlines() if line.strip()}
     verdict = door(judged, labels, files)
-    approval = carried(args.approved, files)
+    judged_tip = args.judged_tip.read_text() if args.judged_tip else None
+    approval = carried(args.approved, files, judged_tip, judged)
     args.account.write_text(account(files, verdict, args.base_name, approval, args.pr))
     print("paths=ok")
     print(f"secret={'yes' if SECRET.search(patch) else 'no'}")
     print(f"protected={'yes' if any(PROTECTED.match(f.path) for f in files) else 'no'}")
     print(f"one_way={'yes' if verdict.one_way else 'no'}")
-    print(f"approval={approval}")
+    print(f"approval={approval.carry}")
     return 0
 
 

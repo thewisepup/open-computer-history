@@ -56,17 +56,14 @@ pull request and why is in `docs/agents/merge-risk.md`; this is how it runs:
 - It runs `main`'s `scripts/merge-risk`: `judge` for the log (the floor,
   `docs/agents/merge-risk.md`), then `notice`, which prints the comment
   for a one-way pull request, listing what its decision box is missing,
-  and nothing for a two-way one. When it prints one, the next steps:
-  record Brandon's approval when the event is his `approved` label
-  (`merge-risk mark`), check the approval of the live head
-  (`merge-risk approval`), label, take off an `approved` label that doesn't
-  cover the head and say why, then either run `gh pr merge --disable-auto`
-  and check auto-merge is off, or, for an approved head, turn auto-merge on
-  with the Claude app's token. Last, it posts or edits the comment marked
+  and nothing for a two-way one. When it prints one, the next steps label,
+  handle Brandon's `approved` label with `merge-risk mark` and `approval`,
+  run `gh pr merge --disable-auto` and check auto-merge is off unless the
+  head is approved, then post or edit the comment marked
   `<!-- door-notice -->`. Any failed step fails the check, except turning
-  auto-merge on, which comments instead: an approved pull request that
-  isn't armed is still safe. `docs/agents/merge-risk.md`, "Approving a
-  one-way pull request", has the rules and the order of events.
+  auto-merge on for an approved head, which comments instead.
+  `docs/agents/merge-risk.md`, "Approving a one-way pull request", has the
+  approval's rules and the order of its steps.
 - Its token writes pull requests (labels, comments) and contents, which
   turning auto-merge off needs, and gets an OIDC token, exchanged for the
   Claude app's token to turn auto-merge on; the checkout keeps no
@@ -141,10 +138,9 @@ secret, and only `land` pushes:
 - It stops before the push on a path with a control character, a secret, a
   file the resolution wrote under `.github/`, `.githooks/` or `.claude/`, or
   a script that fails.
-- If Brandon's approval covers the tip it merges into and the merge only
-  kept both sides of each conflict (`merge-resolution`'s `approval=carries`),
-  it posts the approval marker for the merge commit before the push, so
-  `door`'s run for the new head finds it.
+- When Brandon's approval carries over (`merge-resolution`'s
+  `approval=carries`; `docs/agents/merge-risk.md` says when), it posts the
+  approval marker for the merge commit before the push.
 - If the door is one-way, it adds `door:one-way` and, unless the approval
   carried over, turns auto-merge off before the push, and checks both took;
   turning it off is why its token also writes contents. It pushes with the

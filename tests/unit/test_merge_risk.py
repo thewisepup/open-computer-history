@@ -1002,40 +1002,70 @@ def test_only_an_approval_turns_auto_merge_on_and_nothing_removes_the_one_way_la
 
 SHA = "a" * 40
 OTHER = "b" * 40
+OWNER = "thewisepup"
+LABELLED = "2026-12-01T09:00:00Z"
 WHEN = "2026-12-01T10:00:00Z"
+ApprovedBy = merge_risk.ApprovedBy
 
 
 def bot_comment(
-    body: str, user: str = "github-actions[bot]", edited: bool = False
+    body: str, user: str = "github-actions[bot]", edited: bool = False, at: str = WHEN
 ) -> dict[str, object]:
     return {
         "user": user,
         "body": body,
-        "created_at": WHEN,
-        "updated_at": "2026-12-01T11:00:00Z" if edited else WHEN,
+        "created_at": at,
+        "updated_at": "2026-12-01T23:00:00Z" if edited else at,
     }
 
 
-def marker(sha: str = SHA, by: str = "label") -> str:
+def labelled(actor: str = OWNER, at: str = LABELLED) -> dict[str, object]:
+    return {"event": "labeled", "label": "approved", "actor": actor, "created_at": at}
+
+
+def marker(sha: str = SHA, by: object = ApprovedBy.LABEL) -> str:
     return merge_risk.approval_marker(sha, by)
 
 
+BRANDONS = [labelled()]
+
+
 @pytest.mark.parametrize(
-    ("labels", "comments", "expected"),
+    ("labels", "comments", "events", "expected"),
     [
-        (set(), [bot_comment(marker())], Approval.NONE),
-        ({"approved"}, [bot_comment(marker())], Approval.APPROVED),
+        (set(), [bot_comment(marker())], BRANDONS, Approval.NONE),
+        ({"approved"}, [bot_comment(marker())], BRANDONS, Approval.APPROVED),
         (
             {"approved"},
-            [bot_comment(marker(OTHER)), bot_comment(marker(by="fixer"))],
+            [bot_comment(marker(OTHER)), bot_comment(marker(by=ApprovedBy.FIXER))],
+            BRANDONS,
             Approval.APPROVED,
         ),
-        ({"approved"}, [], Approval.REVOKED),
-        ({"approved"}, [bot_comment(marker(OTHER))], Approval.REVOKED),
-        ({"approved"}, [bot_comment(marker(), user="thewisepup")], Approval.REVOKED),
-        ({"approved"}, [bot_comment(marker(), edited=True)], Approval.REVOKED),
-        ({"approved"}, [bot_comment("Quoting it:\n" + marker())], Approval.REVOKED),
-        ({"approved"}, [bot_comment(marker(SHA[:12]))], Approval.REVOKED),
+        ({"approved"}, [], BRANDONS, Approval.REVOKED),
+        ({"approved"}, [bot_comment(marker(OTHER))], BRANDONS, Approval.REVOKED),
+        ({"approved"}, [bot_comment(marker(), user=OWNER)], BRANDONS, Approval.REVOKED),
+        ({"approved"}, [bot_comment(marker(), edited=True)], BRANDONS, Approval.REVOKED),
+        ({"approved"}, [bot_comment("Quoting it:\n" + marker())], BRANDONS, Approval.REVOKED),
+        ({"approved"}, [bot_comment(marker(SHA[:12]))], BRANDONS, Approval.REVOKED),
+        ({"approved"}, [bot_comment(marker())], [], Approval.REVOKED),
+        (
+            {"approved"},
+            [bot_comment(marker())],
+            [labelled(), labelled("claude[bot]", "2026-12-01T12:00:00Z")],
+            Approval.REVOKED,
+        ),
+        (
+            {"approved"},
+            [bot_comment(marker())],
+            [labelled(at="2026-12-01T12:00:00Z")],
+            Approval.REVOKED,
+        ),
+        (
+            {"approved"},
+            [bot_comment(marker()), bot_comment(marker(), at="2026-12-01T13:00:00Z")],
+            [labelled(), labelled(at="2026-12-01T12:00:00Z")],
+            Approval.APPROVED,
+        ),
     ],
     ids=[
         "no-label",
@@ -1047,12 +1077,19 @@ def marker(sha: str = SHA, by: str = "label") -> str:
         "marker-edited-after-posting",
         "marker-not-on-the-first-line",
         "short-sha",
+        "no-label-event",
+        "label-added-again-by-someone-else",
+        "marker-from-before-the-label-was-added-again",
+        "brandon-labels-again-and-door-records-again",
     ],
 )
-def test_an_approval_covers_only_the_head_a_bot_recorded_it_for(
-    labels: set[str], comments: list[dict[str, object]], expected: object
+def test_an_approval_covers_only_the_head_door_recorded_since_brandons_label(
+    labels: set[str],
+    comments: list[dict[str, object]],
+    events: list[dict[str, object]],
+    expected: object,
 ) -> None:
-    assert merge_risk.approval(SHA, labels, comments) is expected
+    assert merge_risk.approval(SHA, labels, comments, events, OWNER) is expected
 
 
 def test_the_approved_notice_says_auto_merge_is_on_and_what_revokes_it() -> None:
@@ -1071,17 +1108,23 @@ def test_the_unapproved_notice_names_the_pull_request_in_the_approve_command() -
     assert "`gh pr edit 319 --add-label approved`" in text
 
 
+def jsonl(rows: list[dict[str, object]]) -> str:
+    return "".join(json.dumps(row) + "\n" for row in rows)
+
+
 def approval_cli(
-    tmp_path: Path, labels: str, comments: list[dict[str, object]]
+    tmp_path: Path, labels: str, comments: str, events: str = jsonl(BRANDONS)
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
-    (tmp_path / "labels").write_text(labels)
-    (tmp_path / "comments").write_text("".join(json.dumps(c) + "\n" for c in comments))
+    for name, text in (("labels", labels), ("comments", comments), ("events", events)):
+        (tmp_path / name).write_text(text)
     revocation = tmp_path / "revocation"
+    revocation.unlink(missing_ok=True)
     done = script(
         tmp_path,
-        *("approval", "--head", SHA, "--pr", "319"),
+        *("approval", "--head", SHA, "--pr", "319", "--owner", OWNER),
         *("--labels-file", str(tmp_path / "labels")),
         *("--comments-file", str(tmp_path / "comments")),
+        *("--events-file", str(tmp_path / "events")),
         *("--revocation-file", str(revocation)),
     )
     return done, revocation
@@ -1090,15 +1133,15 @@ def approval_cli(
 def test_the_approval_command_prints_a_token_and_writes_a_revocation_only_when_revoked(
     tmp_path: Path,
 ) -> None:
-    approved, revocation = approval_cli(tmp_path, "approved\n", [bot_comment(marker())])
+    approved, revocation = approval_cli(tmp_path, "approved\n", jsonl([bot_comment(marker())]))
     assert (approved.returncode, approved.stdout) == (0, "approval=approved\n")
     assert not revocation.exists()
 
-    none, revocation = approval_cli(tmp_path, "door:one-way\n", [])
+    none, revocation = approval_cli(tmp_path, "door:one-way\n", "")
     assert (none.returncode, none.stdout) == (0, "approval=none\n")
     assert not revocation.exists()
 
-    revoked, revocation = approval_cli(tmp_path, "approved\n", [bot_comment(marker(OTHER))])
+    revoked, revocation = approval_cli(tmp_path, "approved\n", jsonl([bot_comment(marker(OTHER))]))
     assert (revoked.returncode, revoked.stdout) == (0, "approval=revoked\n")
     text = revocation.read_text()
     assert text.startswith(
@@ -1107,26 +1150,19 @@ def test_the_approval_command_prints_a_token_and_writes_a_revocation_only_when_r
     assert "`gh pr edit 319 --add-label approved`" in text
 
 
-def test_the_approval_command_fails_on_comments_it_cant_read(tmp_path: Path) -> None:
-    done, _ = approval_cli(tmp_path, "approved\n", [])
-    (tmp_path / "comments").write_text("not json\n")
-    done = script(
-        tmp_path,
-        *("approval", "--head", SHA),
-        *("--labels-file", str(tmp_path / "labels")),
-        *("--comments-file", str(tmp_path / "comments")),
-        *("--revocation-file", str(tmp_path / "revocation")),
-    )
+@pytest.mark.parametrize("comments", ["not json\n", "[1, 2]\n"])
+def test_the_approval_command_fails_on_comments_it_cant_read(tmp_path: Path, comments: str) -> None:
+    done, _ = approval_cli(tmp_path, "approved\n", comments)
 
     assert (done.returncode, done.stdout) == (2, "")
 
 
 def test_the_mark_command_writes_a_marker_the_approval_check_reads_back(tmp_path: Path) -> None:
-    for by in ("label", "fixer"):
-        done = script(tmp_path, "mark", "--sha", SHA, "--by", by)
+    for by in ApprovedBy:
+        done = script(tmp_path, "mark", "--sha", SHA, "--by", by.value)
 
         assert done.returncode == 0
-        assert merge_risk.approved_shas([bot_comment(done.stdout)]) == {SHA}
+        assert merge_risk.approved_shas([bot_comment(done.stdout)], LABELLED) == {SHA}
     assert script(tmp_path, "mark", "--sha", SHA[:12], "--by", "label").returncode == 2
 
 
@@ -1138,13 +1174,15 @@ def test_door_records_an_approval_only_from_the_repository_owners_label() -> Non
     assert '[ "$live" = "$HEAD_SHA" ]' in record
 
 
-def test_door_keeps_auto_merge_on_only_for_an_approved_head() -> None:
+def test_door_turns_auto_merge_off_before_it_revokes_so_a_failed_revoke_still_disarms() -> None:
+    names = [step.partition("\n")[0] for step in steps(DOOR_WORKFLOW)]
     (disable,) = [step for step in steps(DOOR_WORKFLOW) if "--disable-auto" in step]
     (revoke,) = [step for step in steps(DOOR_WORKFLOW) if "labels/approved" in step]
 
     assert "steps.approval.outputs.approval != 'approved'" in disable
     assert "-X DELETE" in revoke
     assert "if: steps.approval.outputs.approval == 'revoked'" in revoke
+    assert names.index(disable.partition("\n")[0]) < names.index(revoke.partition("\n")[0])
 
 
 def test_the_conflict_fixer_records_a_carried_approval_before_it_pushes() -> None:

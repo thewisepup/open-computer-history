@@ -88,24 +88,33 @@ opens every one here.
   `github-actions[bot]` that opens with `<!-- approved-sha: <sha> -->`.
   Agents run `gh` with Brandon's login, so GitHub can't tell them from him:
   `.claude/hooks/guard-approved-label.py` blocks agents' Bash calls that add
-  the label or write the marker, and agents never add it any other way. It
-  guards against accidents and is not a security boundary.
-- **An approval covers one commit.** It holds while the label is on and an
-  unedited `github-actions[bot]` comment holds the marker for the current
-  head (`scripts/merge-risk approval`). Anyone who can push can edit a bot's
+  the label or write the marker, and agents never add it any other way.
+  Like the marker, which any workflow a branch adds could also post as
+  `github-actions[bot]`, it guards against accidents and is not a security
+  boundary.
+- **An approval covers one commit** (`scripts/merge-risk approval`). It
+  holds while the label is on, the last time it was added was by Brandon
+  (from the issue's events, which nobody can edit), and an unedited
+  `github-actions[bot]` comment posted since then holds the marker for the
+  current head. So taking the label off and someone else putting it back
+  doesn't bring an old approval back. Anyone who can push can edit a bot's
   comment, but the edit changes its `updated_at`, and an edited marker
   counts for nothing.
 - **It carries over a conflict fix that only keeps both sides.** The
   conflict fixer's `land` job checks the approval of the tip it merges into.
   When `scripts/merge-resolution` finds the merge only kept both sides of
   each conflict (no line neither side wrote, no side dropped, nothing git
-  merged on its own changed, no conflict git can't show as text), `land`
+  merged on its own changed, no conflict git can't show as text), and the
+  merged diff is one-way for no trigger and path the tip wasn't (the tip
+  judged by the rules where it split off, the merge by `main`'s), `land`
   posts the marker for the merge commit before it pushes and leaves
   auto-merge on, and its comment says the approval carried over.
 - **Anything else revokes it**: any other push (an agent merging `main` in,
   the hourly conflict routine, GitHub's update-branch button), a conflict fix
-  that did more than keep both sides, or the label added by anyone but
-  Brandon. `door`'s next run finds no marker for the head, takes the label
+  that did more than keep both sides or brought a new one-way reason, the
+  label added last by anyone but Brandon, or `door`'s run for his label
+  replaced before it ran (GitHub keeps one pending run per group, so a later
+  event on the pull request can replace it; he adds the label again). `door`'s next run finds no marker for the head, takes the label
   off, turns auto-merge off and comments why, with the command to approve
   again. Brandon taking the label off withdraws the approval the same way.
 - **The Claude app turns auto-merge on**, with the token the conflict fixer
@@ -131,7 +140,8 @@ The order of events, so the approval and `door` never race:
    that run revokes the approval before it reports.
 4. `door` is a required check, so auto-merge can't merge a head before
    `door` has run on it, and `door` turns auto-merge off on any head it finds
-   no approval for. Each run judges the live head, not the one its event
+   no approval for, before it tries to take the label off, so a failed
+   revoke still leaves auto-merge off. Each run judges the live head, not the one its event
    named, so a run left over from an older event can't arm or revoke the
    wrong commit, and only the runs for events other than auto-merge turned
    on take the label off, so two runs never revoke twice.
@@ -219,16 +229,18 @@ real content.
 scripts/merge-risk judge                       # origin/main...HEAD, rules from origin/main
 scripts/merge-risk judge --base main --head my-branch
 scripts/merge-risk notice --labels-file labels.txt --body-file body.md   # door's comment, empty if two-way
-scripts/merge-risk approval --head <sha> --labels-file labels.txt \
-  --comments-file comments.jsonl --revocation-file revoked.md   # approval=approved|none|revoked
+scripts/merge-risk approval --head <sha> --owner thewisepup --labels-file labels.txt \
+  --comments-file comments.jsonl --events-file events.jsonl \
+  --revocation-file revoked.md                                  # approval=approved|none|revoked
 scripts/merge-risk mark --sha <sha> --by label                  # the marker comment door posts
 ```
 
-`comments.jsonl` holds one comment per line, as `door` fetches them
+The two files hold one JSON object per line, as `door` fetches them
 (illustrative):
 
 ```json
-{"user": "github-actions[bot]", "body": "<!-- approved-sha: 4f1c...e9 -->\nBrandon approved ...", "created_at": "2026-12-02T18:00:00Z", "updated_at": "2026-12-02T18:00:00Z"}
+{"user": "github-actions[bot]", "body": "<!-- approved-sha: 4f1c...e9 -->\nBrandon approved ...", "created_at": "2026-12-02T18:00:05Z", "updated_at": "2026-12-02T18:00:05Z"}
+{"event": "labeled", "label": "approved", "actor": "thewisepup", "created_at": "2026-12-02T18:00:00Z"}
 ```
 
 Illustrative output for a branch that edits the spool's deleting code and

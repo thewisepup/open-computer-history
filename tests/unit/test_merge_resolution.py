@@ -31,6 +31,7 @@ def load_script() -> ModuleType:
 
 merge_resolution = load_script()
 Side = merge_resolution.Side
+Carry = merge_resolution.Carry
 Approval = merge_resolution.Approval
 
 Files = dict[str, str | bytes | None]
@@ -371,7 +372,7 @@ def run_main(
     args += ["--approved"] if approved else []
     if judged is not None:
         (scratch / "judged").write_text(judged)
-        args += ["--judged", str(scratch / "judged")]
+        args += ["--judged", str(scratch / "judged"), "--judged-tip", str(scratch / "judged")]
     return subprocess.run(
         [sys.executable, str(SCRIPT), *args],
         cwd=repo,
@@ -511,43 +512,74 @@ def test_the_account_names_sides_and_quotes_lines_without_backticks_or_secrets()
     )
 
 
+TIP = "5 merge rules: scripts/merge-risk (scripts/merge-risk)\ndoor=one-way\n"
+SPOOL = "2 spool deletion: computer_history/sources/capture_spool/spool.py (spool.py)\n"
+
+
 @pytest.mark.parametrize(
-    ("approved", "files", "expected"),
+    ("approved", "files", "judged", "expected"),
     [
-        (False, [resolution()], Approval.NONE),
-        (False, [resolution(invented=["x = 4"])], Approval.NONE),
-        (True, [resolution(), resolution(path="n.py", whole=Side.OURS)], Approval.CARRIES),
-        (True, [resolution(), resolution(path="n.py", invented=["x = 4"])], Approval.REVOKED),
-        (True, [resolution(dropped=[Side.THEIRS])], Approval.REVOKED),
-        (True, [resolution(conflicted=False, outside=True)], Approval.REVOKED),
-        (True, [resolution(not_text=True)], Approval.REVOKED),
+        (False, [resolution()], TIP, Carry.NONE),
+        (False, [resolution(invented=["x = 4"])], TIP, Carry.NONE),
+        (True, [resolution(), resolution(path="n.py", whole=Side.OURS)], TIP, Carry.CARRIES),
+        (
+            True,
+            [resolution()],
+            "5 merge rules: scripts/merge-risk (removes or changes a line: x)\ndoor=one-way\n",
+            Carry.CARRIES,
+        ),
+        (True, [resolution(), resolution(path="n.py", invented=["x = 4"])], TIP, Carry.REVOKED),
+        (True, [resolution(dropped=[Side.THEIRS])], TIP, Carry.REVOKED),
+        (True, [resolution(conflicted=False, outside=True)], TIP, Carry.REVOKED),
+        (True, [resolution(not_text=True)], TIP, Carry.REVOKED),
+        (True, [resolution()], SPOOL + TIP, Carry.REVOKED),
+        (True, [resolution()], None, Carry.REVOKED),
     ],
     ids=[
         "unapproved",
         "unapproved-rewrite",
         "kept-both",
+        "same-reason-other-detail",
         "invented",
         "dropped",
         "outside",
         "not-text",
+        "new-one-way-reason",
+        "couldnt-judge",
     ],
 )
-def test_an_approval_carries_over_only_a_merge_that_kept_both_sides(
-    approved: bool, files: list[Any], expected: Any
+def test_an_approval_carries_over_only_a_merge_that_kept_both_sides_and_no_new_reason(
+    approved: bool, files: list[Any], judged: str | None, expected: Any
 ) -> None:
-    assert merge_resolution.carried(approved, files) is expected
+    assert merge_resolution.carried(approved, files, TIP, judged).carry is expected
+
+
+def test_a_revoked_approval_says_each_reason() -> None:
+    files = [resolution(invented=["x = 4"])]
+    approval = merge_resolution.carried(True, files, TIP, SPOOL + TIP)
+
+    assert approval.reasons == [
+        "the merge did more than keep both sides, in `m.py`",
+        "the merged diff is one-way for reasons the approved tip wasn't: "
+        "2 spool deletion: computer_history/sources/capture_spool/spool.py",
+    ]
 
 
 def test_the_account_says_whether_the_approval_carried_over() -> None:
     files = [resolution(invented=["x = 4"])]
     verdict = merge_resolution.door("door=two-way\n", {"door:one-way"}, files)
+    kept = merge_resolution.carried(True, [resolution()], TIP, TIP)
+    rewritten = merge_resolution.carried(True, files, TIP, TIP)
 
-    carries = merge_resolution.account([resolution()], verdict, "main", Approval.CARRIES, "319")
-    revoked = merge_resolution.account(files, verdict, "main", Approval.REVOKED, "319")
+    carries = merge_resolution.account([resolution()], verdict, "main", kept, "319")
+    revoked = merge_resolution.account(files, verdict, "main", rewritten, "319")
 
     assert "Brandon's approval carries over" in carries
     assert "Auto-merge is off" not in carries
-    assert "Brandon's approval doesn't carry over" in revoked
+    assert (
+        "Brandon's approval doesn't carry over: the merge did more than keep both sides, in "
+        "`m.py`." in revoked
+    )
     assert "`gh pr edit 319 --add-label approved`" in revoked
     assert "Auto-merge is off: Brandon merges this himself." in revoked
 
@@ -557,5 +589,6 @@ def test_the_command_carries_an_approval_over_a_merge_that_kept_both_sides(tmp_p
     rewritten = merged(tmp_path / "rewritten", **SIMPLE, resolution={"m.py": "x = 5\n"})
 
     assert run_main(repo, approved=True)[-1] == "approval=carries"
+    assert run_main(repo, judged=None, approved=True)[-1] == "approval=revoked"
     assert run_main(rewritten, approved=True)[-1] == "approval=revoked"
     assert run_main(rewritten)[-1] == "approval=none"

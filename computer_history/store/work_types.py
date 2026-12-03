@@ -10,7 +10,6 @@ from datetime import datetime
 from enum import Enum
 from typing import cast
 
-from computer_history.store.db import transaction
 from computer_history.store.timefmt import utc_iso
 from computer_history.text import match_key
 
@@ -33,7 +32,7 @@ class ActiveWorkType:
 
 @dataclass(frozen=True)
 class NewWorkType:
-    """A work type to add, naming by match key the types it must not be mistaken for."""
+    """A work type to add, with the names of the types it must not be mistaken for."""
 
     name: str
     definition: str
@@ -66,36 +65,33 @@ def work_type_names(conn: sqlite3.Connection) -> dict[str, str]:
     return dict(conn.execute("SELECT match_key, name FROM work_types"))
 
 
-def add_work_types(
+def insert_work_types(
     conn: sqlite3.Connection, new: Sequence[NewWorkType], *, created_at: datetime
-) -> list[int]:
-    """Insert the work types as active in one transaction, each "not" resolved to an id among
-    the active types and the new ones, and return their ids."""
-    with transaction(conn):
-        ids = [
-            cast(
-                int,
-                conn.execute(
-                    "INSERT INTO work_types (name, match_key, definition, includes, status,"
-                    " created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    (
-                        work_type.name,
-                        match_key(work_type.name),
-                        work_type.definition,
-                        json.dumps(list(work_type.includes)) if work_type.includes else None,
-                        WorkTypeStatus.ACTIVE.value,
-                        utc_iso(created_at),
-                    ),
-                ).lastrowid,
+) -> None:
+    """Insert the work types as active, within the caller's transaction."""
+    ids = [
+        cast(
+            int,
+            conn.execute(
+                "INSERT INTO work_types (name, match_key, definition, includes, status,"
+                " created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    work_type.name,
+                    match_key(work_type.name),
+                    work_type.definition,
+                    json.dumps(list(work_type.includes)) if work_type.includes else None,
+                    WorkTypeStatus.ACTIVE.value,
+                    utc_iso(created_at),
+                ),
+            ).lastrowid,
+        )
+        for work_type in new
+    ]
+    active = {match_key(w.name): w.id for w in active_work_types(conn)}
+    for work_type_id, work_type in zip(ids, new, strict=True):
+        if work_type.excludes:
+            excluded = [active[match_key(name)] for name in work_type.excludes]
+            conn.execute(
+                'UPDATE work_types SET "not" = ? WHERE id = ?',
+                (json.dumps(excluded), work_type_id),
             )
-            for work_type in new
-        ]
-        active = {match_key(w.name): w.id for w in active_work_types(conn)}
-        for work_type_id, work_type in zip(ids, new, strict=True):
-            if work_type.excludes:
-                excluded = [active[match_key(name)] for name in work_type.excludes]
-                conn.execute(
-                    'UPDATE work_types SET "not" = ? WHERE id = ?',
-                    (json.dumps(excluded), work_type_id),
-                )
-    return ids

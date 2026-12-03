@@ -13,12 +13,13 @@ from computer_history.classify import (
     classify_once,
     inspect_window,
     prompt_messages,
+    prune_expired_calls,
     recent_run_audits,
     require_api_key,
     window_key,
 )
 from computer_history.cli import formatting
-from computer_history.cli.db import db_path_after_command, store_unavailable
+from computer_history.cli.db import db_path_after_command, opened_store
 from computer_history.sources import resolve_spool_path
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
@@ -27,7 +28,6 @@ from computer_history.store import (
     StoredCall,
     WindowOutcome,
     WindowRecord,
-    open_store,
 )
 from computer_history.watchdog import Check, WatchdogFile, dead_since
 
@@ -94,17 +94,14 @@ def cmd_classify(args: argparse.Namespace) -> int:
 
 
 def cmd_classify_once(args: argparse.Namespace) -> int:
-    store = open_store(args.database, Purpose.WRITE_EXISTING)
-    conn = store.conn
-    if conn is None:
-        return store_unavailable(store)
     now = formatting.utc_now()
     watchdog, _ = WatchdogFile.beside(args.database).read()
     agent = CaptureAgent(
         resolve_spool_path(args.spool_path, args.database, args.profile),
         dead_since(watchdog, Check.CAPTURE_AGENT, now),
     )
-    with store:
+    with opened_store(args.database, Purpose.WRITE_EXISTING) as conn:
+        prune_expired_calls(conn, now)
         client = OpenRouterClient(require_api_key(args.host, args.profile))
         report = classify_once(conn, client, now=now, agent=agent)
     for line in report_lines(report):
@@ -113,11 +110,7 @@ def cmd_classify_once(args: argparse.Namespace) -> int:
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:
-    store = open_store(args.database, Purpose.READ)
-    conn = store.conn
-    if conn is None:
-        return store_unavailable(store)
-    with store:
+    with opened_store(args.database, Purpose.READ) as conn:
         audit = inspect_window(conn, args.window)
     for line in inspect_lines(audit, show_prompt=args.show_prompt):
         print(line)
@@ -125,11 +118,7 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
 
 def cmd_runs(args: argparse.Namespace) -> int:
-    store = open_store(args.database, Purpose.READ)
-    conn = store.conn
-    if conn is None:
-        return store_unavailable(store)
-    with store:
+    with opened_store(args.database, Purpose.READ) as conn:
         audits = recent_run_audits(conn, args.limit, now=formatting.utc_now())
     for line in runs_lines(audits):
         print(line)
@@ -216,14 +205,11 @@ def _ledger_lines(record: WindowRecord | None) -> list[str]:
 
 
 def _run_lines(run: RunRecord) -> list[str]:
-    windows = run.totals.windows
-    total = sum(windows.values())
     return [
         f"Run {run.id}: {_status(run)}, started {formatting.when(run.started_at)},"
         f" {run.model}, digest v{run.digest_version or '-'}",
-        f"  {total} {formatting.plural('window', total)} from"
-        f" {formatting.when(run.range_start)} to {formatting.when(run.range_end)}"
-        + (f": {_counts(windows)}" if total else ""),
+        f"  {_decided(run)} from {formatting.when(run.range_start)} to"
+        f" {formatting.when(run.range_end)}",
         f"  {run.totals.input_tokens} input and {run.totals.output_tokens} output tokens,"
         f" ${run.totals.cost:.4f}",
     ]
@@ -265,11 +251,6 @@ def _call_lines(stored: StoredCall, *, show_prompt: bool) -> list[str]:
 
 def _run_line(audit: RunAudit) -> str:
     run = audit.run
-    windows = run.totals.windows
-    total = sum(windows.values())
-    shown = f"{total} {formatting.plural('window', total)}"
-    if total:
-        shown += f" ({_counts(windows)})"
     if audit.calls is None:
         calls = "calls pruned"
     else:
@@ -278,9 +259,17 @@ def _run_line(audit: RunAudit) -> str:
             f" {audit.calls.failed} failed"
         )
     return (
-        f"  run {run.id}  {formatting.when(run.started_at)}  {_status(run)}  {shown}  {calls}"
+        f"  run {run.id}  {formatting.when(run.started_at)}  {_status(run)}  {_decided(run)}"
+        f"  {calls}"
         f"  ${run.totals.cost:.4f}"
     )
+
+
+def _decided(run: RunRecord) -> str:
+    windows = run.totals.windows
+    total = sum(windows.values())
+    shown = f"{total} {formatting.plural('window', total)}"
+    return f"{shown} ({_counts(windows)})" if total else shown
 
 
 def _status(run: RunRecord) -> str:

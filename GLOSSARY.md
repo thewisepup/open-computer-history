@@ -239,7 +239,7 @@ Folding one project into another, or one work type into another, so its name for
 _Avoid_: Combine, dedupe
 
 **Work type**:
-The kind of labor being done, from a closed vocabulary only the user owns. The AI selects one and never invents one.
+The kind of labor being done, from a closed vocabulary only the user owns. The AI selects one and never invents one. Each has a one-line definition, optional *includes* (other words for it) and optional *not* (the other work types it must not be taken for, kept as references so they follow a rename or merge).
 _Avoid_: Category, activity type, task type
 
 **Work-type suggestion**:
@@ -353,7 +353,7 @@ One concrete automation proposed in a weekly review, with its evidence, the work
 _Avoid_: Recommendation, idea, tip
 
 **Nudge**:
-The reminder, shown in status and reviews, that no work types exist yet, or that more than a fifth of the last week fits none. It is the whole of onboarding.
+The reminder, shown in status and reviews, that no work types exist yet (saying suggestions come after a few hours of activity until there is enough classified time to suggest from), or that more than a fifth of the last week fits none. It is the whole of onboarding.
 _Avoid_: Onboarding prompt, wizard
 
 ### Synthetic datasets

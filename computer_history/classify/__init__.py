@@ -2,13 +2,12 @@
 the day's blocks read back.
 
     run.py       classify_once: refuse while signals are behind the projection version,
-      |          delete the ledger rows late data has reached, prune calls past the 30-day
-      |          retention, then per local day (newest first, each oldest first) the windows
-      |          without a ledger row, each marked with the streams it went without:
-      |          decided without a call (afk, empty, unobserved) or
-      |          labelled in batches of up to six, each call's row written with its exact
-      |          prompt and raw reply, each batch's ledger rows and rebuilt blocks written
-      |          in one transaction; log records name the run and the call, never their text
+      |          delete the ledger rows late data has reached, then per local day (newest
+      |          first, each oldest first) the windows without a ledger row, each marked
+      |          with the streams it went without: decided without a call (afk, empty,
+      |          unobserved) or labelled in batches of up to six, each call's row written
+      |          to the call audit, each batch's ledger rows and rebuilt blocks written in
+      |          one transaction; log records name the run and the call, never their text
       +-- windows.py  the settled span on the 5-minute grid (each working ActivityWatch
       |               stream's settled-until, the finished spool files, the 14-day horizon)
       |               and the streams missing in it (a stalled ActivityWatch stream, a dead
@@ -34,8 +33,9 @@ the day's blocks read back.
 
 timeline.py  one local day's blocks and its unlabelled stretches from the ledger, each
              counted only for its part inside the day
-audit.py     a call's prompt as its row stores it; one classification window's ledger
-             row, deciding run and kept calls; the recent runs with their calls counted
+audit.py     the call audit: calls past retention pruned (by the command, before it needs
+             the key), a call's prompt as its row stores it; one classification window's
+             ledger row, deciding run and kept calls; the recent runs with their calls counted
 
 work_types.py  the user's vocabulary: new work types checked (1-3 word names unique on the
                match key, one-line definitions, "not" naming known types, a prompt line of
@@ -62,6 +62,7 @@ from computer_history.classify.audit import (
     WindowAudit,
     inspect_window,
     prompt_messages,
+    prune_expired_calls,
     recent_run_audits,
 )
 from computer_history.classify.client import (
@@ -129,6 +130,7 @@ __all__ = [
     "inspect_window",
     "post_json",
     "prompt_messages",
+    "prune_expired_calls",
     "read_api_key",
     "recent_run_audits",
     "require_api_key",

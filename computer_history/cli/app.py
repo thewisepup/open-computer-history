@@ -17,7 +17,12 @@ from computer_history.cli.backfill import cmd_backfill
 from computer_history.cli.backup import backup_arg, cmd_backup, cmd_restore
 from computer_history.cli.classifier import add_classifier_commands, cmd_classifier
 from computer_history.cli.classify import classify_arguments, cmd_classify
-from computer_history.cli.db import DB_PATH_HELP, db_path_after_command
+from computer_history.cli.db import (
+    DB_PATH_HELP,
+    StoreUnavailable,
+    db_path_after_command,
+    store_unavailable,
+)
 from computer_history.cli.dev import add_dev_commands, cmd_dev
 from computer_history.cli.ingest import cmd_ingest
 from computer_history.cli.install import cmd_install, cmd_uninstall
@@ -475,6 +480,8 @@ def main(
         return 1
     except LiveDatabaseRefused as exc:
         return _refused(exc)
+    except StoreUnavailable as exc:
+        return store_unavailable(exc.store)
     except CommandFailed as exc:
         print(f"{_command_name(args)} failed: {exc.message}", file=sys.stderr)
         return exc.exit_code

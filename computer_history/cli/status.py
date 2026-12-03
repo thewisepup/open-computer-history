@@ -8,14 +8,11 @@ from pathlib import Path
 from socket import gethostname
 
 from computer_history.classify import (
-    MONTHS_LOOKED_AT,
     NO_API_KEY,
-    CapTooLow,
     FrontierState,
-    NeedsYou,
-    UnlabelledTime,
     Unsettled,
     WorkTypeNudge,
+    needs_you_text,
 )
 from computer_history.cli import formatting
 from computer_history.cli.db import outdated_note, store_unavailable
@@ -74,7 +71,6 @@ from computer_history.status import (
     status_report,
 )
 from computer_history.store import (
-    CLASSIFICATION_WINDOW,
     MAX_WINDOW_ATTEMPTS,
     MIN_GAP_SECONDS,
     STATUS_WINDOW,
@@ -210,7 +206,7 @@ def _print_classification(details: ClassificationDetails, now: datetime) -> None
         for line in _frontier_lines(details.frontier, now):
             print(f"  {line}")
     for item in details.needs_you or ():
-        print(f"  Needs you     {_needs_you(item)}")
+        print(f"  Needs you     {needs_you_text(item)}")
     if details.streak_error is not None:
         print(f"  failing       cannot read the failure streak: {details.streak_error}")
     elif details.streak is not None and details.streak.consecutive_failures:
@@ -261,25 +257,6 @@ def _frontier_lines(frontier: FrontierState, now: datetime) -> list[str]:
     return lines
 
 
-def _needs_you(item: NeedsYou) -> str:
-    match item:
-        case UnlabelledTime():
-            windows = item.windows
-            return (
-                f"{windows:,} {plural('window', windows)}"
-                f" ({duration(windows * CLASSIFICATION_WINDOW.total_seconds())}) before"
-                f" {when(item.end)} are unlabelled, past the horizon; at most"
-                f" ${item.estimate_usd:.2f} to label with `{item.command}`"
-            )
-        case CapTooLow():
-            months = ", ".join(f"{month:%Y-%m}" for month in item.months)
-            return (
-                f"the monthly spend cap was hit in {len(item.months)} of the last"
-                f" {MONTHS_LOOKED_AT} months ({months}); raise classifier.monthly_cap_usd"
-                f" (now ${item.monthly_usd:.2f}) in the config file"
-            )
-
-
 def _classified(frontier: FrontierState) -> str:
     match frontier.unsettled:
         case Unsettled.NOTHING:
@@ -289,12 +266,7 @@ def _classified(frontier: FrontierState) -> str:
         case None:
             pass
     backlog = frontier.backlog or 0
-    left = (
-        f"{backlog:,} {plural('window', backlog)}"
-        f" ({duration(backlog * CLASSIFICATION_WINDOW.total_seconds())}) still to do"
-        if backlog
-        else "nothing left to do"
-    )
+    left = f"{formatting.windows(backlog)} still to do" if backlog else "nothing left to do"
     if frontier.classified_until is None:
         return f"nothing yet, {left}"
     return f"up to {when(frontier.classified_until)}, {left}"

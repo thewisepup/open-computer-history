@@ -16,10 +16,11 @@ the day's blocks read back.
       |          records name the run and the call, never their text; a failed call in the
       |          first minutes after a start or wake raises its own failure;
       |          classify_range runs the same over a range past the horizon (no late
-      |          windows, no startup gate) for classify-backfill
-      +-- backfill.py  a backfill's plan, writing nothing: its range on the grid cut to
-      |               where history begins and refused inside the horizon, its windows
-      |               still to do, what they cost at most and the cap they count against
+      |          windows, no startup gate) for a classification backfill
+      +-- past_horizon.py  a classification backfill's plan, writing nothing: its range
+      |               on the grid, refused inside the horizon, the windows still to do
+      |               from where history begins and their most cost, the cap they count
+      |               against, and the failed windows --retry-failed would clear
       +-- spend.py    the spend cap: what runs started this local day and month spent, a
       |               call's estimate from the last week's cost per window, the limit a call
       |               would cross, and whether a full call would cross one now
@@ -56,19 +57,23 @@ the day's blocks read back.
       +-- client.py   ModelClient (the Protocol): a request (messages, a strict JSON
       |               schema, an output-token cap) -> the reply's text with the tokens
       |               and cost OpenRouter reported (also carried by a failed call that
-      |               reported them), ModelTimeout and ModelRateLimited among its
-      |               failures; OpenRouterClient sends it over HTTPS with the model, the
-      |               routing every call carries and a 120 s deadline on the whole call
+      |               reported them), ModelTimeout, ModelUnreachable and
+      |               ModelRateLimited among its failures; OpenRouterClient sends it
+      |               over HTTPS with the model, the routing every call carries and a
+      |               120 s deadline on the whole call
       +-- api_key.py  the profile's Keychain entry (dev and stable apart) for the
                       OpenRouter API key, read, stored and checked for (without
                       reading it) through the host adapter; with no key,
                       classification is off
 
 run_lock.py  one run at a time: a lock file beside the database, which a second run waits
-             up to a minute for and then gives up, and which the OS lets go when a run dies
+             up to a minute for and then gives up, and which the OS lets go when a run dies;
+             a backfill marks it, and the hourly run skips at once instead of waiting
 streak.py    each run counted on its own failure streak (a file beside the database):
              failed when no model call brought back a reply, ok once one did, neither
-             when it made no call; the streak notifies after 3 failed runs in a row
+             when it made no call or, unless a call answered, when it timed out or could
+             not reach OpenRouter in the first minutes after a start or wake; the streak
+             notifies after 3 failed runs in a row
 frontier.py  for status: the last run, where settled time stops being classified, the
              windows still to do or why none are, and the failed windows no run tries again
 needs_you.py  the needs-you items, derived from the store: windows past the horizon still
@@ -78,8 +83,8 @@ needs_you.py  the needs-you items, derived from the store: windows past the hori
 
 timeline.py  one local day's blocks and its unlabelled stretches from the ledger, each
              counted only for its part inside the day
-settings.py  the classifier section of the agent's config file: spend cap and horizon,
-             a bad value replaced by its default and reported
+settings.py  the classifier section of the agent's config file: spend cap, horizon and
+             text budget, a bad value replaced by its default and reported
 audit.py     the call audit: calls past retention pruned (by the command, before it needs
              the key), a call's prompt as its row stores it; one classification window's
              ledger row, deciding run and kept calls; the recent runs with their calls counted
@@ -112,12 +117,6 @@ from computer_history.classify.audit import (
     prune_expired_calls,
     recent_run_audits,
 )
-from computer_history.classify.backfill import (
-    BackfillPlan,
-    backfill_command,
-    horizon_start,
-    plan_backfill,
-)
 from computer_history.classify.client import (
     CALL_TIMEOUT_SECONDS,
     MODEL,
@@ -131,6 +130,7 @@ from computer_history.classify.client import (
     ModelReply,
     ModelRequest,
     ModelTimeout,
+    ModelUnreachable,
     OpenRouterClient,
     Role,
     Usage,
@@ -139,17 +139,25 @@ from computer_history.classify.client import (
 from computer_history.classify.digest import window_key
 from computer_history.classify.frontier import FrontierState, Unsettled, frontier_state
 from computer_history.classify.needs_you import (
-    MONTHS_LOOKED_AT,
     NEEDS_YOU_FILE_NAME,
-    CapTooLow,
     NeedsYou,
-    UnlabelledTime,
+    NeedsYouKind,
     needs_you,
-    needs_you_file,
+    needs_you_text,
     notify_needs_you,
 )
+from computer_history.classify.past_horizon import (
+    PastHorizonPlan,
+    failed_to_retry,
+    plan_past_horizon,
+)
 from computer_history.classify.run import RunReport, classify_once, classify_range
-from computer_history.classify.run_lock import RUN_LOCK_NAME, RunBusy, holding_run_lock
+from computer_history.classify.run_lock import (
+    RUN_LOCK_NAME,
+    BackfillRunning,
+    RunBusy,
+    holding_run_lock,
+)
 from computer_history.classify.settings import ClassifierSettings, read_settings
 from computer_history.classify.spend import (
     CapLimit,
@@ -183,16 +191,14 @@ __all__ = [
     "FAILED_RUNS_BEFORE_ALERT",
     "MAX_PROMPT_LINE_LENGTH",
     "MODEL",
-    "MONTHS_LOOKED_AT",
     "NEEDS_YOU_FILE_NAME",
     "NO_API_KEY",
     "OPENROUTER_URL",
     "PROVIDER_ROUTING",
     "RUN_LOCK_NAME",
     "ApiKeyNotStored",
-    "BackfillPlan",
+    "BackfillRunning",
     "CapLimit",
-    "CapTooLow",
     "Capped",
     "ClassifierSettings",
     "DayTimeline",
@@ -205,8 +211,11 @@ __all__ = [
     "ModelReply",
     "ModelRequest",
     "ModelTimeout",
+    "ModelUnreachable",
     "NeedsYou",
+    "NeedsYouKind",
     "OpenRouterClient",
+    "PastHorizonPlan",
     "Role",
     "RunAudit",
     "RunBusy",
@@ -216,14 +225,12 @@ __all__ = [
     "SpendCap",
     "StartupGate",
     "TimelineEntry",
-    "UnlabelledTime",
     "Unsettled",
     "Usage",
     "WindowAudit",
     "WorkTypeNudge",
     "add_new_work_types",
     "api_key_set",
-    "backfill_command",
     "classify_counted",
     "classify_health_file",
     "classify_once",
@@ -231,14 +238,14 @@ __all__ = [
     "classify_streak",
     "current_cap",
     "day_timeline",
+    "failed_to_retry",
     "frontier_state",
     "holding_run_lock",
-    "horizon_start",
     "inspect_window",
     "needs_you",
-    "needs_you_file",
+    "needs_you_text",
     "notify_needs_you",
-    "plan_backfill",
+    "plan_past_horizon",
     "post_json",
     "prompt_messages",
     "prune_expired_calls",

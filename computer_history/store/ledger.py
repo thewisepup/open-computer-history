@@ -193,6 +193,13 @@ def reopen_capped_windows(conn: sqlite3.Connection) -> int:
     ).rowcount
 
 
+def failed_window_count(conn: sqlite3.Connection) -> int:
+    return conn.execute(
+        "SELECT COUNT(*) FROM classification_windows WHERE outcome = ?",
+        (WindowOutcome.FAILED.value,),
+    ).fetchone()[0]
+
+
 def reopen_failed_windows(conn: sqlite3.Connection) -> int:
     """Delete every failed window's ledger row, attempts left or not, so it is still to do again,
     and return how many."""
@@ -221,8 +228,7 @@ def decided_window_starts(
 
 
 def windows_to_do(conn: sqlite3.Connection, start: datetime, end: datetime) -> int:
-    """How many classification windows from the grid start to the grid end a run would take: no
-    ledger row, a capped one, or a failed one with attempts left."""
+    """How many windows in the span have no ledger row, a capped one or a retryable failed one."""
     [done] = conn.execute(
         "SELECT COUNT(*) FROM classification_windows"
         " WHERE window_start >= ? AND window_start < ? AND outcome != ?"

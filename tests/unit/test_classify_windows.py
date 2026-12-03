@@ -770,6 +770,7 @@ def test_a_failed_call_in_the_first_minutes_after_a_wake_raises_its_own_failure(
             health=SourceHealth(spool),
             horizon=settings.horizon,
             cap=settings.cap,
+            text_budget=settings.text_budget,
         )
 
     assert failed.type is raised

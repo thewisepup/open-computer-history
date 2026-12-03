@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import argparse
 import logging
-import sqlite3
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from functools import partial
 
 from computer_history.classify import (
+    BackfillRunning,
     ClassifierSettings,
     OpenRouterClient,
     RunAudit,
@@ -19,8 +19,6 @@ from computer_history.classify import (
     classify_streak,
     holding_run_lock,
     inspect_window,
-    needs_you,
-    needs_you_file,
     notify_needs_you,
     prompt_messages,
     prune_expired_calls,
@@ -31,7 +29,6 @@ from computer_history.classify import (
 )
 from computer_history.cli import formatting
 from computer_history.cli.db import db_path_after_command, opened_store
-from computer_history.failures import LIBRARY_FAILURES, named
 from computer_history.logs import fields
 from computer_history.sources import notify_streak, resolve_spool_path
 from computer_history.sources.capture_spool import agent_config_path
@@ -121,6 +118,22 @@ def cmd_classify_once(args: argparse.Namespace) -> int:
     settings = read_settings(agent_config_path(args.database))
     for problem in settings.problems:
         log.warning("classifier config problem", extra=fields(error=problem))
+    try:
+        report = _classify_once(args, settings)
+    except BackfillRunning as exc:
+        log.info("classification run skipped", extra=fields(error=str(exc)))
+        print(f"Skipped: {exc}; the next hourly run takes what it leaves.")
+        return 0
+    for line in report_lines(report):
+        print(line)
+    for problem in settings.problems:
+        print(f"  config problem: {problem}")
+    return 0
+
+
+def _classify_once(
+    args: argparse.Namespace, settings: ClassifierSettings
+) -> RunReport | StartupGate | None:
     with (
         holding_run_lock(args.database),
         opened_store(args.database, Purpose.WRITE_EXISTING) as conn,
@@ -130,22 +143,28 @@ def cmd_classify_once(args: argparse.Namespace) -> int:
         prune_expired_calls(conn, now)
         client = OpenRouterClient(require_api_key(args.host, args.profile))
         streak = classify_streak(args.database, partial(notify_streak, args.host))
-        report = classify_counted(
-            conn,
-            client,
-            args.host,
-            streak,
-            now=now,
-            health=health,
-            horizon=settings.horizon,
-            cap=settings.cap,
-        )
-        _notify_needs_you(conn, args, now, settings)
-    for line in report_lines(report):
-        print(line)
-    for problem in settings.problems:
-        print(f"  config problem: {problem}")
-    return 0
+        try:
+            return classify_counted(
+                conn,
+                client,
+                args.host,
+                streak,
+                now=now,
+                health=health,
+                horizon=settings.horizon,
+                cap=settings.cap,
+                text_budget=settings.text_budget,
+            )
+        finally:
+            notify_needs_you(
+                conn,
+                args.database,
+                args.profile,
+                args.host,
+                now=now,
+                horizon=settings.horizon,
+                cap=settings.cap,
+            )
 
 
 def source_health(args: argparse.Namespace, now: datetime) -> SourceHealth:
@@ -159,17 +178,6 @@ def source_health(args: argparse.Namespace, now: datetime) -> SourceHealth:
         activitywatch_down=Check.ACTIVITYWATCH in problems,
         watching_since=running_since(watchdog, now),
     )
-
-
-def _notify_needs_you(
-    conn: sqlite3.Connection, args: argparse.Namespace, now: datetime, settings: ClassifierSettings
-) -> None:
-    """Notify each new "needs you" item, logging rather than failing a run that already ended."""
-    try:
-        items = needs_you(conn, now, settings.horizon, settings.cap)
-        notify_needs_you(items, needs_you_file(args.database), args.host)
-    except LIBRARY_FAILURES as exc:
-        log.warning("needs-you items not checked", extra=fields(error=named(exc)))
 
 
 def _problems(watchdog: WatchdogState, now: datetime) -> dict[Check, Finding]:

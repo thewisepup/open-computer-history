@@ -15,6 +15,7 @@ from computer_history.classify.client import (
     ModelCallFailed,
     ModelClient,
     ModelTimeout,
+    ModelUnreachable,
     Usage,
 )
 from computer_history.classify.digest import DIGEST_VERSION, window_key
@@ -44,7 +45,6 @@ from computer_history.classify.startup import (
     StartupGate,
     startup_gate,
 )
-from computer_history.classify.text_budget import DEFAULT_TEXT_BUDGET
 from computer_history.classify.windows import (
     SettledSpan,
     SourceHealth,
@@ -83,6 +83,7 @@ from computer_history.store import (
 )
 
 BATCH_ATTEMPTS = 2
+FAILURES_AFTER_START = (ModelTimeout, ModelUnreachable)
 MAX_BATCH_GAP = timedelta(minutes=30)
 
 log = logging.getLogger(__name__)
@@ -98,8 +99,9 @@ class ClassifyFailed(CommandFailed):
 
 
 class FailedAfterStart(ClassifyFailed):
-    """A model call brought back no reply in the first minutes after a start or wake, which ends
-    the run without counting toward the failure streak."""
+    """A model call timed out or could not reach OpenRouter in the first minutes after a start or
+    wake, while the network may not be back, which ends the run without counting toward the
+    failure streak."""
 
 
 @dataclass
@@ -148,7 +150,7 @@ def classify_once(
     health: SourceHealth,
     horizon: timedelta,
     cap: SpendCap,
-    text_budget: int = DEFAULT_TEXT_BUDGET,
+    text_budget: int,
 ) -> RunReport | StartupGate | None:
     """Label the settled windows still to do (capped ones again unless the cap still holds), then
     those late data has reached, and return the run's report, the startup gate while it waits,
@@ -165,7 +167,7 @@ def classify_once(
         )
         return gate
     capped = _reopen_unless_capped(conn, cap, now)
-    span = settled_range(conn, now, health, gate.since, horizon)
+    span = settled_range(conn, now, health, gate.since, now - horizon)
     if span is None:
         return None
     fresh = pending_windows(conn, span.start, span.end)
@@ -184,6 +186,7 @@ def classify_once(
         cap=cap,
         text_budget=text_budget,
         just_started=gate.just_started(now),
+        left="the rest left for the next run",
     )
 
 
@@ -197,17 +200,13 @@ def classify_range(
     now: datetime,
     health: SourceHealth,
     cap: SpendCap,
-    text_budget: int = DEFAULT_TEXT_BUDGET,
+    text_budget: int,
 ) -> RunReport | None:
-    """Label the settled windows still to do from the grid start to the grid end, newest day
-    first, under the same spend cap as every run, and return the run's report, or None when
-    nothing in the range has settled.
-
-    Unlike classify_once it takes no late windows and does not wait for the startup gate."""
+    """Label the settled windows still to do from start to end, or None when none has settled."""
     _require_current_projection(conn)
     capped = _reopen_unless_capped(conn, cap, now)
     since = startup_gate(conn, now, health).since
-    settled = settled_range(conn, now, health, since, now - start)
+    settled = settled_range(conn, now, health, since, start)
     if settled is None or min(end, settled.end) <= settled.start:
         return None
     span = SettledSpan(settled.start, min(end, settled.end), settled.missing_since)
@@ -225,6 +224,7 @@ def classify_range(
         cap=cap,
         text_budget=text_budget,
         just_started=False,
+        left="the rest still to do, for classify-backfill again",
     )
 
 
@@ -257,6 +257,7 @@ def _run(
     cap: SpendCap,
     text_budget: int,
     just_started: bool,
+    left: str,
 ) -> RunReport:
     """Record a run deciding each list of windows in turn, newest day first, each day oldest
     first."""
@@ -272,6 +273,7 @@ def _run(
     )
     began = time.monotonic()
     status, error, notify = RunStatus.FAILED, None, False
+    failure: ModelCallFailed | None = None
     with unit(log, "classification run finished", failed=(ClassifyFailed,)) as summary:
         try:
             for windows in work:
@@ -283,7 +285,7 @@ def _run(
                 status, error = RunStatus.CAPPED, report.capped.limit.value
         except ModelCallFailed as exc:
             report.add_usage(exc.usage)
-            error = type(exc).__name__
+            failure, error = exc, type(exc).__name__
         except BaseException as exc:
             error = type(exc).__name__
             raise
@@ -300,9 +302,9 @@ def _run(
         if status is RunStatus.FAILED:
             message = (
                 f"a model call failed ({error}); {report.windows.total()} of"
-                f" {sum(map(len, work))} windows decided, the rest left for the next run"
+                f" {sum(map(len, work))} windows decided, {left}"
             )
-            if just_started:
+            if just_started and isinstance(failure, FAILURES_AFTER_START):
                 minutes = STARTUP_GRACE.seconds // 60
                 raise FailedAfterStart(
                     f"{message} (in the first {minutes} minutes after a start or wake)"

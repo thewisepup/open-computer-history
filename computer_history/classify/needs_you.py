@@ -9,19 +9,12 @@ from enum import Enum
 from pathlib import Path
 from typing import cast
 
-from computer_history.classify.backfill import backfill_command, horizon_start
-from computer_history.classify.spend import SpendCap, call_estimate, period_start
-from computer_history.classify.windows import SETTLED_STREAMS
+from computer_history.classify.past_horizon import backfill_command, horizon_start, to_do_before
+from computer_history.classify.spend import SpendCap, period_start
+from computer_history.failures import LIBRARY_FAILURES, named
 from computer_history.host import Host, HostError
 from computer_history.logs import fields
-from computer_history.store import (
-    CapLimit,
-    capped_runs_since,
-    first_observation_at,
-    grid_floor,
-    replace_atomically,
-    windows_to_do,
-)
+from computer_history.store import CapLimit, Profile, capped_runs_since, replace_atomically
 
 NEEDS_YOU_FILE_NAME = "needs-you.json"
 MONTHS_LOOKED_AT = 3
@@ -32,13 +25,12 @@ log = logging.getLogger(__name__)
 
 class NeedsYouKind(Enum):
     UNLABELLED = "unlabelled"
-    CAP_TOO_LOW = "cap too low"
+    CAP_TOO_LOW = "cap_too_low"
 
 
 @dataclass(frozen=True)
 class UnlabelledTime:
-    """Windows past the horizon still to do, which only classify-backfill labels, with the
-    command for them and what it costs at most."""
+    """Windows past the horizon still to do, with the command that labels them."""
 
     start: datetime
     end: datetime
@@ -50,7 +42,7 @@ class UnlabelledTime:
 
 @dataclass(frozen=True)
 class CapTooLow:
-    """The local months among the last three in which a run stopped at the monthly cap."""
+    """The months among the last three in which a run stopped at the monthly cap."""
 
     months: tuple[date, ...]
     monthly_usd: float
@@ -61,76 +53,83 @@ NeedsYou = UnlabelledTime | CapTooLow
 
 
 def needs_you(
-    conn: sqlite3.Connection, now: datetime, horizon: timedelta, cap: SpendCap
+    conn: sqlite3.Connection,
+    db_path: Path,
+    profile: Profile,
+    *,
+    now: datetime,
+    horizon: timedelta,
+    cap: SpendCap,
 ) -> tuple[NeedsYou, ...]:
     """What classification needs Brandon for, derived from the store, writing nothing."""
     items: list[NeedsYou] = []
-    unlabelled = _unlabelled(conn, now, horizon)
-    if unlabelled is not None:
-        items.append(unlabelled)
+    to_do = to_do_before(conn, None, horizon_start(now, horizon), now)
+    if to_do is not None and to_do.windows:
+        command = backfill_command(to_do.start, to_do.end, db_path, profile)
+        items.append(
+            UnlabelledTime(to_do.start, to_do.end, to_do.windows, to_do.estimate_usd, command)
+        )
     months = _capped_months(conn, now)
     if len(months) >= CAPPED_MONTHS_BEFORE_ALERT:
         items.append(CapTooLow(months, cap.monthly_usd))
     return tuple(items)
 
 
-def needs_you_file(db_path: Path) -> Path:
-    return db_path.parent / NEEDS_YOU_FILE_NAME
+def needs_you_text(item: NeedsYou) -> str:
+    match item:
+        case UnlabelledTime():
+            return (
+                f"{item.windows:,} windows before {item.end.astimezone():%Y-%m-%d %H:%M} are"
+                f" unlabelled, past the horizon; at most ${item.estimate_usd:.2f} to label with"
+                f" `{item.command}`"
+            )
+        case CapTooLow():
+            months = ", ".join(f"{month:%Y-%m}" for month in item.months)
+            return (
+                f"the monthly spend cap was hit in {len(item.months)} of the last"
+                f" {MONTHS_LOOKED_AT} months ({months}); raise classifier.monthly_cap_usd"
+                f" (now ${item.monthly_usd:.2f}) in the config file"
+            )
 
 
-def notify_needs_you(items: tuple[NeedsYou, ...], path: Path, host: Host) -> None:
-    """Notify each item not notified since it last appeared, remembering them in the file."""
+def notify_needs_you(
+    conn: sqlite3.Connection,
+    db_path: Path,
+    profile: Profile,
+    host: Host,
+    *,
+    now: datetime,
+    horizon: timedelta,
+    cap: SpendCap,
+) -> None:
+    """Notify each item once per appearance, logging any failure instead of raising it."""
+    try:
+        items = needs_you(conn, db_path, profile, now=now, horizon=horizon, cap=cap)
+        _notify_new(items, db_path.parent / NEEDS_YOU_FILE_NAME, host)
+    except LIBRARY_FAILURES as exc:
+        log.warning("needs-you items not checked", extra=fields(error=named(exc)))
+
+
+def _notify_new(items: tuple[NeedsYou, ...], path: Path, host: Host) -> None:
     notified = _notified(path)
     kept = {kind for kind in notified if kind in {item.kind for item in items}}
     for item in items:
         if item.kind in kept:
             continue
         try:
-            host.notify(notice(item))
+            host.notify(f"Classification needs you: {needs_you_text(item)}")
         except HostError as exc:
             log.warning("notification not shown", extra=fields(error=str(exc)))
             continue
-        log.info("needs-you item notified", extra=fields(needs_you=item.kind.value))
+        log.info("needs-you item notified", extra=fields(needs_you=item.kind))
         kept.add(item.kind)
     if kept != notified:
         state = json.dumps({"notified": sorted(kind.value for kind in kept)})
         replace_atomically(path, lambda staged: staged.write_text(state))
 
 
-def notice(item: NeedsYou) -> str:
-    match item:
-        case UnlabelledTime():
-            what = (
-                f"{item.windows:,} windows before {item.end.astimezone():%Y-%m-%d %H:%M} are"
-                " unlabelled, past the horizon"
-            )
-        case CapTooLow():
-            what = (
-                f"the monthly spend cap was hit in {len(item.months)} of the last"
-                f" {MONTHS_LOOKED_AT} months"
-            )
-    return f"Classification needs you: {what}. Run `computer-history status`."
-
-
-def _unlabelled(
-    conn: sqlite3.Connection, now: datetime, horizon: timedelta
-) -> UnlabelledTime | None:
-    first = first_observation_at(conn, SETTLED_STREAMS)
-    end = horizon_start(now, horizon)
-    if first is None or grid_floor(first) >= end:
-        return None
-    start = grid_floor(first)
-    windows = windows_to_do(conn, start, end)
-    if not windows:
-        return None
-    return UnlabelledTime(
-        start, end, windows, call_estimate(conn, windows, now), backfill_command(start, end)
-    )
-
-
 def _capped_months(conn: sqlite3.Connection, now: datetime) -> tuple[date, ...]:
-    """The months, oldest first, from runs capped since each month's start: a month had one when
-    more runs were capped since its start than since the next month's."""
+    """The months, oldest first, in which a run stopped at the monthly cap."""
     starts = [period_start(CapLimit.MONTHLY, now)]
     while len(starts) < MONTHS_LOOKED_AT:
         starts.append(period_start(CapLimit.MONTHLY, starts[-1] - timedelta(days=1)))

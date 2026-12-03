@@ -15,14 +15,18 @@ import pytest
 from classify_history import History
 from cli_output import STATUS, PinNow, RunCli, section
 from fake_host import FakeHost
-from fake_model import LabellingModel, batch_windows
+from fake_model import FakeModel, LabellingModel, batch_windows, timed_out
 
 from computer_history.classify import (
     API_KEY_ACCOUNT,
     API_KEY_SERVICES,
     NEEDS_YOU_FILE_NAME,
     ModelClient,
+    classify_health_file,
+    holding_run_lock,
 )
+from computer_history.classify import run_lock as classify_run_lock
+from computer_history.classify.run import BATCH_ATTEMPTS
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
 from computer_history.cli import classify_backfill as cli_classify_backfill
@@ -44,19 +48,23 @@ DAY = 24 * 60
 BATCH = range(0, 30, 5)
 KEY = "sk-or-v1-" + "0123456789abcdef" * 4
 RANGE = ("--from", "2026-10-20", "--to", "2026-10-22")
-BACKFILL_COMMAND = (
-    "computer-history classify-backfill --from 2026-10-20T11:00 --to 2026-11-04T04:00"
-)
-UNLABELLED_NOTICE = (
-    "Classification needs you: 4,248 windows before 2026-11-04 04:00 are unlabelled, past the"
-    " horizon. Run `computer-history status`."
-)
-CAP_NOTICE = (
-    "Classification needs you: the monthly spend cap was hit in 2 of the last 3 months."
-    " Run `computer-history status`."
+PLAN = [
+    "Backfill 2026-10-20 11:00 to 2026-10-22 00:00: 444 windows (1d 13h) still to do",
+    "  estimated cost: at most $4.44, since AFK and empty windows need no model call",
+    "  counts against the spend cap: $0.00 spent today, $0.00 this month; the newest"
+    " windows go first and the run stops where the cap would be crossed",
+]
+CAP_TOO_LOW = (
+    "the monthly spend cap was hit in 2 of the last 3 months (2026-09, 2026-11); raise"
+    " classifier.monthly_cap_usd (now $20.00) in the config file"
 )
 
 Cli = Callable[..., tuple[int, list[str], str]]
+
+
+class Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
 
 
 @pytest.fixture
@@ -74,17 +82,18 @@ def cli(
     local_zone: Callable[[str], None],
 ) -> Cli:
     """The CLI on the test database at NOW in ZONE, any model call answered by the model given
-    and any question by the answer given."""
+    and any question by the answer given, typed on a terminal unless it is None."""
     local_zone(ZONE)
     pin_now(NOW)
 
     def go(
-        *argv: str, model: ModelClient | None = None, answer: str = ""
+        *argv: str, model: ModelClient | None = None, answer: str | None = ""
     ) -> tuple[int, list[str], str]:
         if model is not None:
             monkeypatch.setattr(cli_classify, "OpenRouterClient", lambda key: model)
             monkeypatch.setattr(cli_classify_backfill, "OpenRouterClient", lambda key: model)
-        monkeypatch.setattr("sys.stdin", io.StringIO(answer))
+        stdin = io.StringIO("") if answer is None else Terminal(answer)
+        monkeypatch.setattr("sys.stdin", stdin)
         return run(cli_app.CODE_LOCATION, *argv, "--db-path", str(db_path), host=host)
 
     return go
@@ -98,6 +107,20 @@ def old_days(conn: sqlite3.Connection) -> History:
     history.active(DAY, DAY + 30)
     history.settle((NOW - OLD_DAY).total_seconds() / 60)
     return history
+
+
+def backfill_command(db_path: Path) -> str:
+    return (
+        f"computer-history classify-backfill --db-path {db_path}"
+        " --from 2026-10-20T11:00-07:00 --to 2026-11-04T04:00-08:00"
+    )
+
+
+def unlabelled(db_path: Path) -> str:
+    return (
+        "4,248 windows before 2026-11-04 04:00 are unlabelled, past the horizon; at most $42.48"
+        f" to label with `{backfill_command(db_path)}`"
+    )
 
 
 def outcomes(conn: sqlite3.Connection, history: History) -> dict[float, WindowOutcome]:
@@ -125,25 +148,22 @@ def test_backfill_prints_the_range_its_windows_and_cost_and_does_nothing_on_no(
     code, out, err = cli("classify-backfill", *RANGE, model=model, answer="n\n")
 
     assert code == 0, err
-    assert out[1:] == [
-        "Backfill 2026-10-20 11:00 to 2026-10-22 00:00: 444 windows (1d 13h) still to do",
-        "  estimated cost: at most $4.44, since AFK and empty windows need no model call",
-        "  counts against the spend cap: $0.00 spent today, $0.00 this month; the newest"
-        " windows go first and the run stops where the cap would be crossed",
-        "Label them? [y/N] Nothing labelled.",
-    ]
+    assert out[1:] == [*PLAN, "Label them? [y/N] Nothing labelled."]
     assert model.requests == []
     assert outcomes(conn, old_days) == {}
     assert runs(conn) == []
 
 
-def test_backfill_with_no_answer_at_all_does_nothing(
+def test_backfill_with_no_terminal_to_answer_on_does_nothing(
     cli: Cli, conn: sqlite3.Connection, old_days: History
 ) -> None:
-    code, out, _ = cli("classify-backfill", *RANGE, model=LabellingModel())
+    code, out, _ = cli("classify-backfill", *RANGE, model=LabellingModel(), answer=None)
 
     assert code == 0
-    assert out[-1] == "Nothing labelled."
+    assert out[-2:] == [
+        "Label them? [y/N] no terminal to answer on, so no (--yes goes ahead)",
+        "Nothing labelled.",
+    ]
     assert runs(conn) == []
 
 
@@ -170,17 +190,40 @@ def test_backfill_on_yes_labels_the_range_newest_first_and_stops_at_the_cap(
     ]
 
 
-def test_backfill_under_the_cap_labels_the_whole_range(
+def test_backfill_with_yes_labels_the_whole_range_without_asking(
     cli: Cli, conn: sqlite3.Connection, old_days: History
 ) -> None:
-    code, out, err = cli("classify-backfill", *RANGE, model=LabellingModel(), answer="yes\n")
+    code, out, err = cli("classify-backfill", *RANGE, "--yes", model=LabellingModel(), answer=None)
 
     assert code == 0, err
     assert set(outcomes(conn, old_days).values()) == {WindowOutcome.LABELLED}
-    assert out[4].startswith("Label them? [y/N] Classified 444 windows from 2026-10-20 11:00 to")
+    assert out[4].startswith("Classified 444 windows from 2026-10-20 11:00 to")
     assert cli("classify-backfill", *RANGE)[1][1:] == [
         "Nothing to backfill: every window from 2026-10-20 11:00 to 2026-10-22 00:00 is decided."
     ]
+
+
+def test_a_failed_backfill_says_the_rest_waits_for_another_backfill(
+    cli: Cli, conn: sqlite3.Connection, old_days: History
+) -> None:
+    model = FakeModel(*[timed_out() for _ in range(BATCH_ATTEMPTS + 1)])
+
+    code, _, err = cli("classify-backfill", *RANGE, "--yes", model=model)
+
+    assert code == 1
+    assert err.splitlines()[-1] == (
+        "classify-backfill failed: a model call failed (ModelTimeout); 282 of 444 windows decided,"
+        " the rest still to do, for classify-backfill again"
+    )
+
+
+def test_backfill_before_history_begins_says_there_is_none(
+    cli: Cli, conn: sqlite3.Connection, old_days: History
+) -> None:
+    code, out, _ = cli("classify-backfill", "--from", "2026-09-01", "--to", "2026-10-01")
+
+    assert code == 0
+    assert out[1:] == ["Nothing to backfill: no history from 2026-09-01 00:00 to 2026-10-01 00:00."]
 
 
 def test_backfill_asks_nothing_while_the_cap_holds(
@@ -229,17 +272,32 @@ def test_backfill_wants_a_range_or_retry_failed_but_not_both(cli: Cli, old_days:
         cli("classify-backfill", "--retry-failed", *RANGE)
 
 
-def test_retry_failed_clears_failed_windows_and_the_next_run_retries_them(
-    cli: Cli, conn: sqlite3.Connection
+def test_the_hourly_run_skips_at_once_while_a_backfill_holds_the_lock(
+    cli: Cli,
+    conn: sqlite3.Connection,
+    old_days: History,
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    morning = History(conn, NOW - timedelta(hours=18))
-    morning.active(0, 10)
-    morning.settle(10)
+    monkeypatch.setattr(classify_run_lock, "RUN_LOCK_WAIT_SECONDS", 0)
+    with holding_run_lock(db_path, backfill=True):
+        code, out, err = cli("classify", "--once", model=LabellingModel())
+
+    assert code == 0, err
+    assert out[1:] == [
+        "Skipped: a classify-backfill run holds the run lock; the next hourly run takes what it"
+        " leaves."
+    ]
+    assert classify_health_file(db_path).read() is None
+    assert cli("classify", "--once", model=LabellingModel())[1][1].startswith("Classified")
+
+
+def failed_windows(conn: sqlite3.Connection, history: History) -> None:
     run_id = start_run(
         conn,
         started_at=NOW - timedelta(hours=1),
-        range_start=morning.at(0),
-        range_end=morning.at(10),
+        range_start=history.at(0),
+        range_end=history.at(10),
         model="m",
         digest_version=1,
     )
@@ -247,15 +305,30 @@ def test_retry_failed_clears_failed_windows_and_the_next_run_retries_them(
         conn.execute(
             "INSERT INTO classification_windows (window_start, run_id, outcome, attempts)"
             " VALUES (?, ?, 'failed', ?)",
-            (morning.at(minute).strftime("%Y-%m-%dT%H:%M:%S.000000Z"), run_id, attempts),
+            (history.at(minute).strftime("%Y-%m-%dT%H:%M:%S.000000Z"), run_id, attempts),
         )
 
-    code, out, err = cli("classify-backfill", "--retry-failed")
+
+@pytest.fixture
+def morning(conn: sqlite3.Connection) -> History:
+    history = History(conn, NOW - timedelta(hours=18))
+    history.active(0, 10)
+    history.settle(10)
+    return history
+
+
+def test_retry_failed_asks_then_clears_failed_windows_and_the_next_run_retries_them(
+    cli: Cli, conn: sqlite3.Connection, morning: History
+) -> None:
+    failed_windows(conn, morning)
+
+    code, out, err = cli("classify-backfill", "--retry-failed", answer="y\n")
 
     assert code == 0, err
     assert out[1:] == [
-        "Cleared 2 failed windows: the next `classify --once` tries those inside the horizon"
-        " again, `classify-backfill` those before it."
+        "Retry 2 failed windows: at most $0.02 more against the spend cap when runs ask again",
+        "Clear them? [y/N] Cleared 2 failed windows: the next `classify --once` tries those"
+        " inside the horizon again, `classify-backfill` those before it.",
     ]
     assert cli("classify-backfill", "--retry-failed")[1][1:] == ["No failed windows to retry."]
     model = LabellingModel()
@@ -264,6 +337,19 @@ def test_retry_failed_clears_failed_windows_and_the_next_run_retries_them(
         [morning.key(0), morning.key(5)]
     ]
     assert set(outcomes(conn, morning).values()) == {WindowOutcome.LABELLED}
+
+
+@pytest.mark.parametrize("answer", ["n\n", None])
+def test_retry_failed_clears_nothing_unless_told_yes(
+    cli: Cli, conn: sqlite3.Connection, morning: History, answer: str | None
+) -> None:
+    failed_windows(conn, morning)
+
+    code, out, _ = cli("classify-backfill", "--retry-failed", answer=answer)
+
+    assert code == 0
+    assert out[-1].endswith("Nothing cleared.")
+    assert set(outcomes(conn, morning).values()) == {WindowOutcome.FAILED}
 
 
 def status(cli: Cli) -> list[str]:
@@ -275,16 +361,13 @@ def status(cli: Cli) -> list[str]:
 def test_unlabelled_time_past_the_horizon_needs_you_until_backfilled_and_notifies_once(
     cli: Cli, conn: sqlite3.Connection, old_days: History, host: FakeHost, db_path: Path
 ) -> None:
-    assert status(cli) == [
-        "  Needs you     4,248 windows (14d 18h) before 2026-11-04 04:00 are unlabelled, past"
-        f" the horizon; at most $42.48 to label with `{BACKFILL_COMMAND}`"
-    ]
+    assert status(cli) == [f"  Needs you     {unlabelled(db_path)}"]
 
     for _ in range(2):
         assert cli("classify", "--once", model=LabellingModel())[0] == 0
 
-    assert host.notifications == [UNLABELLED_NOTICE]
-    backfill = BACKFILL_COMMAND.removeprefix("computer-history ").split()
+    assert host.notifications == [f"Classification needs you: {unlabelled(db_path)}"]
+    backfill = backfill_command(db_path).removeprefix("computer-history ").split()
     code, _, err = cli(*backfill, model=LabellingModel(), answer="y\n")
     assert code == 0, err
     assert status(cli) == []
@@ -292,8 +375,20 @@ def test_unlabelled_time_past_the_horizon_needs_you_until_backfilled_and_notifie
     assert json.loads((db_path.parent / NEEDS_YOU_FILE_NAME).read_text()) == {"notified": []}
 
 
+def test_a_failed_hourly_run_still_notifies_what_needs_you(
+    cli: Cli, old_days: History, host: FakeHost, db_path: Path
+) -> None:
+    minute = (NOW - timedelta(hours=18) - OLD_DAY).total_seconds() / 60
+    old_days.active(minute, minute + 10)
+    model = FakeModel(*[timed_out() for _ in range(BATCH_ATTEMPTS + 1)])
+
+    assert cli("classify", "--once", model=model)[0] == 1
+
+    assert host.notifications == [f"Classification needs you: {unlabelled(db_path)}"]
+
+
 def test_a_needs_you_notification_not_shown_is_tried_again_next_run(
-    cli: Cli, old_days: History, host: FakeHost
+    cli: Cli, old_days: History, host: FakeHost, db_path: Path
 ) -> None:
     host.notify_error = "notifications are off"
     assert cli("classify", "--once", model=LabellingModel())[0] == 0
@@ -301,7 +396,7 @@ def test_a_needs_you_notification_not_shown_is_tried_again_next_run(
 
     assert cli("classify", "--once", model=LabellingModel())[0] == 0
 
-    assert host.notifications == [UNLABELLED_NOTICE]
+    assert host.notifications == [f"Classification needs you: {unlabelled(db_path)}"]
 
 
 def capped_run(conn: sqlite3.Connection, started_at: datetime) -> None:
@@ -324,21 +419,18 @@ def capped_run(conn: sqlite3.Connection, started_at: datetime) -> None:
 
 
 def test_the_monthly_cap_hit_in_two_of_the_last_three_months_needs_you_and_notifies_once(
-    cli: Cli, conn: sqlite3.Connection, host: FakeHost
+    cli: Cli, conn: sqlite3.Connection, host: FakeHost, morning: History, db_path: Path
 ) -> None:
-    morning = History(conn, NOW - timedelta(hours=18))
-    morning.active(0, 10)
-    morning.settle(10)
     capped_run(conn, datetime(2026, 9, 1, 8, 0, tzinfo=UTC))
     capped_run(conn, datetime(2026, 11, 10, 8, 0, tzinfo=UTC))
 
-    assert status(cli) == [
-        "  Needs you     the monthly spend cap was hit in 2 of the last 3 months (2026-09,"
-        " 2026-11); raise classifier.monthly_cap_usd (now $20.00) in the config file"
-    ]
+    assert status(cli) == [f"  Needs you     {CAP_TOO_LOW}"]
     for _ in range(2):
         assert cli("classify", "--once", model=LabellingModel())[0] == 0
-    assert host.notifications == [CAP_NOTICE]
+    assert host.notifications == [f"Classification needs you: {CAP_TOO_LOW}"]
+    assert json.loads((db_path.parent / NEEDS_YOU_FILE_NAME).read_text()) == {
+        "notified": ["cap_too_low"]
+    }
 
 
 def test_a_monthly_cap_hit_once_in_three_months_or_before_them_does_not_need_you(
@@ -351,7 +443,7 @@ def test_a_monthly_cap_hit_once_in_three_months_or_before_them_does_not_need_you
 
 
 def test_status_json_carries_each_needs_you_item_with_its_command(
-    cli: Cli, old_days: History
+    cli: Cli, old_days: History, db_path: Path
 ) -> None:
     code, out, err = cli(*STATUS, "--json")
 
@@ -362,7 +454,7 @@ def test_status_json_carries_each_needs_you_item_with_its_command(
             "end": "2026-11-04T12:00:00+00:00",
             "windows": 4248,
             "estimate_usd": pytest.approx(42.48),
-            "command": BACKFILL_COMMAND,
+            "command": backfill_command(db_path),
             "kind": "unlabelled",
         }
     ]

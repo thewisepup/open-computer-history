@@ -89,9 +89,14 @@ STORE_FUNCTION_EXEMPTIONS: Mapping[str, tuple[str, str]] = {
     ),
     "windows_to_do": (
         "classification_windows",
-        "counts the ledger's windows still to do for classify-backfill and the needs-you"
+        "counts the ledger's windows still to do for a classification backfill and the needs-you"
         " item, empty in every synthetic dataset until #296; checked in"
         " tests/unit/test_classify_backfill.py",
+    ),
+    "failed_window_count": (
+        "classification_windows",
+        "counts the ledger's failed windows for classify-backfill --retry-failed, none in any"
+        " synthetic dataset until #296; checked in tests/unit/test_classify_backfill.py",
     ),
     "reopen_failed_windows": (
         "classification_windows",

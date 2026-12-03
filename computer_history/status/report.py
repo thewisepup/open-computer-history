@@ -286,7 +286,7 @@ def _classification(
         frontier_state(conn, now, health, settings.horizon),
         streak,
         streak_error,
-        needs_you(conn, now, settings.horizon, settings.cap),
+        needs_you(conn, db_path, profile, now=now, horizon=settings.horizon, cap=settings.cap),
     )
 
 

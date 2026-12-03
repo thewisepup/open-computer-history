@@ -891,12 +891,13 @@ Nothing to classify: every settled window from 2026-11-17 10:00 to 2026-11-17 11
 
 The `classifier` section of the agent's config file beside the database
 (`agent-config.json`, so dev and stable each have their own) can change the
-caps and the horizon; `computer_history/classify/settings.py` has the
+caps, the horizon and `text_budget_tokens`, the tokens of captured text each
+window's digest may carry; `computer_history/classify/settings.py` has the
 defaults and ranges. A bad value falls back to its default and shows as a
 `config problem:` line in `classify` and `status`:
 
 ```json
-{"classifier": {"daily_cap_usd": 3, "horizon_days": 21}}
+{"classifier": {"daily_cap_usd": 3, "horizon_days": 21, "text_budget_tokens": 4000}}
 ```
 
 ## classify inspect — why a window got its outcome
@@ -969,24 +970,27 @@ them.
 
 ```bash
 computer-history classify-backfill --from 2026-10-20 --to 2026-10-22   # local dates, --to not included
-computer-history classify-backfill --from 2026-10-20T11:00 --to 2026-11-04T04:00
+computer-history classify-backfill --from 2026-10-20T11:00-07:00 --to 2026-11-04T04:00-08:00 --yes
 computer-history classify-backfill --retry-failed                     # clear failed windows
 ```
 
 The hourly run labels only the last 14 days (`classifier.horizon_days`), so
-older time is labelled only on purpose. `classify-backfill` takes a range that
-ends by where the horizon begins, prints the windows in it still to do and
-what labelling them costs at most (the mean cost of a window sent over the
-last week, though AFK and empty windows need no call), and asks before
-spending. It counts against the same spend cap as the hourly run: the newest
-day goes first, and the run stops where the cap would be crossed, leaving the
-rest `capped`. It takes the same lock as the hourly run, and only after the
-answer. Real output (fake model at $1.50 a call, two half hours of work on
-two days):
+older time is labelled only on purpose: a
+[classification backfill](../../GLOSSARY.md). The range must end by where the
+horizon begins. It prints the windows still to do from where history begins
+and the most they cost (the last week's mean cost per window sent, though AFK
+and empty windows need no call), then asks; `--yes` skips the question, and
+with no terminal to answer on the answer is no. It runs under the same spend
+cap as the hourly run, newest day first, stopping where the cap would be
+crossed and leaving the rest `capped`. It holds the run lock, marked as a
+backfill's, and an hourly run that finds it skips at once (`Skipped: a
+classify-backfill run holds the run lock; ...`, exit 0) instead of waiting.
+Real output (fake model at $1.50 a call, half an hour of work on each of two
+days):
 
 ```
 $ computer-history classify-backfill --from 2026-10-20 --to 2026-10-22
-Profile dev (branch 292-classify-backfill at 99d31ea)
+Profile dev (branch main at 1a2b3c4), database .../ComputerHistory-dev/history.db
 Backfill 2026-10-20 11:00 to 2026-10-22 00:00: 444 windows (1d 13h) still to do
   estimated cost: at most $4.44, since AFK and empty windows need no model call
   counts against the spend cap: $0.00 spent today, $0.00 this month; the newest windows go first and the run stops where the cap would be crossed
@@ -999,39 +1003,26 @@ Classified 444 windows from 2026-10-20 11:00 to 2026-10-22 00:00 (run 1): 6 labe
 
 Anything but `y` or `yes` prints `Nothing labelled.` and writes nothing. While
 the cap holds it prints the plan and a `capped:` line and asks nothing; a
-range reaching into the horizon is refused (`the range must end by
-2026-11-04 04:00, where the 14-day horizon the hourly run labels begins`).
+range reaching into the horizon is refused.
 
-`--retry-failed` clears every failed window's ledger row, attempts left or
-not, so the next `classify --once` tries the ones inside the horizon again and
-a backfill the older ones:
+`--retry-failed` counts the failed windows, attempts left or not, and what
+asking again costs at most, then asks before clearing their ledger rows; the
+next `classify --once` takes the ones inside the horizon, a backfill the
+older ones:
 
 ```
 $ computer-history classify-backfill --retry-failed
-Profile dev (branch 292-classify-backfill at 99d31ea)
+Profile dev (branch main at 1a2b3c4), database .../ComputerHistory-dev/history.db
+Retry 2 failed windows: at most $0.02 more against the spend cap when runs ask again
+Clear them? [y/N] y
 Cleared 2 failed windows: the next `classify --once` tries those inside the horizon again, `classify-backfill` those before it.
 ```
 
-### Needs you
-
-Two things classification can't settle without you show as `Needs you`
-lines in `status`, and the hourly run notifies each once, again only after it
-has cleared and come back (`needs-you.json` beside the database remembers):
-time past the horizon still to do, from where history begins, with the
-command that labels it; and the monthly cap hit in 2 of the last 3 calendar
-months (the daily cap doesn't count). Real output:
-
-```
-Classification:
-  ...
-  Needs you     4,248 windows (14d 18h) before 2026-11-04 04:00 are unlabelled, past the horizon; at most $42.48 to label with `computer-history classify-backfill --from 2026-10-20T11:00 --to 2026-11-04T04:00`
-  Needs you     the monthly spend cap was hit in 2 of the last 3 months (2026-09, 2026-11); raise classifier.monthly_cap_usd (now $20.00) in the config file
-```
-
-The notifications read `Classification needs you: 4,248 windows before
-2026-11-04 04:00 are unlabelled, past the horizon. Run `computer-history
-status`.` and `Classification needs you: the monthly spend cap was hit in 2
-of the last 3 months. Run `computer-history status`.`
+Time past the horizon still to do is a [needs-you item](../../GLOSSARY.md):
+`status` shows it as a `Needs you` line with the command that labels it, and
+the hourly run notifies it once (`needs-you.json` beside the database
+remembers until it clears), as it does the monthly cap hit in 2 of the last 3
+months.
 
 ## timeline — where a day went
 

@@ -22,9 +22,11 @@ from computer_history.classify import (
     API_KEY_SERVICES,
     FAILED_RUNS_BEFORE_ALERT,
     RUN_LOCK_NAME,
+    ModelCallFailed,
     ModelClient,
     ModelReply,
     ModelRequest,
+    ModelUnreachable,
     RunBusy,
     SourceHealth,
     classify_counted,
@@ -35,10 +37,16 @@ from computer_history.classify import (
 )
 from computer_history.classify import run_lock as classify_run_lock
 from computer_history.classify import streak as classify_streak_module
-from computer_history.classify.run import BATCH_ATTEMPTS, MAX_BATCH_WINDOWS, ClassifyFailed
+from computer_history.classify.run import (
+    BATCH_ATTEMPTS,
+    MAX_BATCH_WINDOWS,
+    ClassifyFailed,
+    FailedAfterStart,
+)
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
 from computer_history.sources import FailureStreak, HealthFile, StreakAlert
+from computer_history.sources.capture_spool import RecordKind
 from computer_history.store import (
     DecidedWindow,
     Profile,
@@ -127,6 +135,7 @@ def counted(
         health=SourceHealth(db_path.parent / "spool"),
         horizon=settings.horizon,
         cap=settings.cap,
+        text_budget=settings.text_budget,
     )
 
 
@@ -329,6 +338,64 @@ def test_a_run_that_makes_no_call_neither_counts_nor_ends_the_streak(
     with pytest.raises(ClassifyFailed):
         counted(conn, timing_out(), streak, db_path)
     assert [alert.message for alert in alerts] == [FAILING]
+
+
+class AnswersOnceThenTimesOut(ModelClient):
+    def __init__(self) -> None:
+        self.labelling = LabellingModel()
+
+    def complete(self, request: ModelRequest) -> ModelReply:
+        if self.labelling.requests:
+            raise timed_out()
+        return self.labelling.complete(request)
+
+
+def unreachable() -> FakeModel:
+    return FakeModel(
+        *[ModelUnreachable("could not reach OpenRouter: no route to host")] * (BATCH_ATTEMPTS + 1)
+    )
+
+
+def unauthorized() -> FakeModel:
+    return FakeModel(ModelCallFailed("OpenRouter answered 401: No auth credentials found"))
+
+
+@pytest.mark.parametrize(
+    ("model", "raised", "failures"),
+    [
+        (timing_out, FailedAfterStart, FAILED_RUNS_BEFORE_ALERT - 1),
+        (unreachable, FailedAfterStart, FAILED_RUNS_BEFORE_ALERT - 1),
+        (AnswersOnceThenTimesOut, FailedAfterStart, 0),
+        (unauthorized, ClassifyFailed, FAILED_RUNS_BEFORE_ALERT),
+    ],
+    ids=["timed-out", "unreachable", "a-call-answered", "unauthorized"],
+)
+def test_only_a_network_failure_in_the_first_minutes_after_a_wake_is_spared_the_streak(
+    conn: sqlite3.Connection,
+    db_path: Path,
+    model: Callable[[], ModelClient],
+    raised: type[ClassifyFailed],
+    failures: int,
+) -> None:
+    alerts: list[StreakAlert] = []
+    streak = classify_streak(db_path, alerts.append)
+    for _ in range(FAILED_RUNS_BEFORE_ALERT - 1):
+        streak.failed(NOW, "ClassifyFailed: a model call failed (ModelTimeout)")
+    woken = History(conn, NOW - timedelta(hours=1))
+    woken.active(0, 10)
+    woken.active(45, 55)
+    woken.moment(57, RecordKind.WOKE)
+    woken.ingested = NOW
+    woken.settle(55)
+
+    with pytest.raises(ClassifyFailed) as failed:
+        counted(conn, model(), streak, db_path)
+
+    assert failed.type is raised
+    assert streak.failures == failures
+    assert [alert.message for alert in alerts] == (
+        [FAILING] if failures >= FAILED_RUNS_BEFORE_ALERT else []
+    )
 
 
 @pytest.fixture

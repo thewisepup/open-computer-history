@@ -38,8 +38,8 @@ TABLE_EXEMPTIONS: Mapping[str, str] = {
     "blocks": "classification (M5) assembles blocks; nothing fills it until M5",
     "block_tags": "classification (M5) tags blocks; nothing fills it until M5",
     "classification_runs": "classification (M5) records its runs; nothing fills it until M5",
-    "classification_windows": "the classification ledger, read back by ledger_rows and"
-    " labelled_time_since: synthetic coverage for classification (#296) fills it",
+    "classification_windows": "the classification ledger, read back by ledger_rows:"
+    " synthetic coverage for classification (#296) fills it",
     "classification_calls": "classify --once writes one row per model call, and the synthetic"
     " datasets run no classification until synthetic coverage for classification (#296)",
     "bootstrap_relabel": "only the first work-types add queues the bootstrap re-label, and the"

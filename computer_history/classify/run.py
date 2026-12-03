@@ -310,7 +310,7 @@ def _classify_day(
     activities = observe_windows(conn, day)
     without_call = [DecidedWindow(a.start, a.outcome) for a in activities if a.outcome]
     _record(conn, report, without_call, now)
-    for batch in _batches([a for a in activities if a.outcome is None]):
+    for batch in classification_batches([a for a in activities if a.outcome is None]):
         estimate = call_estimate(conn, len(batch), now)
         if report.capped is None:
             limit = limit_reached(cap, spend(conn, now), estimate)
@@ -685,7 +685,7 @@ def _local_days(starts: Sequence[datetime]) -> Iterator[list[datetime]]:
         yield day
 
 
-def _batches(activities: Sequence[WindowActivity]) -> Iterator[list[WindowActivity]]:
+def classification_batches(activities: Sequence[WindowActivity]) -> Iterator[list[WindowActivity]]:
     """Up to six classifiable windows per batch, a new one after a gap over 30 minutes."""
     batch: list[WindowActivity] = []
     for activity in activities:

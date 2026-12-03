@@ -10,11 +10,18 @@ from pathlib import Path
 
 import pytest
 from cli_output import PinNow, RunCli
+from fake_model import NoLiveModel
 
 from computer_history import cli
+from computer_history.cli import dev_eval as cli_dev_eval
 from computer_history.cli import formatting as cli_formatting
 from computer_history.host import Host
 from computer_history.store import Profile, data_folder, live_folder
+
+
+@pytest.fixture(autouse=True)
+def no_live_eval_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli_dev_eval, "OpenRouterClient", NoLiveModel)
 
 
 @pytest.fixture

@@ -48,6 +48,12 @@ def api_key_set(host: Host, profile: Profile) -> bool:
 def store_api_key(host: Host, profile: Profile, key: str) -> str:
     """Store the key in the profile's Keychain entry, replacing any stored before, and return the
     entry's service name."""
+    return store_openrouter_key(host, API_KEY_SERVICES[profile], key)
+
+
+def store_openrouter_key(host: Host, service: str, key: str) -> str:
+    """Store an OpenRouter API key in the Keychain entry the service names, replacing any stored
+    before, and return the service name."""
     key = key.strip()
     if not key:
         raise ApiKeyNotStored("no key given, nothing stored")
@@ -56,7 +62,6 @@ def store_api_key(host: Host, profile: Profile, key: str) -> str:
             "the key holds spaces or unprintable characters, which an OpenRouter key never does;"
             " nothing stored"
         )
-    service = API_KEY_SERVICES[profile]
     try:
         host.set_keychain_password(service, API_KEY_ACCOUNT, key)
     except HostError as exc:

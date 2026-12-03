@@ -14,7 +14,6 @@ from computer_history.text import clean_text
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 MODEL = "openai/gpt-oss-120b"
-REASONING: Mapping[str, object] = {"effort": "low"}
 PROVIDER_ROUTING: Mapping[str, object] = {
     "zdr": True,
     "data_collection": "deny",
@@ -29,13 +28,25 @@ MAX_ERROR_DETAIL = 200
 CUT_OFF_FINISH = "length"
 
 
+class ReasoningEffort(Enum):
+    MINIMAL = "minimal"
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
+REASONING_EFFORT = ReasoningEffort.LOW
+
+
 @dataclass(frozen=True)
 class Usage:
-    """The tokens and cost OpenRouter reported for one call."""
+    """The tokens and cost OpenRouter reported for one call, the reasoning tokens (None when it
+    reported none) counted among the completion tokens."""
 
     prompt_tokens: int
     completion_tokens: int
     cost: float
+    reasoning_tokens: int | None = None
 
 
 class ModelCallFailed(Exception):
@@ -148,11 +159,20 @@ def _wait_at_most(
 
 
 class OpenRouterClient:
-    """The model on OpenRouter, every call carrying the routing, the strict schema, the timeout
-    and the output-token cap."""
+    """A model on OpenRouter, every call carrying the routing, the strict schema, the timeout,
+    the output-token cap and the reasoning effort."""
 
-    def __init__(self, api_key: str, *, transport: Transport = post_json) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        model: str = MODEL,
+        reasoning: ReasoningEffort = REASONING_EFFORT,
+        transport: Transport = post_json,
+    ) -> None:
         self._api_key = api_key
+        self._model = model
+        self._reasoning = reasoning
         self._transport = transport
 
     def complete(self, request: ModelRequest) -> ModelReply:
@@ -161,7 +181,7 @@ class OpenRouterClient:
             "Content-Type": "application/json",
             "User-Agent": COMMAND_NAME,
         }
-        body = json.dumps(_body(request)).encode()
+        body = json.dumps(_body(request, self._model, self._reasoning)).encode()
         try:
             answer = self._transport(OPENROUTER_URL, headers, body, CALL_TIMEOUT_SECONDS)
         except TimeoutError as exc:
@@ -196,16 +216,16 @@ def wire_messages(messages: Sequence[Message]) -> list[dict[str, str]]:
     return [{"role": m.role.value, "content": m.content} for m in messages]
 
 
-def _body(request: ModelRequest) -> dict[str, object]:
+def _body(request: ModelRequest, model: str, reasoning: ReasoningEffort) -> dict[str, object]:
     return {
-        "model": MODEL,
+        "model": model,
         "messages": wire_messages(request.messages),
         "response_format": {
             "type": "json_schema",
             "json_schema": {"name": request.schema_name, "strict": True, "schema": request.schema},
         },
         "max_tokens": request.max_tokens,
-        "reasoning": dict(REASONING),
+        "reasoning": {"effort": reasoning.value},
         "provider": dict(PROVIDER_ROUTING),
         "usage": {"include": True},
     }
@@ -257,4 +277,7 @@ def _usage(value: object) -> Usage | None:
         isinstance(prompt, int) and isinstance(completion, int) and isinstance(cost, int | float)
     ):
         return None
-    return Usage(prompt, completion, float(cost))
+    details = _object(usage.get("completion_tokens_details"))
+    reasoning = details.get("reasoning_tokens") if details is not None else None
+    counted = reasoning if isinstance(reasoning, int) and not isinstance(reasoning, bool) else None
+    return Usage(prompt, completion, float(cost), counted)

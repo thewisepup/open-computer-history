@@ -57,15 +57,18 @@ the day's blocks read back.
       |               proposed project while the run has made fewer than 3
       +-- client.py   ModelClient (the Protocol): a request (messages, a strict JSON
       |               schema, an output-token cap) -> the reply's text with the tokens
-      |               and cost OpenRouter reported (also carried by a failed call that
-      |               reported them), ModelTimeout, ModelUnreachable and
-      |               ModelRateLimited among its failures; OpenRouterClient sends it
-      |               over HTTPS with the model, the routing every call carries and a
+      |               (reasoning ones among them) and cost OpenRouter reported (also
+      |               carried by a failed call that reported them), ModelTimeout,
+      |               ModelUnreachable and ModelRateLimited among its failures;
+      |               OpenRouterClient sends it over HTTPS with the model (the
+      |               classifier's unless an eval names another), its reasoning effort,
+      |               the routing every call carries and a
       |               120 s deadline on the whole call
       +-- api_key.py  the profile's Keychain entry (dev and stable apart) for the
                       OpenRouter API key, read, stored and checked for (without
                       reading it) through the host adapter; with no key,
-                      classification is off
+                      classification is off; any OpenRouter key stored in an entry
+                      a caller names
 
 signals.py   refuse while the signals were projected by an older projection version
 run_lock.py  one run at a time: a lock file beside the database, which a second run waits
@@ -118,6 +121,7 @@ from computer_history.classify.api_key import (
     read_api_key,
     require_api_key,
     store_api_key,
+    store_openrouter_key,
 )
 from computer_history.classify.audit import (
     CALL_RETENTION,
@@ -133,6 +137,7 @@ from computer_history.classify.client import (
     MODEL,
     OPENROUTER_URL,
     PROVIDER_ROUTING,
+    REASONING_EFFORT,
     HttpAnswer,
     Message,
     ModelCallFailed,
@@ -143,13 +148,22 @@ from computer_history.classify.client import (
     ModelTimeout,
     ModelUnreachable,
     OpenRouterClient,
+    ReasoningEffort,
     Role,
     Usage,
     post_json,
 )
 from computer_history.classify.digest import window_key
 from computer_history.classify.frontier import FrontierState, Unsettled, frontier_state
-from computer_history.classify.labels import MIN_CONFIDENCE, NEW_PROJECT, NO_PROJECT, NO_WORK_TYPE
+from computer_history.classify.labels import (
+    MIN_CONFIDENCE,
+    NEW_PROJECT,
+    NO_PROJECT,
+    NO_WORK_TYPE,
+    InvalidReply,
+    ParsedLabel,
+    parse_labels,
+)
 from computer_history.classify.needs_you import (
     NEEDS_YOU_FILE_NAME,
     NeedsYou,
@@ -163,9 +177,15 @@ from computer_history.classify.past_horizon import (
     failed_to_retry,
     plan_past_horizon,
 )
-from computer_history.classify.prompt import HANDLE_PREFIX
+from computer_history.classify.prompt import HANDLE_PREFIX, Hint, build_request, project_choices
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN
-from computer_history.classify.run import RunReport, classify_once, classify_range
+from computer_history.classify.run import (
+    MAX_BATCH_GAP,
+    RunReport,
+    classification_batches,
+    classify_once,
+    classify_range,
+)
 from computer_history.classify.run_lock import (
     RUN_LOCK_NAME,
     BackfillRunning,
@@ -202,7 +222,14 @@ from computer_history.classify.suggest import (
 )
 from computer_history.classify.text_budget import CHARS_PER_TOKEN, DEFAULT_TEXT_BUDGET
 from computer_history.classify.timeline import UNASSIGNED, DayTimeline, TimelineEntry, day_timeline
-from computer_history.classify.windows import STALLED_AFTER, SourceHealth
+from computer_history.classify.windows import (
+    STALLED_AFTER,
+    AppTime,
+    CapturedText,
+    SourceHealth,
+    TextKind,
+    WindowActivity,
+)
 from computer_history.classify.work_types import (
     MAX_PROMPT_LINE_LENGTH,
     NAME_PUNCTUATION,
@@ -223,6 +250,7 @@ __all__ = [
     "DEFAULT_TEXT_BUDGET",
     "FAILED_RUNS_BEFORE_ALERT",
     "HANDLE_PREFIX",
+    "MAX_BATCH_GAP",
     "MAX_PROMPT_LINE_LENGTH",
     "MAX_PROPOSALS_PER_RUN",
     "MIN_CONFIDENCE",
@@ -236,19 +264,24 @@ __all__ = [
     "NO_WORK_TYPE",
     "OPENROUTER_URL",
     "PROVIDER_ROUTING",
+    "REASONING_EFFORT",
     "RUN_LOCK_NAME",
     "STALLED_AFTER",
     "SUGGEST_LOOKBACK",
     "UNASSIGNED",
     "UNTYPED_SHARE_FOR_NUDGE",
     "ApiKeyNotStored",
+    "AppTime",
     "BackfillRunning",
     "CapLimit",
     "Capped",
+    "CapturedText",
     "ClassifierSettings",
     "DayTimeline",
     "FrontierState",
+    "Hint",
     "HttpAnswer",
+    "InvalidReply",
     "LeftOut",
     "Message",
     "ModelCallFailed",
@@ -261,7 +294,9 @@ __all__ = [
     "NeedsYou",
     "NeedsYouKind",
     "OpenRouterClient",
+    "ParsedLabel",
     "PastHorizonPlan",
+    "ReasoningEffort",
     "Role",
     "RunAudit",
     "RunBusy",
@@ -272,14 +307,18 @@ __all__ = [
     "StartupGate",
     "SuggestionKind",
     "Suggestions",
+    "TextKind",
     "TimelineEntry",
     "Unsettled",
     "Usage",
+    "WindowActivity",
     "WindowAudit",
     "WorkTypeNudge",
     "WorkTypeSuggestion",
     "add_new_work_types",
     "api_key_set",
+    "build_request",
+    "classification_batches",
     "classify_counted",
     "classify_health_file",
     "classify_once",
@@ -294,8 +333,10 @@ __all__ = [
     "needs_you",
     "needs_you_text",
     "notify_needs_you",
+    "parse_labels",
     "plan_past_horizon",
     "post_json",
+    "project_choices",
     "prompt_messages",
     "prune_expired_calls",
     "read_api_key",
@@ -304,6 +345,7 @@ __all__ = [
     "require_api_key",
     "spend",
     "store_api_key",
+    "store_openrouter_key",
     "suggest_work_types",
     "window_key",
     "work_type_nudge",

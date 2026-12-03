@@ -78,7 +78,7 @@ class FakeModel(ModelClient):
 class NoLiveModel(ModelClient):
     """Stands in for the live OpenRouter client in every test, refusing every call."""
 
-    def __init__(self, api_key: str) -> None:
+    def __init__(self, api_key: str, **options: object) -> None:
         self.api_key = api_key
 
     def complete(self, request: ModelRequest) -> ModelReply:

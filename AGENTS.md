@@ -140,6 +140,10 @@ capture-agent/scripts/e2e.sh    # scripted agent session -> spool -> ingest -> s
   security boundary. When it blocks a call Brandon asked for, tell him and let
   him run it himself.
 - Raw observations are immutable; signals are derived and rebuildable.
+- Agents never add the `approved` label: it is Brandon's approval for a
+  one-way pull request to merge itself (`docs/agents/merge-risk.md`).
+  `.claude/hooks/guard-approved-label.py` blocks Bash calls that add it.
+  When he asks for an approval, give him the command to run himself.
 - Read-only toward ActivityWatch. **[checked]** by
   `test_activitywatch_is_only_read` in `tests/unit/test_standards.py`.
 - Coverage gaps are reported as "unobserved", never assumed idle.

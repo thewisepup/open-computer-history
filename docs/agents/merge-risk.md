@@ -3,7 +3,8 @@
 Brandon reads as few pull requests as possible. A **two-way door** merges
 itself once CI is green. A **one-way door** waits for him, and the decision
 box at the top of its description (`docs/agents/pull-requests.md`) tells him
-enough to decide without reading the code.
+enough to decide without reading the code. He merges it himself, or approves
+it with the `approved` label and it merges itself.
 
 The door is decided by blast radius and by whether a revert undoes the
 damage. A pull request is one-way only when it can stop capture, lose or
@@ -64,10 +65,86 @@ box's header names it and what was unsure.
 | Door | Blast | What happens |
 |---|---|---|
 | two-way | low, medium or high | auto-merges on green CI, with a line in the daily digest saying its blast and who it hits |
-| one-way | any | labelled `door:one-way`, auto-merge kept off; Brandon merges it himself, listed in the digest's "Waiting on you" |
+| one-way | any | labelled `door:one-way`, auto-merge kept off; listed in the digest's "Waiting on you". Brandon merges it himself, or approves it with the `approved` label and it auto-merges on green CI |
 
-Brandon approves a one-way pull request by merging it, with the merge button
-or `gh pr merge`, after reading its decision box. Nothing else approves it.
+After reading its decision box, Brandon either merges a one-way pull request
+himself (the merge button or `gh pr merge`) or approves it with the
+`approved` label, below. Nothing else approves it.
+
+## Approving a one-way pull request
+
+```bash
+gh pr edit 319 --add-label approved
+```
+
+`door` then turns auto-merge on, and the pull request merges itself once CI
+is green, with the conflict fixer resolving conflicts meanwhile. A label,
+because GitHub won't let him approve his own pull requests and his account
+opens every one here.
+
+- **Only Brandon's label counts.** `door` records an approval only when the
+  `labeled` event's sender is the repository owner, and only for the head
+  the event names, if that is still the head. The record is a comment by
+  `github-actions[bot]` that opens with `<!-- approved-sha: <sha> -->`.
+  Agents run `gh` with Brandon's login, so GitHub can't tell them from him:
+  `.claude/hooks/guard-approved-label.py` blocks agents' Bash calls that add
+  the label or write the marker, and agents never add it any other way.
+  Like the marker, which any workflow a branch adds could also post as
+  `github-actions[bot]`, it guards against accidents and is not a security
+  boundary.
+- **An approval covers one commit** (`scripts/merge-risk approval`). It
+  holds while the label is on, the last time it was added was by Brandon
+  (from the issue's events, which nobody can edit), and an unedited
+  `github-actions[bot]` comment posted since then holds the marker for the
+  current head. So taking the label off and someone else putting it back
+  doesn't bring an old approval back. Anyone who can push can edit a bot's
+  comment, but the edit changes its `updated_at`, and an edited marker
+  counts for nothing.
+- **It carries over a conflict fix that only keeps both sides.** The
+  conflict fixer's `land` job checks the approval of the tip it merges into.
+  When `scripts/merge-resolution` finds the merge only kept both sides of
+  each conflict (no line neither side wrote, no side dropped, nothing git
+  merged on its own changed, no conflict git can't show as text), and the
+  merged diff is one-way for no trigger and path the tip wasn't (the tip
+  judged by the rules where it split off, the merge by `main`'s), `land`
+  posts the marker for the merge commit before it pushes and leaves
+  auto-merge on, and its comment says the approval carried over.
+- **Anything else revokes it**: any other push (an agent merging `main` in,
+  the hourly conflict routine, GitHub's update-branch button), a conflict fix
+  that did more than keep both sides or brought a new one-way reason, the
+  label added last by anyone but Brandon, or `door`'s run for his label
+  replaced before it ran (GitHub keeps one pending run per group, so a later
+  event on the pull request can replace it; he adds the label again). `door`'s next run finds no marker for the head, takes the label
+  off, turns auto-merge off and comments why, with the command to approve
+  again. Brandon taking the label off withdraws the approval the same way.
+- **The Claude app turns auto-merge on**, with the token the conflict fixer
+  already gets for its push (the job's OIDC token exchanged at Anthropic's
+  endpoint). Auto-merge turned on with `GITHUB_TOKEN` would merge as
+  `github-actions`, and that push starts no workflow on `main`: neither the
+  CI the release gate reads nor the conflict fixer for the other pull
+  requests. `--match-head-commit` refuses to arm a head that moved. When
+  `door` can't get the token, it comments, and Brandon merges by hand.
+- `door:one-way` stays on: an approved pull request is still one-way, it
+  just merges itself. A pull request labelled `no-autofix` gets no conflict
+  fixes, so whatever resolves its conflicts revokes the approval.
+
+The order of events, so the approval and `door` never race:
+
+1. Brandon labels head A. `door`'s run for the label posts the marker for A,
+   finds A approved and turns auto-merge on.
+2. `main` moves and A conflicts. The fixer's `land` job finds A approved and
+   the merge M only keeping both sides, posts the marker for M, then pushes M
+   (a plain push, so one that lost a race is rejected; a marker for a commit
+   that never became the head covers nothing).
+3. `door`'s run for M finds the marker and keeps auto-merge on. Without it,
+   that run revokes the approval before it reports.
+4. `door` is a required check, so auto-merge can't merge a head before
+   `door` has run on it, and `door` turns auto-merge off on any head it finds
+   no approval for, before it tries to take the label off, so a failed
+   revoke still leaves auto-merge off. Each run judges the live head, not the one its event
+   named, so a run left over from an older event can't arm or revoke the
+   wrong commit, and only the runs for events other than auto-merge turned
+   on take the label off, so two runs never revoke twice.
 
 ## How a pull request is judged
 
@@ -124,15 +201,19 @@ lines neither side had, or when `main`'s rule list grew.
   the door one-way. Automation never removes it, so a pull request that was
   one-way once stays one-way.
 - On a pull request that is one-way or carries the label, `door` turns
-  auto-merge off before it reports, and again whenever anyone turns it on:
-  no agent, routine or fixer can re-arm it. It then posts one comment, kept
-  up to date: "One-way door: auto-merge is off. Brandon merges this himself
-  after reading the decision box", with the rules that matched.
+  auto-merge off before it reports, and again whenever anyone turns it on,
+  unless Brandon's approval covers the head: no agent, routine or fixer can
+  re-arm it. It then posts one comment, kept up to date: "One-way door:
+  auto-merge is off. Brandon reads the decision box, then merges this himself
+  or approves it with `gh pr edit <n> --add-label approved`", with the rules
+  that matched; once approved, it says auto-merge is on and what revokes it.
 - `door` passes on a one-way pull request. It fails only when it can't do
   its job (it can't judge the diff, label, or turn auto-merge off), so a
   pull request is never merged unjudged.
 - Agents never turn auto-merge on for a pull request labelled
-  `door:one-way`, and never merge one themselves.
+  `door:one-way`, never merge one themselves, and never add the `approved`
+  label. When Brandon asks an agent to approve one, it gives him the command
+  to run.
 
 A one-way pull request's description should open with the decision box, with
 a trigger in the header and Decide, Why you should care, If wrong, My call
@@ -148,6 +229,18 @@ real content.
 scripts/merge-risk judge                       # origin/main...HEAD, rules from origin/main
 scripts/merge-risk judge --base main --head my-branch
 scripts/merge-risk notice --labels-file labels.txt --body-file body.md   # door's comment, empty if two-way
+scripts/merge-risk approval --head <sha> --owner thewisepup --labels-file labels.txt \
+  --comments-file comments.jsonl --events-file events.jsonl \
+  --revocation-file revoked.md                                  # approval=approved|none|revoked
+scripts/merge-risk mark --sha <sha> --by label                  # the marker comment door posts
+```
+
+The two files hold one JSON object per line, as `door` fetches them
+(illustrative):
+
+```json
+{"user": "github-actions[bot]", "body": "<!-- approved-sha: 4f1c...e9 -->\nBrandon approved ...", "created_at": "2026-12-02T18:00:05Z", "updated_at": "2026-12-02T18:00:05Z"}
+{"event": "labeled", "label": "approved", "actor": "thewisepup", "created_at": "2026-12-02T18:00:00Z"}
 ```
 
 Illustrative output for a branch that edits the spool's deleting code and

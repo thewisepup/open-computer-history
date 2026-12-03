@@ -56,12 +56,18 @@ pull request and why is in `docs/agents/merge-risk.md`; this is how it runs:
 - It runs `main`'s `scripts/merge-risk`: `judge` for the log (the floor,
   `docs/agents/merge-risk.md`), then `notice`, which prints the comment
   for a one-way pull request, listing what its decision box is missing,
-  and nothing for a two-way one. When it prints one, the next steps label, run
-  `gh pr merge --disable-auto` and check auto-merge is off, then post or
-  edit the comment marked `<!-- door-notice -->`. Any failed step fails the
-  check.
+  and nothing for a two-way one. When it prints one, the next steps label,
+  handle Brandon's `approved` label with `merge-risk mark` and `approval`,
+  run `gh pr merge --disable-auto` and check auto-merge is off unless the
+  head is approved, then post or edit the comment marked
+  `<!-- door-notice -->`. Any failed step fails the check, except turning
+  auto-merge on for an approved head, which comments instead.
+  `docs/agents/merge-risk.md`, "Approving a one-way pull request", has the
+  approval's rules and the order of its steps.
 - Its token writes pull requests (labels, comments) and contents, which
-  turning auto-merge off needs; the checkout keeps no credentials.
+  turning auto-merge off needs, and gets an OIDC token, exchanged for the
+  Claude app's token to turn auto-merge on; the checkout keeps no
+  credentials.
 - Runs for one pull request queue rather than cancel each other, in two
   groups: auto-merge turned on, and every other event, so turning auto-merge
   off never waits behind another run. Only the second group posts the
@@ -132,10 +138,14 @@ secret, and only `land` pushes:
 - It stops before the push on a path with a control character, a secret, a
   file the resolution wrote under `.github/`, `.githooks/` or `.claude/`, or
   a script that fails.
-- If the door is one-way, it adds `door:one-way` and turns auto-merge off
-  before the push, and checks both took; turning it off is why its token
-  also writes contents. It pushes with the Claude GitHub App's token: a plain push, never
-  forced, so CI and the door check run again.
+- When Brandon's approval carries over (`merge-resolution`'s
+  `approval=carries`; `docs/agents/merge-risk.md` says when), it posts the
+  approval marker for the merge commit before the push.
+- If the door is one-way, it adds `door:one-way` and, unless the approval
+  carried over, turns auto-merge off before the push, and checks both took;
+  turning it off is why its token also writes contents. It pushes with the
+  Claude GitHub App's token: a plain push, never forced, so CI and the door
+  check run again.
 
 `scripts/merge-resolution` holds the rules for when a resolution turns the
 door one-way: anything changed outside the conflicts, a conflict git can't
@@ -146,7 +156,8 @@ The comment gives one line per file on how it was resolved, then the door.
 Two-way: auto-merge carries it on green CI, with no review asked. One-way:
 why ("became one-way during conflict resolution: ..."), that auto-merge is
 off and Brandon merges it himself, and that the description's decision box
-should quote the comment.
+should quote the comment. On an approved one, whether the approval carried
+over, and if not, the command to approve again.
 
 A real disagreement, or any failed check, gets a comment saying why the
 fixer stopped, no push, and the `no-autofix` label. On a pull request based

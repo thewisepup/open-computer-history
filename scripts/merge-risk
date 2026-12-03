@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
-"""Judge a pull request's door and write the one-way notice, as docs/agents/merge-risk.md says."""
+"""Judge a pull request's door, write the one-way notice, and check Brandon's approval of it.
+
+docs/agents/merge-risk.md has the rules, its "Approving a one-way pull request" section the
+approval's.
+"""
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import cast
 
 RULES = "docs/agents/merge-risk-paths.txt"
 ONE_WAY_LABEL = "door:one-way"
@@ -73,6 +79,9 @@ IMPORT = re.compile(
 )
 LOAD_SCRIPT = re.compile(r"""load_script\(\s*["']([\w.-]+)["']""")
 NOTICE_MARKER = "<!-- door-notice -->"
+APPROVED_LABEL = "approved"
+APPROVAL_MARKER = re.compile(r"<!-- approved-sha: (?P<sha>[0-9a-f]{40}) -->")
+APPROVAL_WRITER = "github-actions[bot]"
 UNPRINTABLE = re.compile(r"[^\x20-\x7e]")
 
 
@@ -110,6 +119,20 @@ class Trigger(Enum):
 
     def reason(self, path: str, why: str) -> str:
         return f"{self}: {path} ({why})"
+
+
+class Approval(Enum):
+    APPROVED = "approved"
+    NONE = "none"
+    REVOKED = "revoked"
+
+    def __str__(self) -> str:
+        return self.value
+
+
+class ApprovedBy(Enum):
+    LABEL = "label"
+    FIXER = "fixer"
 
 
 @dataclass(frozen=True)
@@ -584,7 +607,14 @@ def box_problems(box: Box) -> list[str]:
     return problems
 
 
-def notice(door: Door, reasons: list[str], labels: set[str], body: str) -> str | None:
+def notice(
+    door: Door,
+    reasons: list[str],
+    labels: set[str],
+    body: str,
+    approved: bool = False,
+    pr: str = "<number>",
+) -> str | None:
     """The one comment door keeps on a one-way pull request; None for a two-way one."""
     if door is Door.TWO_WAY and ONE_WAY_LABEL not in labels:
         return None
@@ -598,13 +628,19 @@ def notice(door: Door, reasons: list[str], labels: set[str], body: str) -> str |
         problems = ["the description opens with the two-way line, but this pull request is one-way"]
     else:
         problems = box_problems(box)
-    lines = [
-        NOTICE_MARKER,
-        "One-way door: auto-merge is off. Brandon merges this himself after reading the"
-        " decision box.",
-        "",
-        "Why it's one-way:",
-    ]
+    if approved:
+        headline = (
+            "One-way door, approved: Brandon approved this head, so auto-merge is on and merges"
+            " it once CI is green. A push other than a conflict fix that only keeps both sides"
+            " revokes the approval."
+        )
+    else:
+        headline = (
+            "One-way door: auto-merge is off. Brandon reads the decision box, then merges this"
+            f" himself or approves it with `{approve_command(pr)}`, and it merges itself once"
+            " CI is green."
+        )
+    lines = [NOTICE_MARKER, headline, "", "Why it's one-way:"]
     if door is Door.ONE_WAY:
         lines += ["- `" + UNPRINTABLE.sub("?", r).replace("`", "'") + "`" for r in reasons]
     else:
@@ -614,7 +650,111 @@ def notice(door: Door, reasons: list[str], labels: set[str], body: str) -> str |
     return "\n".join(lines) + "\n"
 
 
+def approve_command(pr: str) -> str:
+    return f"gh pr edit {pr} --add-label {APPROVED_LABEL}"
+
+
+def latest_label_event(events: list[dict[str, object]]) -> dict[str, object] | None:
+    """The last time the approved label was added, from issue events, which no one can edit."""
+    added = [e for e in events if e.get("event") == "labeled" and e.get("label") == APPROVED_LABEL]
+    return max(added, key=lambda e: str(e.get("created_at")), default=None)
+
+
+def approved_shas(comments: list[dict[str, object]], since: str) -> set[str]:
+    """The heads approval markers cover, from comments github-actions posted at or after since and
+    nobody edited."""
+    shas: set[str] = set()
+    for comment in comments:
+        body = str(comment.get("body") or "")
+        marker = APPROVAL_MARKER.match(body.partition("\n")[0].strip())
+        created = str(comment.get("created_at"))
+        if (
+            marker
+            and comment.get("user") == APPROVAL_WRITER
+            and created == comment.get("updated_at")
+            and created >= since
+        ):
+            shas.add(marker["sha"])
+    return shas
+
+
+def approval(
+    head: str,
+    labels: set[str],
+    comments: list[dict[str, object]],
+    events: list[dict[str, object]],
+    owner: str,
+) -> Approval:
+    """Whether Brandon's approval covers head: the label on, added last by him, and a marker for
+    head posted since."""
+    if APPROVED_LABEL not in labels:
+        return Approval.NONE
+    added = latest_label_event(events)
+    if added is None or added.get("actor") != owner:
+        return Approval.REVOKED
+    covered = approved_shas(comments, str(added.get("created_at")))
+    return Approval.APPROVED if head in covered else Approval.REVOKED
+
+
+def approval_marker(sha: str, by: ApprovedBy) -> str:
+    """The comment that records an approval of sha, by Brandon's label or a conflict fix."""
+    if by is ApprovedBy.LABEL:
+        why = (
+            f"Brandon approved `{sha[:12]}` with the `{APPROVED_LABEL}` label: auto-merge is on"
+            " and merges it once CI is green. A push other than a conflict fix that only keeps"
+            " both sides revokes the approval."
+        )
+    else:
+        why = (
+            f"Brandon's approval carries over to the conflict fix `{sha[:12]}`: the resolution"
+            " only kept both sides (the fixer's comment lists each file), so auto-merge stays on."
+        )
+    return f"<!-- approved-sha: {sha} -->\n{why}\n"
+
+
+def revocation(head: str, pr: str) -> str:
+    """The comment door posts when it takes off an `approved` label that doesn't cover head."""
+    return (
+        f"Removed the `{APPROVED_LABEL}` label: no approval by Brandon covers the head"
+        f" `{head[:12]}`, so auto-merge is off. An approval binds to the commit it was given on"
+        " and carries over only a conflict fix that just keeps both sides. A push, a conflict fix"
+        " that did more (its comment says what), the label added last by someone else, or"
+        " `door`'s run for the label replaced by a later event's before it recorded it all"
+        f" revoke it. To approve this head after reading what changed: `{approve_command(pr)}`.\n"
+    )
+
+
+def read_labels(path: Path) -> set[str]:
+    return {line.strip() for line in path.read_text().splitlines() if line.strip()}
+
+
+def read_json_lines(path: Path) -> list[dict[str, object]]:
+    """One JSON object per line, as door's jq writes comments and issue events."""
+    rows: list[dict[str, object]] = []
+    for line in path.read_text().splitlines():
+        if line.strip():
+            row = json.loads(line)
+            if not isinstance(row, dict):
+                raise ValueError(f"{path}: a line isn't a JSON object")
+            rows.append(cast(dict[str, object], row))
+    return rows
+
+
 def run(args: argparse.Namespace) -> int:
+    if args.command == "approval":
+        labels, comments = read_labels(args.labels_file), read_json_lines(args.comments_file)
+        verdict = approval(
+            args.head, labels, comments, read_json_lines(args.events_file), args.owner
+        )
+        if verdict is Approval.REVOKED:
+            args.revocation_file.write_text(revocation(args.head, args.pr))
+        print(f"approval={verdict}")
+        return 0
+    if args.command == "mark":
+        if not re.fullmatch(r"[0-9a-f]{40}", args.sha):
+            raise ValueError(f"'{args.sha}' is not a full commit SHA")
+        print(approval_marker(args.sha, ApprovedBy(args.by)), end="")
+        return 0
     reasons, door = judge(args.base, args.head)
     if args.command == "judge":
         for reason in reasons:
@@ -623,8 +763,9 @@ def run(args: argparse.Namespace) -> int:
             print(f"no changed file matches a one-way rule in {args.base}:{RULES}")
         print(f"door={door.value}")
         return 0
-    labels = {line.strip() for line in args.labels_file.read_text().splitlines() if line.strip()}
-    print(notice(door, reasons, labels, args.body_file.read_text()) or "", end="")
+    labels = read_labels(args.labels_file)
+    text = notice(door, reasons, labels, args.body_file.read_text(), args.approved, args.pr)
+    print(text or "", end="")
     return 0
 
 
@@ -641,6 +782,19 @@ def main() -> int:
         if name == "notice":
             command.add_argument("--labels-file", type=Path, required=True, help="one per line")
             command.add_argument("--body-file", type=Path, required=True)
+            command.add_argument("--approved", action="store_true", help="Brandon approved head")
+            command.add_argument("--pr", default="<number>", help="for the approve command")
+    check = commands.add_parser("approval", help="print approval=approved|none|revoked for head")
+    check.add_argument("--head", required=True, help="the full SHA of the head to check")
+    check.add_argument("--labels-file", type=Path, required=True, help="one per line")
+    check.add_argument("--comments-file", type=Path, required=True, help="one JSON per line")
+    check.add_argument("--events-file", type=Path, required=True, help="label events, JSON lines")
+    check.add_argument("--owner", required=True, help="the login whose label counts")
+    check.add_argument("--pr", default="<number>", help="for the approve command")
+    check.add_argument("--revocation-file", type=Path, required=True, help="written if revoked")
+    mark = commands.add_parser("mark", help="print the comment that records an approval")
+    mark.add_argument("--sha", required=True, help="the full SHA the approval covers")
+    mark.add_argument("--by", choices=[by.value for by in ApprovedBy], required=True)
     try:
         return run(parser.parse_args())
     except subprocess.CalledProcessError as error:

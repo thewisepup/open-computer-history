@@ -707,10 +707,13 @@ going". AI clients never classify on the fly; they read stored results.
    - Merged fields: confidence is the mean; the summary is the
      highest-confidence window's (ties to the earliest); tags are the union
      ranked by how many windows carry each, capped at 8.
-5. **Write-back:** insert `status='auto'`. Corrected blocks are walls
-   (§6): the lock is derived from their time ranges, assembly never reads
-   labels inside corrected time, and inserts skip time a corrected block
-   holds. `work_type_id = NULL` when nothing fits or the list is empty.
+5. **Write-back:** insert `status='auto'`. Corrected blocks are locked
+   (§6): the lock is derived from their time ranges, assembly reads only
+   the part of each window outside corrected time (a window a correction
+   covers in part keeps the rest, so a correction off the 5-minute grid
+   leaves auto blocks that end or start at its edges), and inserts skip
+   time a corrected block holds. `work_type_id = NULL` when nothing fits
+   or the list is empty.
 6. **Catch-up with a horizon:** strictly the last 14 days (configurable),
    also after a capped month. Fresh windows go before re-label work, newest
    day first, each day oldest to newest so the previous-window hint holds.
@@ -779,10 +782,14 @@ and shows in `status`.
 - **Time edits in v1 = splitting only.** Splits can't create neighbor
   conflicts; boundary drags/merges wait for evidence they're needed.
 - Users edit interpretation only; nothing writes to `observations`/`signals`.
-- **Corrected blocks are walls, enforced in the write** (one `BEGIN
+- **Corrected blocks are locked, enforced in the write** (one `BEGIN
   IMMEDIATE` transaction: the lock comes from corrected time ranges, and
   inserts skip that time) — never check-then-write, or a correction landing
   mid-classifier-run gets overwritten. Human writes always win.
+- **A correction is stored through `record_correction`,** which writes the
+  corrected block and rebuilds the uncorrected blocks it lands on in one
+  transaction, so no auto block ever sits under a corrected one. It refuses
+  a span another corrected block already holds part of.
 - **Block ids are not stable** (§3.3): a rebuilt block gets a new id. M6
   chooses whether corrections and splits address a block by id or by time
   range; a stale id fails loudly rather than landing on other time.

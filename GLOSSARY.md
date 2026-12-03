@@ -315,7 +315,7 @@ The signals that overlap a block's time, shown as the reason for its labels.
 _Avoid_: Sources, proof
 
 **Correction**:
-A user's setting of a block's project, work type or tags. A corrected block is locked: the classifier never changes it again.
+A user's setting of a block's project, work type or tags over a stretch of time. A corrected block is locked: the classifier never changes, overlaps or merges into it, and the uncorrected blocks a correction lands on are rebuilt around it when it is stored, keeping the labelled time on either side.
 _Avoid_: Override, edit, fix
 
 **Split**:

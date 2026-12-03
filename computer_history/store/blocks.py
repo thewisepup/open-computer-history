@@ -1,9 +1,11 @@
 """Blocks, assembled from the window labels on the ledger and rebuilt, never edited in place,
-in the same transaction that writes the labels, around corrected blocks they never touch."""
+in the same transaction that writes the labels. A corrected block is locked: no rebuild changes,
+overlaps or merges into it."""
 
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from collections import Counter
 from collections.abc import Collection, Sequence
@@ -11,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 
+from computer_history.logs import fields
 from computer_history.store.db import transaction
 from computer_history.store.ledger import (
     CLASSIFICATION_WINDOW,
@@ -18,12 +21,17 @@ from computer_history.store.ledger import (
     LedgerRow,
     WindowLabel,
     delete_windows,
+    grid_floor,
     insert_windows,
     ledger_rows,
 )
 from computer_history.store.timefmt import to_utc, utc_iso
 
 MAX_BLOCK_TAGS = 8
+
+Span = tuple[datetime, datetime]
+
+log = logging.getLogger(__name__)
 
 
 class BlockStatus(Enum):
@@ -78,6 +86,53 @@ def record_windows(
         return _rebuild_blocks(conn, start, end, now)
 
 
+class CorrectionOverlaps(ValueError):
+    def __init__(self, start: datetime, end: datetime) -> None:
+        super().__init__(
+            f"a corrected block already holds part of {utc_iso(start)} to {utc_iso(end)}"
+        )
+
+
+def record_correction(
+    conn: sqlite3.Connection,
+    start: datetime,
+    end: datetime,
+    *,
+    project_id: int | None,
+    work_type_id: int | None,
+    tags: Sequence[str],
+    now: datetime,
+) -> int:
+    """Store a corrected block over the span and rebuild the uncorrected blocks it lands on in one
+    transaction, returning its id; a span another corrected block overlaps is refused."""
+    stamp = utc_iso(now)
+    with transaction(conn):
+        if _locked_spans(conn, start, end):
+            raise CorrectionOverlaps(start, end)
+        cursor = conn.execute(
+            "INSERT INTO blocks (started_at, ended_at, project_id, work_type_id, status,"
+            " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                utc_iso(start),
+                utc_iso(end),
+                project_id,
+                work_type_id,
+                BlockStatus.CORRECTED.value,
+                stamp,
+                stamp,
+            ),
+        )
+        block_id = cursor.lastrowid
+        if block_id is None:
+            raise RuntimeError("blocks insert returned no id")
+        conn.executemany(
+            "INSERT INTO block_tags (block_id, tag) VALUES (?, ?)",
+            ((block_id, tag) for tag in dict.fromkeys(tags)),
+        )
+        _rebuild_blocks(conn, start, end, now)
+    return block_id
+
+
 _INSERT_AUTO_BLOCK = """
 INSERT INTO blocks
   (started_at, ended_at, project_id, work_type_id, confidence, status, summary, created_at,
@@ -88,28 +143,24 @@ WHERE NOT EXISTS (
 )
 """
 
+_AUTO_BOUNDS = "SELECT MIN(started_at), MAX(ended_at) FROM blocks WHERE status = ? AND "
+_TOUCHING = _AUTO_BOUNDS + "started_at <= ? AND ended_at >= ?"
+_OVERLAPPING = _AUTO_BOUNDS + "started_at < ? AND ended_at > ?"
+
 
 def _rebuild_blocks(conn: sqlite3.Connection, start: datetime, end: datetime, now: datetime) -> int:
-    """Delete the uncorrected blocks touching the span and assemble them again from the ledger
-    rows outside corrected time."""
-    lowest, highest = conn.execute(
-        "SELECT MIN(started_at), MAX(ended_at) FROM blocks"
-        " WHERE status = ? AND started_at <= ? AND ended_at >= ?",
-        (BlockStatus.AUTO.value, utc_iso(end), utc_iso(start)),
-    ).fetchone()
-    if lowest is not None:
-        start, end = min(start, to_utc(lowest)), max(end, to_utc(highest))
+    """Delete the uncorrected blocks around the span and assemble them again from the ledger,
+    leaving out locked time."""
+    start, end = _rebuild_span(conn, start, end)
     conn.execute(
         "DELETE FROM blocks WHERE status = ? AND started_at < ? AND ended_at > ?",
         (BlockStatus.AUTO.value, utc_iso(end), utc_iso(start)),
     )
-    walls = _corrected_spans(conn, start, end)
-    rows = [
-        row for row in ledger_rows(conn, start, end) if not _in_corrected_time(row.start, walls)
-    ]
+    locked = _locked_spans(conn, start, end)
+    pieces = [piece for row in ledger_rows(conn, start, end) for piece in _pieces(row, locked)]
     stamp = utc_iso(now)
     written = 0
-    for block in assemble_blocks(rows):
+    for block in _assemble_blocks(pieces):
         started, ended = utc_iso(block.started_at), utc_iso(block.ended_at)
         cursor = conn.execute(
             _INSERT_AUTO_BLOCK,
@@ -129,6 +180,10 @@ def _rebuild_blocks(conn: sqlite3.Connection, start: datetime, end: datetime, no
             ),
         )
         if not cursor.rowcount:
+            log.warning(
+                "block skipped: a corrected block holds part of it",
+                extra=fields(start=started, end=ended),
+            )
             continue
         conn.executemany(
             "INSERT INTO block_tags (block_id, tag) VALUES (?, ?)",
@@ -138,39 +193,77 @@ def _rebuild_blocks(conn: sqlite3.Connection, start: datetime, end: datetime, no
     return written
 
 
-def _corrected_spans(
-    conn: sqlite3.Connection, start: datetime, end: datetime
-) -> list[tuple[datetime, datetime]]:
+def _rebuild_span(conn: sqlite3.Connection, start: datetime, end: datetime) -> Span:
+    """The span widened to the uncorrected blocks touching it, then out to whole windows and the
+    uncorrected blocks those overlap until nothing changes."""
+    start, end = _widened(conn, _TOUCHING, start, end)
+    while True:
+        widened = _widened(conn, _OVERLAPPING, grid_floor(start), _grid_ceiling(end))
+        if widened == (start, end):
+            return widened
+        start, end = widened
+
+
+def _grid_ceiling(at: datetime) -> datetime:
+    floored = grid_floor(at)
+    return floored if floored == at else floored + CLASSIFICATION_WINDOW
+
+
+def _widened(conn: sqlite3.Connection, query: str, start: datetime, end: datetime) -> Span:
+    lowest, highest = conn.execute(
+        query, (BlockStatus.AUTO.value, utc_iso(end), utc_iso(start))
+    ).fetchone()
+    if lowest is None:
+        return start, end
+    return min(start, to_utc(lowest)), max(end, to_utc(highest))
+
+
+def _locked_spans(conn: sqlite3.Connection, start: datetime, end: datetime) -> list[Span]:
     rows = conn.execute(
         "SELECT started_at, ended_at FROM blocks"
-        " WHERE status = ? AND started_at < ? AND ended_at > ?",
-        (BlockStatus.CORRECTED.value, utc_iso(end + CLASSIFICATION_WINDOW), utc_iso(start)),
+        " WHERE status = ? AND started_at < ? AND ended_at > ? ORDER BY started_at",
+        (BlockStatus.CORRECTED.value, utc_iso(end), utc_iso(start)),
     )
     return [(to_utc(started), to_utc(ended)) for started, ended in rows]
 
 
-def _in_corrected_time(window_start: datetime, walls: Sequence[tuple[datetime, datetime]]) -> bool:
-    window_end = window_start + CLASSIFICATION_WINDOW
-    return any(started < window_end and ended > window_start for started, ended in walls)
+@dataclass(frozen=True)
+class _Piece:
+    start: datetime
+    end: datetime
+    label: WindowLabel
 
 
-def assemble_blocks(rows: Sequence[LedgerRow]) -> list[AssembledBlock]:
-    """Consecutive labelled windows with the same project and work type, one block per run of
-    them."""
-    runs: list[list[LedgerRow]] = []
-    for row in rows:
-        previous = runs[-1][-1] if runs else None
-        if row.label is None:
+def _pieces(row: LedgerRow, locked: Sequence[Span]) -> list[_Piece]:
+    """The parts of a labelled window outside locked time."""
+    if row.label is None:
+        return []
+    start, end = row.start, row.start + CLASSIFICATION_WINDOW
+    pieces: list[_Piece] = []
+    for locked_start, locked_end in locked:
+        if locked_end <= start or locked_start >= end:
             continue
+        if locked_start > start:
+            pieces.append(_Piece(start, locked_start, row.label))
+        start = max(start, locked_end)
+    if start < end:
+        pieces.append(_Piece(start, end, row.label))
+    return pieces
+
+
+def _assemble_blocks(pieces: Sequence[_Piece]) -> list[AssembledBlock]:
+    """Labelled time with the same project and work type and no gap, one block per run of it."""
+    runs: list[list[_Piece]] = []
+    for piece in pieces:
+        previous = runs[-1][-1] if runs else None
         if (
             previous is not None
-            and previous.label is not None
-            and previous.start + CLASSIFICATION_WINDOW == row.start
-            and _same_labels(previous.label, row.label)
+            and previous.end == piece.start
+            and _same_labels(previous.label, piece.label)
         ):
-            runs[-1].append(row)
+            runs[-1].append(piece)
         else:
-            runs.append([row])
+            runs.append([piece])
     return [_merged(run) for run in runs]
 
 
@@ -178,8 +271,8 @@ def _same_labels(a: WindowLabel, b: WindowLabel) -> bool:
     return (a.project_id, a.work_type_id) == (b.project_id, b.work_type_id)
 
 
-def _merged(run: Sequence[LedgerRow]) -> AssembledBlock:
-    labels = [row.label for row in run if row.label is not None]
+def _merged(run: Sequence[_Piece]) -> AssembledBlock:
+    labels = [piece.label for piece in run]
     first = labels[0]
     best = max(enumerate(labels), key=lambda pair: (pair[1].confidence, -pair[0]))[1]
     counts = Counter(tag for label in labels for tag in label.tags)
@@ -190,7 +283,7 @@ def _merged(run: Sequence[LedgerRow]) -> AssembledBlock:
     tags = sorted(counts, key=lambda tag: (-counts[tag], order[tag]))[:MAX_BLOCK_TAGS]
     return AssembledBlock(
         run[0].start,
-        run[-1].start + CLASSIFICATION_WINDOW,
+        run[-1].end,
         first.project_id,
         first.work_type_id,
         sum(label.confidence for label in labels) / len(labels),

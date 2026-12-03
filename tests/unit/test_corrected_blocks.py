@@ -1,4 +1,4 @@
-"""Corrected blocks are walls: no run, re-label or redo changes, overlaps or merges into one."""
+"""Corrected blocks are locked: no run, re-label or redo changes, overlaps or merges into one."""
 
 from __future__ import annotations
 
@@ -9,73 +9,45 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from classify_history import History
+from classify_history import KEYED_HOST, NOW, OTHER, PROJECT, ZONE, History, add_project
 from cli_output import PinNow, RunCli
 from fake_host import FakeHost
 from fake_model import Label, LabellingModel, label
 from hypothesis import given
 from hypothesis import strategies as st
 
-from computer_history.classify import API_KEY_ACCOUNT, API_KEY_SERVICES
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
     DecidedWindow,
-    Profile,
-    ProjectStatus,
     WindowLabel,
     WindowOutcome,
     blocks_between,
     connect,
     ledger_rows,
+    record_correction,
     record_windows,
     start_run,
-    utc_iso,
 )
-from computer_history.store.blocks import BlockStatus
+from computer_history.store.blocks import BlockStatus, CorrectionOverlaps
 
 START = datetime(2026, 11, 17, 18, 0, tzinfo=UTC)
-NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
 SLOTS = 24
-CODING = "Computer History"
-WEDDING = "Wedding"
+MINUTES = SLOTS * 5
 
-Span = tuple[int, int]
 Choice = tuple[str | None, bool] | None
-LabelOf = Callable[[Choice], WindowLabel | None]
 BlockRow = tuple[float, float, str | None, BlockStatus]
 
 
-def at(slot: float) -> datetime:
-    return START + CLASSIFICATION_WINDOW * slot
+def at(minute: float) -> datetime:
+    return START + timedelta(minutes=minute)
 
 
-def add_project(conn: sqlite3.Connection, name: str) -> int:
-    cursor = conn.execute(
-        "INSERT INTO projects (name, match_key, status, created_at)"
-        " VALUES (?, ?, ?, '2026-11-01T00:00:00.000000Z')",
-        (name, name.lower(), ProjectStatus.CONFIRMED.value),
+def correct(conn: sqlite3.Connection, first: float, last: float, project_id: int | None) -> int:
+    return record_correction(
+        conn, at(first), at(last), project_id=project_id, work_type_id=None, tags=["x"], now=NOW
     )
-    assert cursor.lastrowid is not None
-    return cursor.lastrowid
-
-
-def correct(conn: sqlite3.Connection, span: Span, project_id: int | None) -> None:
-    """Store a corrected block with a tag over the slots, as a correction would."""
-    cursor = conn.execute(
-        "INSERT INTO blocks (started_at, ended_at, project_id, confidence, status, summary,"
-        " created_at, updated_at) VALUES (?, ?, ?, 1.0, ?, 'Fixed by hand', ?, ?)",
-        (
-            utc_iso(at(span[0])),
-            utc_iso(at(span[1])),
-            project_id,
-            BlockStatus.CORRECTED.value,
-            utc_iso(START),
-            utc_iso(START),
-        ),
-    )
-    conn.execute("INSERT INTO block_tags VALUES (?, 'by-hand')", (cursor.lastrowid,))
 
 
 def corrected_rows(conn: sqlite3.Connection) -> list[tuple[object, ...]]:
@@ -88,79 +60,79 @@ def corrected_rows(conn: sqlite3.Connection) -> list[tuple[object, ...]]:
 
 
 def record(conn: sqlite3.Connection, windows: Sequence[DecidedWindow]) -> None:
-    """Record the windows in a new run, redoing any already on the ledger."""
-    conn.executemany(
-        "DELETE FROM classification_windows WHERE window_start = ?",
-        ((utc_iso(window.start),) for window in windows),
-    )
+    """Record the windows in a new run, replacing any already on the ledger."""
     run_id = start_run(
-        conn, started_at=NOW, range_start=START, range_end=at(SLOTS), model="fake", digest_version=1
+        conn,
+        started_at=NOW,
+        range_start=START,
+        range_end=at(MINUTES),
+        model="fake",
+        digest_version=1,
     )
-    record_windows(conn, run_id, windows, now=NOW)
+    record_windows(conn, run_id, windows, now=NOW, replacing={window.start for window in windows})
 
 
-def labelled(slots: range, project_id: int | None) -> list[DecidedWindow]:
+def labelled(minutes: range, project_id: int | None) -> list[DecidedWindow]:
     return [
-        DecidedWindow(at(slot), WindowOutcome.LABELLED, WindowLabel(project_id, None, 0.9, "s", ()))
-        for slot in slots
+        DecidedWindow(
+            at(minute), WindowOutcome.LABELLED, WindowLabel(project_id, None, 0.9, "s", ())
+        )
+        for minute in minutes
     ]
 
 
 def blocks(conn: sqlite3.Connection) -> list[BlockRow]:
     return [
         (
-            (block.started_at - START) / CLASSIFICATION_WINDOW,
-            (block.ended_at - START) / CLASSIFICATION_WINDOW,
+            (block.started_at - START) / timedelta(minutes=1),
+            (block.ended_at - START) / timedelta(minutes=1),
             block.project,
             block.status,
         )
-        for block in blocks_between(conn, at(-SLOTS), at(2 * SLOTS))
+        for block in blocks_between(conn, at(-MINUTES), at(2 * MINUTES))
     ]
 
 
-def test_a_run_relabel_and_redo_leave_a_corrected_block_alone_and_split_around_it(
+def test_a_correction_off_the_grid_keeps_the_labelled_time_on_both_sides_through_relabel_and_redo(
     conn: sqlite3.Connection,
 ) -> None:
-    coding, wedding = add_project(conn, CODING), add_project(conn, WEDDING)
-    correct(conn, (2, 4), coding)
+    project, other = add_project(conn, PROJECT), add_project(conn, OTHER)
+    record(conn, labelled(range(0, 60, 5), project))
+    correct(conn, 7, 52, other)
     before = corrected_rows(conn)
 
-    for project_id, project in ((coding, CODING), (wedding, WEDDING), (wedding, WEDDING)):
-        record(conn, labelled(range(6), project_id))
+    for project_id, name in ((project, PROJECT), (other, OTHER), (other, OTHER)):
+        record(conn, labelled(range(0, 60, 5), project_id))
 
         assert corrected_rows(conn) == before
         assert blocks(conn) == [
-            (0, 2, project, BlockStatus.AUTO),
-            (2, 4, CODING, BlockStatus.CORRECTED),
-            (4, 6, project, BlockStatus.AUTO),
+            (0, 7, name, BlockStatus.AUTO),
+            (7, 52, OTHER, BlockStatus.CORRECTED),
+            (52, 60, name, BlockStatus.AUTO),
         ]
 
 
-def test_a_rebuild_takes_back_the_time_a_correction_landed_on_inside_an_auto_block(
+def test_a_correction_overlapping_another_is_refused_and_changes_nothing(
     conn: sqlite3.Connection,
 ) -> None:
-    coding = add_project(conn, CODING)
-    record(conn, labelled(range(6), coding))
-    correct(conn, (2, 4), None)
+    correct(conn, 10, 20, None)
+    before = list(conn.iterdump())
 
-    record(conn, labelled(range(6, 7), coding))
+    with pytest.raises(CorrectionOverlaps):
+        correct(conn, 15, 25, None)
 
-    assert blocks(conn) == [
-        (0, 2, CODING, BlockStatus.AUTO),
-        (2, 4, None, BlockStatus.CORRECTED),
-        (4, 7, CODING, BlockStatus.AUTO),
-    ]
+    assert list(conn.iterdump()) == before
 
 
 def test_an_id_a_rebuild_deleted_is_never_handed_to_another_block(
     conn: sqlite3.Connection,
 ) -> None:
-    record(conn, labelled(range(1), None))
-    [deleted] = [block.id for block in blocks_between(conn, at(0), at(SLOTS))]
+    record(conn, labelled(range(0, 5, 5), None))
+    [deleted] = [block.id for block in blocks_between(conn, at(0), at(MINUTES))]
 
-    record(conn, labelled(range(1, 2), None))
+    record(conn, labelled(range(5, 10, 5), None))
 
-    [rebuilt] = [block.id for block in blocks_between(conn, at(0), at(SLOTS))]
+    [rebuilt] = [block.id for block in blocks_between(conn, at(0), at(MINUTES))]
     assert rebuilt > deleted
 
 
@@ -172,10 +144,10 @@ def test_a_correction_committed_while_a_run_waits_on_the_model_survives_its_writ
     pin_now: PinNow,
     local_zone: Callable[[str], None],
 ) -> None:
-    local_zone("America/Los_Angeles")
+    local_zone(ZONE)
     pin_now(NOW)
-    add_project(conn, CODING)
-    wedding = add_project(conn, WEDDING)
+    add_project(conn, PROJECT)
+    other = add_project(conn, OTHER)
     history = History(conn, START)
     history.active(0, 20)
     history.settle(20)
@@ -183,51 +155,52 @@ def test_a_correction_committed_while_a_run_waits_on_the_model_survives_its_writ
 
     def correct_then_answer(window: str) -> Label:
         if not committed:
-            other = connect(db_path)
+            elsewhere = connect(db_path)
             try:
-                correct(other, (1, 2), wedding)
-                committed.append(corrected_rows(other))
+                correct(elsewhere, 5, 10, other)
+                committed.append(corrected_rows(elsewhere))
             finally:
-                other.close()
-        return label(window, CODING)
+                elsewhere.close()
+        return label(window, PROJECT)
 
     model = LabellingModel(correct_then_answer)
     monkeypatch.setattr(cli_classify, "OpenRouterClient", lambda key: model)
-    keychain = {(API_KEY_SERVICES[Profile.DEV], API_KEY_ACCOUNT): "sk-or-v1-" + "0" * 64}
     code, _, err = run(
         cli_app.CODE_LOCATION,
         "classify",
         "--once",
         "--db-path",
         str(db_path),
-        host=FakeHost(keychain=keychain),
+        host=FakeHost(keychain=dict(KEYED_HOST)),
     )
 
     assert code == 0, err
     assert blocks(conn) == [
-        (0, 1, CODING, BlockStatus.AUTO),
-        (1, 2, WEDDING, BlockStatus.CORRECTED),
-        (2, 4, CODING, BlockStatus.AUTO),
+        (0, 5, PROJECT, BlockStatus.AUTO),
+        (5, 10, OTHER, BlockStatus.CORRECTED),
+        (10, 20, PROJECT, BlockStatus.AUTO),
     ]
     assert committed == [corrected_rows(conn)]
 
 
 @dataclass(frozen=True)
 class Record:
-    """A run deciding the slots, redoing any already decided; a None choice decides one AFK."""
+    """A run deciding windows by slot, replacing any already decided. A slot with no choice is
+    decided AFK."""
 
     windows: tuple[tuple[int, Choice], ...]
 
 
 @dataclass(frozen=True)
 class Correct:
-    """A correction landing on the slots, skipped where a block already is."""
+    """A correction from one minute to another, on top of whatever blocks are there."""
 
-    span: Span
+    first: int
+    last: int
 
 
 choices: st.SearchStrategy[Choice] = st.one_of(
-    st.none(), st.tuples(st.sampled_from([None, CODING, WEDDING]), st.booleans())
+    st.none(), st.tuples(st.sampled_from([None, PROJECT, OTHER]), st.booleans())
 )
 records = st.builds(
     Record,
@@ -238,26 +211,23 @@ records = st.builds(
         unique_by=lambda window: window[0],
     ).map(tuple),
 )
-corrections = st.builds(
-    Correct,
-    st.tuples(st.integers(0, SLOTS - 1), st.integers(1, 4)).map(
-        lambda pair: (pair[0], pair[0] + pair[1])
-    ),
+corrections = st.tuples(st.integers(0, MINUTES - 1), st.integers(1, 30)).map(
+    lambda pair: Correct(pair[0], pair[0] + pair[1])
 )
 histories = st.lists(st.one_of(records, corrections), min_size=1, max_size=8)
 
 
 @dataclass(frozen=True)
-class Walls:
+class Locked:
     conn: sqlite3.Connection
-    label_of: LabelOf
+    label_of: Callable[[Choice], WindowLabel | None]
 
 
 @pytest.fixture(scope="module")
-def walls(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Walls]:
+def locked(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Locked]:
     """One database for every example, with two projects and a work type."""
-    conn = connect(tmp_path_factory.mktemp("walls") / "history.db")
-    ids = {CODING: add_project(conn, CODING), WEDDING: add_project(conn, WEDDING)}
+    conn = connect(tmp_path_factory.mktemp("locked") / "history.db")
+    ids = {PROJECT: add_project(conn, PROJECT), OTHER: add_project(conn, OTHER)}
     work_type = conn.execute(
         "INSERT INTO work_types (name, match_key, definition, status, created_at)"
         " VALUES ('coding', 'coding', 'writing code', 'active', '2026-11-01T00:00:00.000000Z')"
@@ -271,69 +241,100 @@ def walls(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Walls]:
         return WindowLabel(project_id, work_type if typed else None, 0.8, "s", ("t",))
 
     try:
-        yield Walls(conn, label_of)
+        yield Locked(conn, label_of)
     finally:
         conn.close()
 
 
 def decided(slot: int, label: WindowLabel | None) -> DecidedWindow:
     outcome = WindowOutcome.AFK if label is None else WindowOutcome.LABELLED
-    return DecidedWindow(at(slot), outcome, label)
+    return DecidedWindow(at(slot * 5), outcome, label)
 
 
-def replay(walls: Walls, steps: Sequence[Record | Correct]) -> Iterator[Record | Correct]:
+def replay(locked: Locked, steps: Sequence[Record | Correct]) -> Iterator[Record | Correct]:
     """Start from no blocks or ledger rows, then apply each step and yield it once applied."""
-    conn = walls.conn
+    conn = locked.conn
     for table in ("block_tags", "blocks", "classification_windows", "classification_runs"):
         conn.execute(f"DELETE FROM {table}")
     for step in steps:
         if isinstance(step, Correct):
-            if blocks_between(conn, at(step.span[0]), at(step.span[1])):
+            try:
+                correct(conn, step.first, step.last, None)
+            except CorrectionOverlaps:
                 continue
-            correct(conn, step.span, None)
         else:
-            record(conn, [decided(slot, walls.label_of(choice)) for slot, choice in step.windows])
+            record(conn, [decided(slot, locked.label_of(choice)) for slot, choice in step.windows])
         yield step
 
 
-def on_grid(instant: datetime) -> bool:
-    return (instant - START) % CLASSIFICATION_WINDOW == timedelta(0)
+def labelled_time_outside(
+    conn: sqlite3.Connection, spans: Sequence[tuple[datetime, datetime]]
+) -> timedelta:
+    total = timedelta(0)
+    for row in ledger_rows(conn, at(-MINUTES), at(2 * MINUTES)):
+        if row.label is None:
+            continue
+        start, end = row.start, row.start + CLASSIFICATION_WINDOW
+        covered = sum(
+            (
+                min(end, last) - max(start, first)
+                for first, last in spans
+                if first < end and last > start
+            ),
+            timedelta(0),
+        )
+        total += end - start - covered
+    return total
 
 
 @given(histories)
-def test_corrected_blocks_never_change_and_blocks_never_overlap_or_leave_the_grid(
-    walls: Walls, steps: list[Record | Correct]
+def test_corrected_blocks_never_change_and_auto_blocks_cover_exactly_the_labelled_time_outside_them(
+    locked: Locked, steps: list[Record | Correct]
 ) -> None:
+    conn = locked.conn
     before: list[tuple[object, ...]] = []
-    for step in replay(walls, steps):
-        if isinstance(step, Record):
-            assert corrected_rows(walls.conn) == before
-        before = corrected_rows(walls.conn)
-        spans = [
-            (block.started_at, block.ended_at)
-            for block in blocks_between(walls.conn, at(-SLOTS), at(2 * SLOTS))
-        ]
-        assert all(on_grid(start) and on_grid(end) and start < end for start, end in spans)
+    for step in replay(locked, steps):
+        after = corrected_rows(conn)
+        assert after == before if isinstance(step, Record) else after[: len(before)] == before
+        before = after
+        stored = blocks_between(conn, at(-MINUTES), at(2 * MINUTES))
+        spans = [(block.started_at, block.ended_at) for block in stored]
         assert all(end <= later for (_, end), (later, _) in zip(spans, spans[1:], strict=False))
+        corrected = [
+            (b.started_at, b.ended_at) for b in stored if b.status is BlockStatus.CORRECTED
+        ]
+        edges = {edge for span in corrected for edge in span}
+        auto = [(b.started_at, b.ended_at) for b in stored if b.status is BlockStatus.AUTO]
+        assert all(
+            start < end
+            and all(
+                (edge - START) % CLASSIFICATION_WINDOW == timedelta(0) or edge in edges
+                for edge in (start, end)
+            )
+            for start, end in auto
+        )
+        assert sum((end - start for start, end in auto), timedelta(0)) == labelled_time_outside(
+            conn, corrected
+        )
 
 
 def stored(conn: sqlite3.Connection) -> list[tuple[object, ...]]:
     return [
         (block.started_at, block.ended_at, block.project, block.work_type, block.confidence)
         + (block.summary, block.tags, block.status)
-        for block in blocks_between(conn, at(-SLOTS), at(2 * SLOTS))
+        for block in blocks_between(conn, at(-MINUTES), at(2 * MINUTES))
     ]
 
 
 @given(histories, st.integers(0, SLOTS - 1), st.integers(1, SLOTS))
 def test_re_running_a_range_is_a_no_op(
-    walls: Walls, steps: list[Record | Correct], first: int, length: int
+    locked: Locked, steps: list[Record | Correct], first: int, length: int
 ) -> None:
-    for _ in replay(walls, steps):
+    for _ in replay(locked, steps):
         pass
-    before = stored(walls.conn)
+    before = stored(locked.conn)
 
-    rows = ledger_rows(walls.conn, at(first), at(first + length))
-    record(walls.conn, [DecidedWindow(row.start, row.outcome, row.label) for row in rows])
+    rows = ledger_rows(locked.conn, at(first * 5), at((first + length) * 5))
+    record(locked.conn, [DecidedWindow(row.start, row.outcome, row.label) for row in rows])
 
-    assert stored(walls.conn) == before
+    assert stored(locked.conn) == before

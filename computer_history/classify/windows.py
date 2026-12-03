@@ -29,6 +29,7 @@ from computer_history.store import (
     decided_window_starts,
     first_observation_at,
     get_progress,
+    grid_floor,
     signals_between,
 )
 
@@ -88,12 +89,6 @@ class SettledSpan:
         """The streams missing since before the window ends."""
         end = window + CLASSIFICATION_WINDOW
         return tuple(sorted(s for s, since in self.missing_since.items() if since < end))
-
-
-def grid_floor(at: datetime) -> datetime:
-    """The start of the classification window holding the instant."""
-    at = at.astimezone(UTC)
-    return at.replace(minute=at.minute - at.minute % 5, second=0, microsecond=0)
 
 
 def settled_range(

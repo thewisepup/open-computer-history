@@ -18,7 +18,10 @@ def app_texts(
     apps: Sequence[AppTime], captures: Sequence[CapturedText], budget: int
 ) -> dict[str, str]:
     """Each app's captured text cut to the 8-word runs the window had not shown yet, the text and
-    its cut marker together within the app's share of the window's token budget."""
+    its cut marker together within the app's share of the window's token budget, and no text at
+    all with a budget of 0."""
+    if budget == 0:
+        return {}
     novel = _novel_by_app(captures)
     allowed = _shares(
         {app: _tokens(text) for app, text in novel.items()},

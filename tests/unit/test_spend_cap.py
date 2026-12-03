@@ -338,6 +338,7 @@ def test_settings_take_every_good_value_from_the_classifier_section(tmp_path: Pa
                     "daily_cap_usd": 0,
                     "monthly_cap_usd": 7.5,
                     "horizon_days": 30,
+                    "text_budget_tokens": 4000.0,
                 },
             }
         )
@@ -345,9 +346,10 @@ def test_settings_take_every_good_value_from_the_classifier_section(tmp_path: Pa
 
     settings = read_settings(config)
 
-    assert (settings.cap, settings.horizon, settings.problems) == (
+    assert (settings.cap, settings.horizon, settings.text_budget, settings.problems) == (
         SpendCap(0.0, 7.5),
         timedelta(days=30),
+        4000,
         (),
     )
 
@@ -375,10 +377,23 @@ def test_settings_take_every_good_value_from_the_classifier_section(tmp_path: Pa
             {"horizon_days": 10**400},
             "classifier.horizon_days must be a whole number from 1 to 365, using 14",
         ),
+        (
+            {"text_budget_tokens": 8001},
+            "classifier.text_budget_tokens must be a whole number from 0 to 8000, using 2000",
+        ),
         ({"capp": 5}, 'unknown key "classifier.capp" ignored'),
         ([20, 2], "classifier must be an object, using the defaults"),
     ],
-    ids=["negative", "boolean", "fraction", "null", "huge", "unknown-key", "not-an-object"],
+    ids=[
+        "negative",
+        "boolean",
+        "fraction",
+        "null",
+        "huge",
+        "text-budget-too-big",
+        "unknown-key",
+        "not-an-object",
+    ],
 )
 def test_a_bad_setting_falls_back_to_its_default_and_says_why(
     tmp_path: Path, classifier: object, problem: str

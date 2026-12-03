@@ -29,7 +29,14 @@ from fake_model import (
 )
 from spool_records import spool_line
 
-from computer_history.classify import ModelClient, SourceHealth, read_settings
+from computer_history.classify import (
+    ModelClient,
+    ModelReply,
+    ModelRequest,
+    SourceHealth,
+    add_new_work_types,
+    read_settings,
+)
 from computer_history.classify.awake import awake_for
 from computer_history.classify.run import (
     BATCH_ATTEMPTS,
@@ -48,7 +55,13 @@ from computer_history.sources.capture_spool import (
     WINDOW_TEXT_SOURCE,
     RecordKind,
 )
-from computer_history.store import WindowOutcome, blocks_between, window_record
+from computer_history.store import (
+    NewWorkType,
+    WindowOutcome,
+    blocks_between,
+    queue_bootstrap,
+    window_record,
+)
 from computer_history.store.ledger import MAX_WINDOW_ATTEMPTS
 from computer_history.watchdog import Check, Finding, Reason, Verdict, WatchdogFile, WatchdogState
 
@@ -460,6 +473,41 @@ def test_a_window_taken_again_keeps_its_label_until_the_new_one_is_written(
     }
     assert missing(conn, recent, 10) == ACTIVITYWATCH
     assert blocks(conn, recent) == [(0, 15, PROJECT)]
+
+
+class LeavesOutOnce(ModelClient):
+    """Labels every window as coding, except that its first reply leaves one window out."""
+
+    def __init__(self, left_out: str) -> None:
+        self.left_out = left_out
+        self.requests: list[ModelRequest] = []
+
+    def complete(self, request: ModelRequest) -> ModelReply:
+        self.requests.append(request)
+        windows = batch_windows(request)
+        if len(self.requests) == 1:
+            windows = [window for window in windows if window != self.left_out]
+        return labels_reply(*({**label(window), "work_type": "coding"} for window in windows))
+
+
+def test_a_window_whose_late_redo_failed_is_still_labelled_again_by_the_bootstrap(
+    classify: Classify, conn: sqlite3.Connection, db_path: Path, pin_now: PinNow, recent: History
+) -> None:
+    late_data_run(classify, conn, db_path, recent)
+    add_new_work_types(conn, [NewWorkType("coding", "writing code")], now=NOW)
+    queue_bootstrap(conn, now=NOW)
+    pin_now(NOW + timedelta(minutes=10))
+    model = LeavesOutOnce(recent.key(10))
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    assert [batch_windows(request) for request in model.requests] == [
+        [recent.key(10), recent.key(15)],
+        [recent.key(0), recent.key(5), recent.key(10)],
+    ]
+    record = window_record(conn, recent.at(10))
+    assert record is not None and record.work_type == "coding"
 
 
 def test_a_failed_redo_keeps_the_old_row_and_stops_after_the_last_attempt(

@@ -36,8 +36,10 @@ from computer_history.classify.spend import (
     capped_until,
     current_cap,
     first_cap_of_period,
+    fresh_reserve,
     limit_reached,
     period_start,
+    relabel_cap,
     spend,
 )
 from computer_history.classify.startup import (
@@ -122,6 +124,7 @@ class RunReport:
         default_factory=dict[datetime, tuple[str, ...]]
     )
     relabelled: int = 0
+    relabel_paused: bool = False
     without: Counter[str] = field(default_factory=Counter[str])
     calls: int = 0
     input_tokens: int = 0
@@ -212,7 +215,7 @@ def classify_once(
             for work in (fresh, late):
                 for day in reversed(list(_local_days(work))):
                     _classify_day(conn, client, report, day, now, cap, text_budget)
-            if bootstrap is not None:
+            if bootstrap is not None and report.capped is None:
                 _relabel(conn, client, report, bootstrap, now, cap, text_budget)
             status = RunStatus.COMPLETED
             if report.capped is not None:
@@ -237,7 +240,8 @@ def classify_once(
         if status is RunStatus.FAILED:
             message = (
                 f"a model call failed ({error}); {report.windows.total()} of"
-                f" {len(fresh) + len(late)} windows decided, the rest left for the next run"
+                f" {len(fresh) + len(late) + len(report.relabelling)} windows decided, the rest"
+                " left for the next run"
             )
             if gate.just_started(now) and isinstance(failure, FAILURES_AFTER_START):
                 minutes = STARTUP_GRACE.seconds // 60
@@ -258,7 +262,8 @@ def _bootstrap(conn: sqlite3.Connection, now: datetime) -> BootstrapRelabel | No
         log.info(
             "bootstrap re-label started",
             extra=fields(
-                through_run=bootstrap.through_run, finished=bootstrap.finished_at is not None
+                through_run=bootstrap.through_run,
+                bootstrap_finished=bootstrap.finished_at is not None,
             ),
         )
     return None if bootstrap is None or bootstrap.finished_at is not None else bootstrap
@@ -274,27 +279,53 @@ def _relabel(
     text_budget: int,
 ) -> None:
     """Label again the bootstrap's windows a local day at a time from the newest, each day marked
-    done once the cap let all of it through, until the cap stops it."""
-    start, end = bootstrap.range_start, bootstrap.done_from
-    if start is None or end is None:
+    done once all of it went through, pausing before a call would eat into the cap's reserve for
+    fresh windows."""
+    start, end, through_run = bootstrap.range_start, bootstrap.done_from, bootstrap.through_run
+    if start is None or end is None or through_run is None:
         return
-    while end > start and report.capped is None:
+    reserve = fresh_reserve(conn, now)
+    limits = relabel_cap(cap, reserve, now)
+    while end > start:
         day_start = period_start(CapLimit.DAILY, end - timedelta(microseconds=1))
-        windows = [
-            w
-            for w in relabel_windows(
-                conn, through_run=bootstrap.through_run, start=day_start, end=end
-            )
-            if w.start not in report.taken_again
-        ]
+        windows = relabel_windows(conn, through_run, day_start, end)
         report.relabelling.update((w.start, w.missing_streams) for w in windows)
-        _classify_day(conn, client, report, [w.start for w in windows], now, cap, text_budget)
-        if report.capped is not None:
+        day = [w.start for w in windows]
+        if not _relabel_day(conn, client, report, day, now, limits, through_run, text_budget):
+            report.relabel_paused = True
+            log.info(
+                "bootstrap re-label paused to keep the reserve for fresh windows",
+                extra=fields(
+                    classification_run=report.run_id,
+                    cost_usd=reserve.fresh_daily_usd + reserve.call_usd,
+                ),
+            )
             return
         bootstrap_done_from(conn, day_start, now=now)
         end = day_start
-    if end <= start:
-        log.info("bootstrap re-label done", extra=fields(classification_run=report.run_id))
+    log.info("bootstrap re-label done", extra=fields(classification_run=report.run_id))
+
+
+def _relabel_day(
+    conn: sqlite3.Connection,
+    client: ModelClient,
+    report: RunReport,
+    day: Sequence[datetime],
+    now: datetime,
+    limits: SpendCap,
+    through_run: int,
+    text_budget: int,
+) -> bool:
+    """Label the day's windows again, False once a call would cross the limits."""
+    activities = observe_windows(conn, day)
+    without_call = [DecidedWindow(a.start, a.outcome) for a in activities if a.outcome]
+    _record(conn, report, without_call, now)
+    for batch in _batches([a for a in activities if a.outcome is None]):
+        estimate = call_estimate(conn, len(batch), now)
+        if limit_reached(limits, spend(conn, now), estimate) is not None:
+            return False
+        _label_batch(conn, client, report, batch, now, text_budget, hint_after=through_run)
+    return True
 
 
 def _classify_day(
@@ -315,11 +346,7 @@ def _classify_day(
             limit = limit_reached(cap, spend(conn, now), estimate)
             report.capped = None if limit is None else Capped(limit, capped_until(limit, now))
         if report.capped is not None:
-            capped = [
-                DecidedWindow(a.start, WindowOutcome.CAPPED)
-                for a in batch
-                if a.start not in report.relabelling
-            ]
+            capped = [DecidedWindow(a.start, WindowOutcome.CAPPED) for a in batch]
             _record(conn, report, capped, now)
             continue
         _label_batch(conn, client, report, batch, now, text_budget)
@@ -332,10 +359,12 @@ def _label_batch(
     batch: Sequence[WindowActivity],
     now: datetime,
     text_budget: int,
+    *,
+    hint_after: int | None = None,
 ) -> None:
     """Record the batch's windows, each labelled or failed after the retries the glossary's
-    window attempt describes."""
-    asker = _Asker(conn, client, report, now, text_budget)
+    window attempt describes, the hint read only from windows decided after the given run."""
+    asker = _Asker(conn, client, report, now, text_budget, hint_after)
     for attempt in range(BATCH_ATTEMPTS):
         answer = asker.ask(batch, retry_left=attempt < BATCH_ATTEMPTS - 1 or len(batch) > 1)
         if isinstance(answer, list):
@@ -378,11 +407,13 @@ class _Asker:
         report: RunReport,
         now: datetime,
         text_budget: int,
+        hint_after: int | None,
     ) -> None:
         if report.run_id is None:
             raise RuntimeError("a model call outside a run")
         self._conn, self._client, self._report, self._now = conn, client, report, now
         self._text_budget = text_budget
+        self._hint_after = hint_after
         self._run_id = report.run_id
         self._choices = project_choices(listed_projects(conn))
         self._work_types = active_work_types(conn)
@@ -408,7 +439,9 @@ class _Asker:
             self._choices,
             self._work_types,
             text_budget=self._text_budget,
-            hint=_previous_label(self._conn, windows[0].start, self._choices, self._work_types),
+            hint=_previous_label(
+                self._conn, windows[0].start, self._choices, self._work_types, self._hint_after
+            ),
         )
         audit = _CallAudit(self._conn, self._run_id, windows, stored_prompt(request), self._now)
         self._report.calls += 1
@@ -535,10 +568,12 @@ def _previous_label(
     start: datetime,
     projects: Mapping[str, ListedProject],
     work_types: Sequence[ActiveWorkType],
+    decided_after: int | None,
 ) -> Hint | None:
-    """The project and work type of the last window labelled in the half hour before the start,
-    each left out unless it is still listed, and a project left out unless it is confirmed."""
-    rows = ledger_rows(conn, start - MAX_BATCH_GAP, start)
+    """The project and work type of the last window labelled in the half hour before the start
+    (by a run after the given one, when one is given), each left out unless it is still listed,
+    and a project left out unless it is confirmed."""
+    rows = ledger_rows(conn, start - MAX_BATCH_GAP, start, decided_after=decided_after)
     label = next((row.label for row in reversed(rows) if row.label is not None), None)
     if label is None:
         return None

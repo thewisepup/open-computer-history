@@ -197,6 +197,26 @@ def sent_window_means(conn: sqlite3.Connection, since: datetime | None) -> SentW
     return SentWindowMeans(cost / sent, input_tokens / sent, output_tokens / sent)
 
 
+@dataclass(frozen=True)
+class SentWindows:
+    """How many windows starting at or after an instant were sent to the model, and the earliest
+    one's start."""
+
+    count: int
+    earliest: datetime | None
+
+
+def sent_windows_since(conn: sqlite3.Connection, since: datetime) -> SentWindows:
+    """The windows starting at or after the instant that were sent to the model: labelled or
+    failed."""
+    count, earliest = conn.execute(
+        "SELECT COUNT(*), MIN(window_start) FROM classification_windows"
+        " WHERE window_start >= ? AND outcome IN (?, ?)",
+        (utc_iso(since), WindowOutcome.LABELLED.value, WindowOutcome.FAILED.value),
+    ).fetchone()
+    return SentWindows(count, None if earliest is None else to_utc(earliest))
+
+
 def reopen_capped_windows(conn: sqlite3.Connection) -> int:
     """Delete every capped window's ledger row, so it is still to do again, and return how
     many."""
@@ -337,13 +357,16 @@ class LedgerRow:
     label: WindowLabel | None
 
 
-def ledger_rows(conn: sqlite3.Connection, start: datetime, end: datetime) -> list[LedgerRow]:
-    """The ledger rows of the classification windows starting in the span, oldest first."""
+def ledger_rows(
+    conn: sqlite3.Connection, start: datetime, end: datetime, *, decided_after: int | None = None
+) -> list[LedgerRow]:
+    """The ledger rows of the classification windows starting in the span, oldest first, only
+    those a run after the given one decided when one is given."""
     rows = conn.execute(
         "SELECT window_start, outcome, project_id, work_type_id, confidence, summary, tags"
         " FROM classification_windows WHERE window_start >= ? AND window_start < ?"
-        " ORDER BY window_start",
-        (utc_iso(start), utc_iso(end)),
+        " AND (? IS NULL OR run_id > ?) ORDER BY window_start",
+        (utc_iso(start), utc_iso(end), decided_after, decided_after),
     )
     return [_ledger_row(*row) for row in rows]
 

@@ -11,6 +11,7 @@ from computer_history.store import (
     capped_runs_since,
     run_cost_since,
     sent_window_means,
+    sent_windows_since,
 )
 
 ESTIMATE_LOOKBACK = timedelta(days=7)
@@ -29,6 +30,16 @@ class Spend:
 
     today_usd: float
     month_usd: float
+
+
+@dataclass(frozen=True)
+class Reserve:
+    """What a re-label leaves of the cap for fresh windows: a day of their cost at last week's
+    pace, and a full call, which is what the next run's own cap check needs before its first
+    call."""
+
+    fresh_daily_usd: float
+    call_usd: float
 
 
 @dataclass(frozen=True)
@@ -56,6 +67,28 @@ def call_estimate(conn: sqlite3.Connection, windows: int, now: datetime) -> floa
     week, else over all runs, or a cautious guess before any was sent."""
     means = window_means(conn, now)
     return windows * (UNMEASURED_COST_PER_WINDOW_USD if means is None else means.cost)
+
+
+def fresh_reserve(conn: sqlite3.Connection, now: datetime) -> Reserve:
+    """The reserve from the windows of the last week sent to the model, per day since the
+    earliest of them (a day at least), at the mean cost per window."""
+    sent = sent_windows_since(conn, now - ESTIMATE_LOOKBACK)
+    days = 1.0 if sent.earliest is None else max(1.0, (now - sent.earliest) / timedelta(days=1))
+    return Reserve(
+        sent.count / days * call_estimate(conn, 1, now),
+        call_estimate(conn, MAX_BATCH_WINDOWS, now),
+    )
+
+
+def relabel_cap(cap: SpendCap, reserve: Reserve, at: datetime) -> SpendCap:
+    """The limits a re-label stops at: the day's less a day of fresh windows and a full call, the
+    month's less a day of fresh windows for each day left in it (the instant's included) and a
+    full call."""
+    days_left = (capped_until(CapLimit.MONTHLY, at).date() - at.astimezone().date()).days
+    return SpendCap(
+        cap.daily_usd - reserve.fresh_daily_usd - reserve.call_usd,
+        cap.monthly_usd - reserve.fresh_daily_usd * days_left - reserve.call_usd,
+    )
 
 
 def limit_reached(cap: SpendCap, spent: Spend, estimate: float) -> CapLimit | None:

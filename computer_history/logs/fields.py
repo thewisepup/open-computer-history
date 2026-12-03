@@ -27,7 +27,7 @@ class Fields(TypedDict, total=False):
     taken_again: int
     relabelled: int
     through_run: int | None
-    finished: bool
+    bootstrap_finished: bool
     proposed: int
     proposals_refused: int
     refused: str

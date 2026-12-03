@@ -13,14 +13,17 @@ the day's blocks read back.
       |          batch that would cross the spend cap the run makes no call, marking
       |          windows that need one capped, with one notification per capped day or
       |          month; capped windows are taken again once the cap no longer holds; then,
-      |          under what the cap leaves, the bootstrap re-label's windows a local day at
-      |          a time from the newest (started by the first run after it was queued),
-      |          keeping their old labels when capped or failed; log
+      |          the bootstrap re-label's windows a local day at a time from the newest
+      |          (started by the first run after it was queued), pausing before a call
+      |          would eat into the cap's reserve for fresh windows, each window keeping
+      |          its old label until a new one replaces it; log
       |          records name the run and the call, never their text; a failed call in the
       |          first minutes after a start or wake raises its own failure
       +-- spend.py    the spend cap: what runs started this local day and month spent, a
       |               call's estimate from the last week's cost per window, the limit a call
-      |               would cross, and whether a full call would cross one now
+      |               would cross, whether a full call would cross one now, and the lower
+      |               limits a re-label stops at, keeping a day of fresh windows and a
+      |               full call in reserve
       +-- startup.py  the startup gate: for half an hour at most after the newest start
       |               or wake, wait while records from before it or the wake's own are in
       |               the spool, and until ActivityWatch has answered since
@@ -73,8 +76,9 @@ streak.py    each run counted on its own failure streak (a file beside the datab
 frontier.py  for status: the last run, where settled time stops being classified, the
              windows still to do or why none are, the failed windows no run tries again, and
              the bootstrap re-label's days done
-bootstrap.py the bootstrap re-label work-types add queues: its estimate (windows, tokens and
-             cost from the last week's mean per window sent, days spending at the cap) and
+bootstrap.py the bootstrap re-label work-types add offers: queued once, at most $2 at once
+             and above that only when confirmed, after its estimate (windows, tokens and cost
+             from the last week's mean per window sent, days within what the cap leaves it);
              its progress in local days
 
 timeline.py  one local day's blocks and its unlabelled stretches from the ledger, each
@@ -116,8 +120,9 @@ from computer_history.classify.audit import (
 from computer_history.classify.bootstrap import (
     ASK_ABOVE_USD,
     BootstrapEstimate,
+    BootstrapOffer,
     BootstrapProgress,
-    bootstrap_estimate,
+    offer_bootstrap,
 )
 from computer_history.classify.client import (
     CALL_TIMEOUT_SECONDS,
@@ -182,6 +187,7 @@ __all__ = [
     "RUN_LOCK_NAME",
     "ApiKeyNotStored",
     "BootstrapEstimate",
+    "BootstrapOffer",
     "BootstrapProgress",
     "CapLimit",
     "Capped",
@@ -212,7 +218,6 @@ __all__ = [
     "WorkTypeNudge",
     "add_new_work_types",
     "api_key_set",
-    "bootstrap_estimate",
     "classify_counted",
     "classify_health_file",
     "classify_once",
@@ -222,6 +227,7 @@ __all__ = [
     "frontier_state",
     "holding_run_lock",
     "inspect_window",
+    "offer_bootstrap",
     "post_json",
     "prompt_messages",
     "prune_expired_calls",

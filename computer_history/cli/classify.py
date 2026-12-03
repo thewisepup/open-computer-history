@@ -205,6 +205,10 @@ def report_lines(report: RunReport | StartupGate | None) -> list[str]:
             f"  {relabelled} {formatting.plural('window', relabelled)} labelled again for the"
             " bootstrap re-label"
         )
+    if report.relabel_paused:
+        lines.append(
+            "  bootstrap re-label paused: the rest of the spend cap is kept for new windows"
+        )
     if report.without:
         lines.append(
             "  decided without "

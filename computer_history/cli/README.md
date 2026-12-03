@@ -1029,54 +1029,27 @@ one's rules); `--not` may name a type added in the same command.
 
 ### The bootstrap re-label
 
-Blocks labelled before any work type existed have none, so the first `add`
-also offers the [bootstrap re-label](../../GLOSSARY.md): every labelled
-window in history outside corrected blocks, labelled again. It prints the
-estimate from the average cost and tokens per window sent over the last 7
-days (no network call), and the days it takes spending at the spend cap's
-daily and monthly limits. At $2 or less it is queued at once; above that it
-asks y/N, and `--yes` queues it without asking (output from the tests, with
-the typed answer shown):
+The first `add` also offers the [bootstrap re-label](../../GLOSSARY.md)
+(DESIGN.md §3.3 has when it asks and how it runs) and prints its estimate;
+`--yes` queues it without asking. Output from the tests, fake model, the
+second with the typed answer shown:
 
 ```
+$ computer-history work-types add --type coding --definition "writing code" --yes
+Profile dev (branch 294-bootstrap-relabel at 1a2b3c4), database .../ComputerHistory-dev/history.db
+Added 1 work type: coding
+Bootstrap re-label of all history: 50 windows, 165,000 input and 15,000 output tokens, about $2.50, 2 days at the spend cap.
+Queued: it starts at the next classification run.
 $ computer-history work-types add --type coding --definition "writing code"
 Profile dev (branch 294-bootstrap-relabel at 1a2b3c4), database .../ComputerHistory-dev/history.db
 Added 1 work type: coding
 Bootstrap re-label of all history: 50 windows, 165,000 input and 15,000 output tokens, about $2.50, 2 days at the spend cap.
 Queue it? [y/N] n
-Not queued: the next work-types add offers it again.
+Not queued: the next work-types add offers it again (--yes queues it without asking).
 ```
 
-N, Ctrl-D or no terminal adds the types without queuing it, and the next
-`add` offers it again; once queued, later adds print only what they added.
-The next `classify --once` starts it, so it sees every type added until
-then, over the windows labelled until that run. It runs after the run's fresh
-and late-data windows, newest local day first, under what the spend cap
-leaves: at the cap it stops and keeps the old labels of the windows it didn't
-reach, and the next run resumes at the day it stopped in. A window whose
-re-label fails keeps its old label. `classify --once` counts the windows it
-labelled again, and `status` shows the days done until it is finished
-(real output, fake model at $0.60 a call):
-
-```
-$ computer-history classify --once
-Profile dev (branch 294-bootstrap-relabel at 1a2b3c4), database .../ComputerHistory-dev/history.db
-Classified 3 windows from 2026-11-04 04:00 to 2026-11-04 04:05 (run 2): 2 labelled, 1 unobserved
-  2 windows labelled again for the bootstrap re-label
-  2 model calls, 40000 input and 600 output tokens, $1.2000
-  2 blocks rebuilt
-  capped: the daily spend cap is reached until 2026-11-19 00:00
-$ computer-history status
-...
-Classification:
-  last run      2026-11-18 04:00 (0s ago): capped (daily), 3 windows, $1.2000
-  classified    up to 2026-11-04 04:05, nothing left to do
-  bootstrap     20 of 21 days done
-  work types    1 active (`computer-history work-types list`)
-```
-
-Before its first run, `status` says `bootstrap     re-label queued, starts
-at the next run`.
+While it runs, `classify --once` counts the windows it labelled again and
+`status` shows `bootstrap     20 of 21 days done`.
 
 ## logs — what the commands did
 

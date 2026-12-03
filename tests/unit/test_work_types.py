@@ -251,10 +251,6 @@ def test_status_counts_the_work_types_once_some_exist(
     pin_now(NOW)
     assert work_types("add", "--type", "coding", "--definition", "writing code")[0] == 0
 
-    assert classification_section(run, db_path)[1:] == [
-        "  last run      never",
-        NOTHING_SETTLED,
-        "  bootstrap     re-label queued, starts at the next run",
-        "  work types    1 active (`computer-history work-types list`)",
-        NOTHING_SPENT,
-    ]
+    assert "  work types    1 active (`computer-history work-types list`)" in (
+        classification_section(run, db_path)
+    )

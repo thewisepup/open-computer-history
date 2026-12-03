@@ -16,8 +16,8 @@ from computer_history.store.timefmt import to_utc, utc_iso
 
 @dataclass(frozen=True)
 class BootstrapRelabel:
-    """The bootstrap re-label as stored: the span and the last run it re-labels once started, and
-    where the windows from there to the span's end are done."""
+    """The stored bootstrap re-label. Once started it covers range_start to range_end, re-labels
+    the windows decided by through_run or an earlier run, and is done from done_from on."""
 
     queued_at: datetime
     started_at: datetime | None = None
@@ -34,20 +34,25 @@ class RelabelWindow:
     missing_streams: tuple[str, ...]
 
 
-_BEFORE_ANY, _AFTER_ANY = "", "~"
+@dataclass(frozen=True)
+class RelabelExtent:
+    """How many windows a re-label takes, and the oldest one's start."""
+
+    windows: int
+    oldest: datetime | None
+
+
 _COLUMNS = "queued_at, started_at, through_run, range_start, range_end, done_from, finished_at"
 
-_RELABEL_WINDOWS = f"""
-SELECT w.window_start, w.missing_sources FROM classification_windows AS w
+_RELABEL_FROM = f"""
+FROM classification_windows AS w
 WHERE w.outcome = '{WindowOutcome.LABELLED.value}'
 AND (:through_run IS NULL OR w.run_id <= :through_run)
-AND w.window_start >= :start AND w.window_start < :end
 AND NOT EXISTS (
   SELECT 1 FROM blocks AS b
   WHERE b.status = '{BlockStatus.CORRECTED.value}' AND b.started_at <= w.window_start
     AND b.ended_at >= strftime('%Y-%m-%dT%H:%M:%S', w.window_start,
       '+{int(CLASSIFICATION_WINDOW.total_seconds())} seconds') || '.000000Z')
-ORDER BY w.window_start
 """
 
 
@@ -82,12 +87,18 @@ def start_bootstrap(conn: sqlite3.Connection, *, now: datetime) -> BootstrapRela
     stamp = utc_iso(now)
     with transaction(conn):
         [through_run] = conn.execute("SELECT MAX(id) FROM classification_runs").fetchone()
-        windows = [] if through_run is None else relabel_windows(conn, through_run=through_run)
-        first = utc_iso(windows[0].start) if windows else None
+        oldest = None if through_run is None else relabel_extent(conn, through_run).oldest
         conn.execute(
             "UPDATE bootstrap_relabel SET started_at = ?, through_run = ?, range_start = ?,"
             " range_end = ?, done_from = ?, finished_at = ?",
-            (stamp, through_run, first, stamp, stamp, None if windows else stamp),
+            (
+                stamp,
+                through_run,
+                None if oldest is None else utc_iso(oldest),
+                stamp,
+                stamp,
+                stamp if oldest is None else None,
+            ),
         )
     started = bootstrap_relabel(conn)
     if started is None:
@@ -105,22 +116,24 @@ def bootstrap_done_from(conn: sqlite3.Connection, done_from: datetime, *, now: d
     )
 
 
+def relabel_extent(conn: sqlite3.Connection, through_run: int | None = None) -> RelabelExtent:
+    """How many labelled windows a re-label takes, those decided by the run or an earlier one (all
+    of them for None), leaving out any a corrected block wholly holds."""
+    count, oldest = conn.execute(
+        f"SELECT COUNT(*), MIN(w.window_start) {_RELABEL_FROM}", {"through_run": through_run}
+    ).fetchone()
+    return RelabelExtent(count, _instant(oldest))
+
+
 def relabel_windows(
-    conn: sqlite3.Connection,
-    *,
-    through_run: int | None = None,
-    start: datetime | None = None,
-    end: datetime | None = None,
+    conn: sqlite3.Connection, through_run: int, start: datetime, end: datetime
 ) -> list[RelabelWindow]:
-    """The labelled windows a re-label takes, oldest first: those in the span decided by the run
+    """The labelled windows in the span a re-label takes, oldest first: those decided by the run
     or an earlier one, leaving out any a corrected block wholly holds."""
     rows = conn.execute(
-        _RELABEL_WINDOWS,
-        {
-            "through_run": through_run,
-            "start": _BEFORE_ANY if start is None else utc_iso(start),
-            "end": _AFTER_ANY if end is None else utc_iso(end),
-        },
+        f"SELECT w.window_start, w.missing_sources {_RELABEL_FROM}"
+        " AND w.window_start >= :start AND w.window_start < :end ORDER BY w.window_start",
+        {"through_run": through_run, "start": utc_iso(start), "end": utc_iso(end)},
     )
     return [
         RelabelWindow(to_utc(window_start), tuple(json.loads(missing)) if missing else ())

@@ -42,6 +42,7 @@ from computer_history.store.bootstrap import (
     bootstrap_done_from,
     bootstrap_relabel,
     queue_bootstrap,
+    relabel_extent,
     relabel_windows,
     start_bootstrap,
 )
@@ -94,6 +95,7 @@ from computer_history.store.ledger import (
     run_cost_since,
     run_record,
     sent_window_means,
+    sent_windows_since,
     start_run,
     window_record,
 )
@@ -284,6 +286,7 @@ __all__ = [
     "record_windows",
     "refuse_live",
     "refuse_live_in_dev",
+    "relabel_extent",
     "relabel_windows",
     "reopen_capped_windows",
     "replace_atomically",
@@ -297,6 +300,7 @@ __all__ = [
     "schema_version",
     "screenshot_totals",
     "sent_window_means",
+    "sent_windows_since",
     "sidecars",
     "signals_between",
     "snapshot_database",

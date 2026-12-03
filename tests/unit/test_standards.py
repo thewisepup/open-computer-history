@@ -1089,8 +1089,10 @@ CATCHES_A_LIBRARY_ERROR = {
     " is an empty answer, refused as no key given",
     "computer_history/cli/classifier.py::cmd_set_key::KeyboardInterrupt": "Ctrl-C at the hidden"
     " key prompt stores nothing and fails without a traceback",
-    "computer_history/cli/work_types.py::_confirmed::EOFError": "Ctrl-D, or no terminal, at the"
-    " bootstrap re-label's y/N prompt is a no",
+    "computer_history/cli/work_types.py::_confirmed::EOFError": "Ctrl-D at the bootstrap"
+    " re-label's y/N prompt is a no",
+    "computer_history/cli/work_types.py::_confirmed::KeyboardInterrupt": "Ctrl-C at the bootstrap"
+    " re-label's y/N prompt is a no; the work types are already stored",
     "computer_history/cli/ingest.py::cmd_ingest::KeyboardInterrupt": "Ctrl-C is how ingest"
     " --watch stops, and it exits 0",
     "computer_history/cli/logs.py::cmd_logs::BrokenPipeError": "whatever reads stdout (head, a"

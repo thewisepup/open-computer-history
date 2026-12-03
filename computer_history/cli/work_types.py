@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import logging
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -8,21 +10,21 @@ from computer_history.classify import (
     ASK_ABOVE_USD,
     MAX_PROMPT_LINE_LENGTH,
     BootstrapEstimate,
+    BootstrapOffer,
     add_new_work_types,
-    bootstrap_estimate,
+    offer_bootstrap,
     read_settings,
 )
 from computer_history.cli import formatting
 from computer_history.cli.db import store_unavailable
+from computer_history.logs import fields
 from computer_history.sources.capture_spool import agent_config_path
 from computer_history.store import (
     ActiveWorkType,
     NewWorkType,
     Purpose,
     active_work_types,
-    bootstrap_relabel,
     open_store,
-    queue_bootstrap,
 )
 
 ADD_HELP = (
@@ -33,6 +35,15 @@ ADD_HELP = (
 )
 TYPES_DEST = "types"
 LIST_HELP = "List the active work types with their definition, includes and not."
+OFFER_LINES = {
+    BootstrapOffer.ALREADY_QUEUED: (),
+    BootstrapOffer.QUEUED: ("Queued: it starts at the next classification run.",),
+    BootstrapOffer.DECLINED: (
+        "Not queued: the next work-types add offers it again (--yes queues it without asking).",
+    ),
+}
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -147,21 +158,24 @@ def cmd_add(args: argparse.Namespace) -> int:
     conn = store.conn
     if conn is None:
         return store_unavailable(store)
+    settings = read_settings(agent_config_path(args.database))
+    for problem in settings.problems:
+        log.warning("classifier config problem", extra=fields(error=problem))
     now = formatting.utc_now()
     with store:
         added = add_new_work_types(conn, requested, now=now)
         names = ", ".join(formatting.printable(w.name) for w in added)
         print(f"Added {len(added)} work {formatting.plural('type', len(added))}: {names}")
-        if bootstrap_relabel(conn) is not None:
-            return 0
-        cap = read_settings(agent_config_path(args.database)).cap
-        estimate = bootstrap_estimate(conn, cap, now)
-        print(estimate_line(estimate))
-        if estimate.cost_usd > ASK_ABOVE_USD and not args.yes and not _confirmed():
-            print("Not queued: the next work-types add offers it again.")
-            return 0
-        queue_bootstrap(conn, now=now)
-    print("Queued: it starts at the next classification run.")
+        offer = offer_bootstrap(
+            conn,
+            settings.cap,
+            now,
+            announce=lambda estimate: print(estimate_line(estimate)),
+            confirm=_confirmed,
+            yes=args.yes,
+        )
+    for line in OFFER_LINES[offer]:
+        print(line)
     return 0
 
 
@@ -173,17 +187,23 @@ def estimate_line(estimate: BootstrapEstimate) -> str:
         else f" {estimate.input_tokens:,} input and {estimate.output_tokens:,} output tokens,"
     )
     days = estimate.days_at_cap
+    taking = (
+        "never at the current spend cap"
+        if days is None
+        else f"{days} {formatting.plural('day', days)} at the spend cap"
+    )
     return (
         f"Bootstrap re-label of all history: {windows:,} {formatting.plural('window', windows)},"
-        f"{tokens} about ${estimate.cost_usd:.2f}, {days} {formatting.plural('day', days)}"
-        " at the spend cap."
+        f"{tokens} about ${estimate.cost_usd:.2f}, {taking}."
     )
 
 
 def _confirmed() -> bool:
+    if not sys.stdin.isatty():
+        return False
     try:
         answer = input("Queue it? [y/N] ")
-    except EOFError:
+    except (EOFError, KeyboardInterrupt):
         print()
         return False
     return answer.strip().lower() in ("y", "yes")

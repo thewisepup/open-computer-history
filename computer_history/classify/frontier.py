@@ -38,7 +38,7 @@ class FrontierState:
     backlog: int | None
     unsettled: Unsettled | None
     failed: FailedWindows | None
-    bootstrap: BootstrapProgress | None = None
+    bootstrap: BootstrapProgress | None
 
 
 def frontier_state(

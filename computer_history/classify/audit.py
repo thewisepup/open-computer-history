@@ -7,13 +7,13 @@ from datetime import datetime, timedelta
 from typing import cast
 
 from computer_history.classify.client import Message, ModelRequest, Role, wire_messages
-from computer_history.classify.windows import grid_floor
 from computer_history.store import (
     CallCounts,
     RunRecord,
     StoredCall,
     WindowOutcome,
     WindowRecord,
+    grid_floor,
     prune_calls,
     recent_runs,
     run_call_counts,

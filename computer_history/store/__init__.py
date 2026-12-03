@@ -14,12 +14,13 @@ ledger               -> the classified frontier (one row per decided classificat
                         its window label and missing streams, late_windows: those late data
                         has reached) and classification_runs, written and read back, with
                         what runs spent; labelled_time_since, the labelled time since a
-                        moment
+                        moment; grid_floor, the window an instant falls in
 calls                -> the call audit: each model call's prompt, reply, errors and cost,
                         pruned by age
 blocks               -> record_windows: ledger rows (replacing those taken again for late data)
-                        + blocks rebuilt from window labels, one transaction; blocks_between
-                        for the timeline
+                        + blocks rebuilt from window labels around locked time, one transaction;
+                        record_correction: a corrected block + the blocks it lands on rebuilt,
+                        one transaction; blocks_between for the timeline
 backup, contents -> copies and digests
 paths, spool_hold    -> database location, live-folder refusal, atomic swaps, the spool hold file
 """
@@ -32,7 +33,7 @@ from computer_history.store.backup import (
     restore_database,
     snapshot_database,
 )
-from computer_history.store.blocks import blocks_between, record_windows
+from computer_history.store.blocks import blocks_between, record_correction, record_windows
 from computer_history.store.calls import (
     CallCounts,
     ClassificationCall,
@@ -69,6 +70,7 @@ from computer_history.store.ledger import (
     cost_per_sent_window,
     decided_window_starts,
     finish_run,
+    grid_floor,
     labelled_time_since,
     late_windows,
     ledger_rows,
@@ -235,6 +237,7 @@ __all__ = [
     "first_observation_at",
     "first_screenshot_at",
     "get_progress",
+    "grid_floor",
     "insert_call",
     "insert_observations",
     "insert_work_types",
@@ -254,6 +257,7 @@ __all__ = [
     "prune_calls",
     "rebuild_signals",
     "recent_runs",
+    "record_correction",
     "record_run_totals",
     "record_windows",
     "refuse_live",

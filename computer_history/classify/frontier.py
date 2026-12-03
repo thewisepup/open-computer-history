@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 
+from computer_history.classify.bootstrap import BootstrapProgress, bootstrap_progress
+from computer_history.classify.spend import SpendCap
 from computer_history.classify.startup import startup_gate
 from computer_history.classify.windows import (
     SETTLED_STREAMS,
@@ -38,10 +40,15 @@ class FrontierState:
     backlog: int | None
     unsettled: Unsettled | None
     failed: FailedWindows | None
+    bootstrap: BootstrapProgress | None
 
 
 def frontier_state(
-    conn: sqlite3.Connection, now: datetime, health: SourceHealth, horizon: timedelta
+    conn: sqlite3.Connection,
+    now: datetime,
+    health: SourceHealth,
+    horizon: timedelta,
+    cap: SpendCap,
 ) -> FrontierState:
     """Read where classification stands, writing nothing."""
     newest = recent_runs(conn, 1, RunKind.CLASSIFY)
@@ -56,7 +63,12 @@ def frontier_state(
         frontier = pending[0] if pending else span.end
         until = frontier if frontier > span.start else None
     return FrontierState(
-        newest[0] if newest else None, until, backlog, unsettled, failed_windows(conn)
+        newest[0] if newest else None,
+        until,
+        backlog,
+        unsettled,
+        failed_windows(conn),
+        bootstrap_progress(conn, cap, now),
     )
 
 

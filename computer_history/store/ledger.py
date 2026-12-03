@@ -188,16 +188,48 @@ def run_cost_since(conn: sqlite3.Connection, since: datetime) -> float:
     ).fetchone()[0]
 
 
-def cost_per_sent_window(conn: sqlite3.Connection, since: datetime | None) -> float | None:
-    """The mean cost of a window sent to the model by runs started at or after the instant, or
-    by every run, or None when they sent none."""
-    cost, sent = conn.execute(
-        "SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(labelled_windows + failed_windows), 0)"
+@dataclass(frozen=True)
+class SentWindowMeans:
+    """The mean cost and tokens of one window sent to the model."""
+
+    cost: float
+    input_tokens: float
+    output_tokens: float
+
+
+def sent_window_means(conn: sqlite3.Connection, since: datetime | None) -> SentWindowMeans | None:
+    """The mean cost and tokens of a window sent to the model by runs started at or after the
+    instant, or by every run, or None when they sent none."""
+    cost, input_tokens, output_tokens, sent = conn.execute(
+        "SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(input_tokens), 0),"
+        " COALESCE(SUM(output_tokens), 0), COALESCE(SUM(labelled_windows + failed_windows), 0)"
         f" FROM classification_runs WHERE {_RUNS_OF_KIND[RunKind.CLASSIFY]}"
         " AND (? IS NULL OR started_at >= ?)",
         (None, None) if since is None else (utc_iso(since),) * 2,
     ).fetchone()
-    return cost / sent if sent else None
+    if not sent:
+        return None
+    return SentWindowMeans(cost / sent, input_tokens / sent, output_tokens / sent)
+
+
+@dataclass(frozen=True)
+class SentWindows:
+    """How many windows starting at or after an instant were sent to the model, and the earliest
+    one's start."""
+
+    count: int
+    earliest: datetime | None
+
+
+def sent_windows_since(conn: sqlite3.Connection, since: datetime) -> SentWindows:
+    """The windows starting at or after the instant that were sent to the model: labelled or
+    failed."""
+    count, earliest = conn.execute(
+        "SELECT COUNT(*), MIN(window_start) FROM classification_windows"
+        " WHERE window_start >= ? AND outcome IN (?, ?)",
+        (utc_iso(since), WindowOutcome.LABELLED.value, WindowOutcome.FAILED.value),
+    ).fetchone()
+    return SentWindows(count, None if earliest is None else to_utc(earliest))
 
 
 def cost_per_token(conn: sqlite3.Connection, since: datetime | None) -> float | None:
@@ -383,13 +415,16 @@ class LedgerRow:
     label: WindowLabel | None
 
 
-def ledger_rows(conn: sqlite3.Connection, start: datetime, end: datetime) -> list[LedgerRow]:
-    """The ledger rows of the classification windows starting in the span, oldest first."""
+def ledger_rows(
+    conn: sqlite3.Connection, start: datetime, end: datetime, *, decided_after: int | None = None
+) -> list[LedgerRow]:
+    """The ledger rows of the classification windows starting in the span, oldest first, only
+    those a run after the given one decided when one is given."""
     rows = conn.execute(
         "SELECT window_start, outcome, project_id, work_type_id, confidence, summary, tags"
         " FROM classification_windows WHERE window_start >= ? AND window_start < ?"
-        " ORDER BY window_start",
-        (utc_iso(start), utc_iso(end)),
+        " AND (? IS NULL OR run_id > ?) ORDER BY window_start",
+        (utc_iso(start), utc_iso(end), decided_after, decided_after),
     )
     return [_ledger_row(*row) for row in rows]
 

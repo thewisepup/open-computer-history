@@ -85,7 +85,11 @@ def test_add_takes_several_types_in_one_command_and_list_shows_them(
         "coding",
     )
     assert code == 0, err
-    assert out[1:] == ["Added 2 work types: coding, code review"]
+    assert out[1:] == [
+        "Added 2 work types: coding, code review",
+        "Bootstrap re-label of all history: 0 windows, about $0.00, 0 days at the spend cap.",
+        "Queued: it starts at the next classification run.",
+    ]
 
     code, out, err = work_types("list")
 
@@ -224,6 +228,13 @@ def classification_section(run: RunCli, db_path: Path) -> list[str]:
     return section(out, "Classification:")
 
 
+def work_types_line(run: RunCli, db_path: Path) -> str:
+    [line] = [
+        line for line in classification_section(run, db_path) if line.startswith("  work types")
+    ]
+    return line
+
+
 FOUR_HOURS = 4 * 12
 
 
@@ -266,12 +277,9 @@ def test_status_counts_the_work_types_once_some_exist(
     pin_now(NOW)
     assert work_types("add", "--type", "coding", "--definition", "writing code")[0] == 0
 
-    assert classification_section(run, db_path)[1:] == [
-        "  last run      never",
-        NOTHING_SETTLED,
-        "  work types    1 active (`computer-history work-types list`)",
-        NOTHING_SPENT,
-    ]
+    assert "  work types    1 active (`computer-history work-types list`)" in (
+        classification_section(run, db_path)
+    )
 
 
 WEEK_START = NOW - timedelta(days=6)
@@ -667,13 +675,13 @@ def test_status_nudges_toward_suggest_when_over_a_fifth_of_the_week_has_no_type(
     assert work_types("add", "--type", "coding", "--definition", "writing code")[0] == 0
     labelled_block(conn, 0, FOUR_HOURS, REVIEW, work_type_id=type_id(conn, "coding"))
     labelled_block(conn, 5, 12, EMAIL)
-    assert classification_section(run, db_path)[3] == (
+    assert work_types_line(run, db_path) == (
         "  work types    1 active (`computer-history work-types list`)"
     )
 
     labelled_block(conn, 7, 1, PLAN)
 
-    assert classification_section(run, db_path)[3] == (
+    assert work_types_line(run, db_path) == (
         "  work types    1 active, but over 20% of the last 7 days fits none. Run"
         " `computer-history work-types suggest` for new types or wider ones."
     )

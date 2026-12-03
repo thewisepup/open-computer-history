@@ -743,26 +743,19 @@ Profile dev (branch 282-classify-tracer at 1a2b3c4)
 Nothing to classify: every settled window from 2026-11-17 10:00 to 2026-11-17 10:25 is decided.
 ```
 
-The model picks a listed project, says `none`, or proposes a new one with a
-name and a one-line description. A proposal whose name shares a project's
-match key (lowercase, runs of space, `-` and `_` as one space) labels that
-project instead: a merged one's survivor, or an archived one, which stays
-archived. Otherwise it becomes a `proposed` project, never confirmed by the
-classifier, and the next batch lists it with its description inside the
-data fence, marked model-written and unconfirmed. A name outside the rules (1 to 48 letters,
-digits, spaces and `-.&+'`), a fourth new project in one run, or any window
-below confidence 0.5 gets no project (Unassigned) and keeps its work type;
-the log names refused proposals by window, never by their text. A `new` with
-no name at all is a bad label, and its window is failed. Real output
-(fake model) of a run whose fourth new name was refused:
+The model may propose a project (GLOSSARY: Proposal). The run prints how
+many it stored as `proposed` and how many it refused, whose windows stay
+Unassigned; the log names refused proposals by window, never by their text.
+A `new` with no name at all is a bad label, and its window is failed.
+Real output (fake model) of a run whose fourth new name was refused:
 
 ```
 $ computer-history classify --once
-Profile dev (branch 284-project-proposals at 1a2b3c4)
+Profile dev (branch proposal-followups at 1a2b3c4)
 Classified 13 windows from 2026-11-17 10:00 to 2026-11-17 11:05 (run 1): 7 labelled, 6 unobserved
   2 model calls, 40000 input and 600 output tokens, $0.0008
   7 blocks rebuilt
-  3 projects proposed, 1 proposal refused (their windows left Unassigned)
+  3 projects proposed, 1 proposal refused, left Unassigned
 ```
 
 A window the model doesn't label is recorded `failed` and retried by later runs, as

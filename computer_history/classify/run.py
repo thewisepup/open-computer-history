@@ -19,7 +19,7 @@ from computer_history.classify.client import (
 )
 from computer_history.classify.digest import DIGEST_VERSION, window_key
 from computer_history.classify.labels import InvalidReply, ParsedLabel, Rejection, parse_labels
-from computer_history.classify.prompt import build_request
+from computer_history.classify.prompt import build_request, project_choices
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN, Attribution, attribute
 from computer_history.classify.windows import (
     WindowActivity,
@@ -213,14 +213,15 @@ class _Asker:
             raise RuntimeError("a model call outside a run")
         self._conn, self._client, self._report, self._now = conn, client, report, now
         self._run_id = report.run_id
-        self._projects, self._work_types = listed_projects(conn), active_work_types(conn)
+        self._choices = project_choices(listed_projects(conn))
+        self._work_types = active_work_types(conn)
         self._answered = False
 
     def ask(
         self, windows: Sequence[WindowActivity], *, retry_left: bool
     ) -> list[DecidedWindow] | _Miss:
         """The windows decided from one call, or why it decided none."""
-        request = build_request(windows, self._projects, self._work_types)
+        request = build_request(windows, self._choices, self._work_types)
         audit = _CallAudit(self._conn, self._run_id, windows, stored_prompt(request), self._now)
         self._report.calls += 1
         try:
@@ -243,7 +244,7 @@ class _Asker:
             raise
         self._answered = True
         self._report.add_usage(reply.usage)
-        projects = {p.name: p.id for p in self._projects}
+        projects = {choice: p.id for choice, p in self._choices.items()}
         work_types = {w.name: w.id for w in self._work_types}
         keys = [window_key(activity.start) for activity in windows]
         try:

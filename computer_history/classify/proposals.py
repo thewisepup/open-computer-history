@@ -42,9 +42,7 @@ def attribute(
     may_propose: bool,
     now: datetime,
 ) -> Attribution:
-    """The window's project: none below the confidence floor, a listed one by name, or the one
-    a proposed name resolves to, made as a proposed project when no project has its match key
-    and the run may still propose."""
+    """The project the window's label gets, proposing a new one when its name matches none."""
     if label.confidence < MIN_CONFIDENCE:
         return Attribution(None)
     if label.proposal is None:
@@ -57,16 +55,12 @@ def attribute(
         return Attribution(found)
     if not may_propose:
         return Attribution(None, refused=ProposalRefused.RUN_CAP)
-    return Attribution(
-        add_proposed_project(conn, name, label.proposal.description, created_at=now),
-        proposed=True,
-    )
+    added = add_proposed_project(conn, name, label.proposal.description, created_at=now)
+    return Attribution(added.id, proposed=added.created)
 
 
 def project_name(raw: str) -> str | None:
-    """The proposed name as stored: NFKC-normalised, format characters stripped, runs of spaces
-    collapsed; None unless it is 1 to 48 letters, digits, spaces and -.&+' with at least one
-    letter or digit, and not a word the reply's project field reserves."""
+    """The proposed name cleaned for storing, or None when it breaks the name rules."""
     normalised = unicodedata.normalize("NFKC", raw)
     stripped = "".join(c for c in normalised if unicodedata.category(c) != "Cf")
     name = _SPACES.sub(" ", stripped).strip(" ")

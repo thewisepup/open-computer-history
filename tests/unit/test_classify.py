@@ -205,7 +205,9 @@ def test_with_work_types_the_model_picks_an_active_one_or_none_and_anything_else
     assert code == 0, err
     [request] = model.requests
     assert label_properties(request)["work_type"]["enum"] == ["code review", "coding", "none"]
-    assert request.messages[0].content.splitlines()[-2:] == [
+    system = request.messages[0].content.splitlines()
+    types_at = system.index("Work types:") + 1
+    assert system[types_at : types_at + 2] == [
         "- code review: reading a change (not: coding)",
         "- coding: writing code (includes: debugging)",
     ]

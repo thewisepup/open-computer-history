@@ -270,6 +270,10 @@ _Avoid_: Prediction, result, classification
 How far classification has got, kept as a ledger with one row per classification window: its outcome (labelled, AFK, empty, unobserved, failed or capped), the sources missing when it was decided, and its window label. A window with no row is still to do, and so is a failed one until its third attempt; redoing time means deleting its rows.
 _Avoid_: Watermark, cursor, progress (that word is ingest's)
 
+**Call audit**:
+One row per model call, kept for 30 days: the exact prompt, the raw reply, the validation errors, tokens, cost and latency. `classify inspect` reads it back for a classification window; the log names a call only by its id.
+_Avoid_: Call log, transcript, trace
+
 **Startup gate**:
 The wait after a start or wake before any model call: until ActivityWatch has answered once and the spool backlog is drained, or 30 awake minutes have passed without ActivityWatch, after which windows are classified and marked as missing it.
 _Avoid_: Warm-up, cooldown, grace period

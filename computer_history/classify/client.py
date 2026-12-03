@@ -4,7 +4,7 @@ import http.client
 import json
 import time
 import urllib.parse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol, cast
@@ -187,10 +187,15 @@ class OpenRouterClient:
         return text.replace(self._api_key, "[key]") if self._api_key else text
 
 
+def wire_messages(messages: Sequence[Message]) -> list[dict[str, str]]:
+    """The messages as the request body carries them."""
+    return [{"role": m.role.value, "content": m.content} for m in messages]
+
+
 def _body(request: ModelRequest) -> dict[str, object]:
     return {
         "model": MODEL,
-        "messages": [{"role": m.role.value, "content": m.content} for m in request.messages],
+        "messages": wire_messages(request.messages),
         "response_format": {
             "type": "json_schema",
             "json_schema": {"name": request.schema_name, "strict": True, "schema": request.schema},

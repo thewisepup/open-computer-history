@@ -763,6 +763,77 @@ Profile dev (branch 282-classify-tracer at 1a2b3c4)
 classify failed: no API key, run `classifier set-key`
 ```
 
+Each model call keeps a row with its exact prompt, raw reply, errors, tokens,
+cost and latency for 30 days; every run prunes older ones. The log carries
+only counts, ids, timings and error types, never captured or reply text, and
+each call's records name the run and the call (`classification_run=2
+call=2`), the ids `classify inspect` and `classify runs` show.
+
+## classify inspect — why a window got its outcome
+
+```bash
+computer-history classify inspect --window 2026-11-17T10:07                 # local time
+computer-history classify inspect --window 2026-11-17T18:05:00Z --show-prompt
+```
+
+It shows the window holding that time: its ledger row, the run that decided
+it, and every kept call that asked about it, with the reply and errors. The
+prompt holds captured titles and text, so it is printed only with
+`--show-prompt`. Real output:
+
+```
+$ computer-history classify inspect --window 2026-11-17T10:07
+Profile dev (branch 286-classify-inspect-runs at 1a2b3c4)
+Window 2026-11-17 10:05-10:10 (local time), 2026-11-17T18:05:00Z
+Ledger: labelled by run 1, attempt 1
+  Computer History, confidence 0.90
+  summary: Wrote the call audit
+  tags: sqlite
+Run 1: completed, started 2026-11-17 11:00, openai/gpt-oss-120b, digest v1
+  5 windows from 2026-11-17 10:00 to 2026-11-17 10:25: 3 labelled, 2 afk
+  20000 input and 300 output tokens, $0.0004
+Call 1 (run 1) at 2026-11-17 11:00: 3 windows, 0.0s, 20000 input and 300 output tokens, $0.0004
+  prompt: 2 messages, 853 characters (--show-prompt prints it)
+  reply:
+    {"labels": [{"window": "2026-11-17T18:00:00Z", "project": "Computer History", ...}]}
+  errors: none
+```
+
+With `--show-prompt` each message follows `prompt:` under its role:
+
+```
+  prompt:
+    [system]
+    You label how a person spent five-minute classification windows of computer activity.
+    ...
+    [user]
+    [2026-11-17T18:00:00Z] attended 5m · AFK 0s · unobserved 0s
+    Cursor (5m): store/calls.py (5m)
+```
+
+A window with no ledger row says `Ledger: no row, so the window is still to
+do`; a call that brought nothing back shows `reply: none, the call brought
+nothing back` and its error, such as `ModelTimeout: OpenRouter did not answer
+within 120s`.
+
+## classify runs — recent classification runs
+
+```bash
+computer-history classify runs              # the 20 most recent
+computer-history classify runs --limit 5
+```
+
+```
+$ computer-history classify runs
+Profile dev (branch 286-classify-inspect-runs at 1a2b3c4)
+Recent classification runs, newest first:
+  run 2  2026-11-17 12:00  failed (ModelTimeout)  7 windows (7 unobserved)  1 call, 1 failed  $0.0000
+  run 1  2026-11-17 11:00  completed  5 windows (3 labelled, 2 afk)  1 call, 0 failed  $0.0004
+```
+
+A failed call is one whose reply was rejected or that brought nothing back.
+A run older than 30 days shows `calls pruned` once its calls are gone.
+
 ## timeline — where a day went
 
 ```bash

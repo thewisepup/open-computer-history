@@ -15,6 +15,7 @@ from computer_history.classify.client import (
     ModelCallFailed,
     ModelClient,
     ModelTimeout,
+    ModelUnreachable,
     Usage,
 )
 from computer_history.classify.digest import DIGEST_VERSION, window_key
@@ -45,7 +46,6 @@ from computer_history.classify.startup import (
     StartupGate,
     startup_gate,
 )
-from computer_history.classify.text_budget import DEFAULT_TEXT_BUDGET
 from computer_history.classify.windows import (
     SettledSpan,
     SourceHealth,
@@ -89,6 +89,7 @@ from computer_history.store import (
 )
 
 BATCH_ATTEMPTS = 2
+FAILURES_AFTER_START = (ModelTimeout, ModelUnreachable)
 MAX_BATCH_GAP = timedelta(minutes=30)
 
 log = logging.getLogger(__name__)
@@ -104,8 +105,9 @@ class ClassifyFailed(CommandFailed):
 
 
 class FailedAfterStart(ClassifyFailed):
-    """A model call brought back no reply in the first minutes after a start or wake, which ends
-    the run without counting toward the failure streak."""
+    """A model call timed out or could not reach OpenRouter in the first minutes after a start or
+    wake, while the network may not be back, which ends the run without counting toward the
+    failure streak."""
 
 
 @dataclass
@@ -158,7 +160,7 @@ def classify_once(
     health: SourceHealth,
     horizon: timedelta,
     cap: SpendCap,
-    text_budget: int = DEFAULT_TEXT_BUDGET,
+    text_budget: int,
 ) -> RunReport | StartupGate | None:
     """Label the settled windows still to do (capped ones again unless the cap still holds), then
     those late data has reached, then the bootstrap re-label's under what the cap leaves, and
@@ -204,6 +206,7 @@ def classify_once(
     )
     began = time.monotonic()
     status, error, notify = RunStatus.FAILED, None, False
+    failure: ModelCallFailed | None = None
     with unit(log, "classification run finished", failed=(ClassifyFailed,)) as summary:
         try:
             for work in (fresh, late):
@@ -217,7 +220,7 @@ def classify_once(
                 status, error = RunStatus.CAPPED, report.capped.limit.value
         except ModelCallFailed as exc:
             report.add_usage(exc.usage)
-            error = type(exc).__name__
+            failure, error = exc, type(exc).__name__
         except BaseException as exc:
             error = type(exc).__name__
             raise
@@ -236,7 +239,7 @@ def classify_once(
                 f"a model call failed ({error}); {report.windows.total()} of"
                 f" {len(fresh) + len(late)} windows decided, the rest left for the next run"
             )
-            if gate.just_started(now):
+            if gate.just_started(now) and isinstance(failure, FAILURES_AFTER_START):
                 minutes = STARTUP_GRACE.seconds // 60
                 raise FailedAfterStart(
                     f"{message} (in the first {minutes} minutes after a start or wake)"

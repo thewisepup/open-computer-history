@@ -54,9 +54,10 @@ the day's blocks read back.
       +-- client.py   ModelClient (the Protocol): a request (messages, a strict JSON
       |               schema, an output-token cap) -> the reply's text with the tokens
       |               and cost OpenRouter reported (also carried by a failed call that
-      |               reported them), ModelTimeout and ModelRateLimited among its
-      |               failures; OpenRouterClient sends it over HTTPS with the model, the
-      |               routing every call carries and a 120 s deadline on the whole call
+      |               reported them), ModelTimeout, ModelUnreachable and
+      |               ModelRateLimited among its failures; OpenRouterClient sends it
+      |               over HTTPS with the model, the routing every call carries and a
+      |               120 s deadline on the whole call
       +-- api_key.py  the profile's Keychain entry (dev and stable apart) for the
                       OpenRouter API key, read, stored and checked for (without
                       reading it) through the host adapter; with no key,
@@ -66,7 +67,9 @@ run_lock.py  one run at a time: a lock file beside the database, which a second 
              up to a minute for and then gives up, and which the OS lets go when a run dies
 streak.py    each run counted on its own failure streak (a file beside the database):
              failed when no model call brought back a reply, ok once one did, neither
-             when it made no call; the streak notifies after 3 failed runs in a row
+             when it made no call or, unless a call answered, when it timed out or could
+             not reach OpenRouter in the first minutes after a start or wake; the streak
+             notifies after 3 failed runs in a row
 frontier.py  for status: the last run, where settled time stops being classified, the
              windows still to do or why none are, the failed windows no run tries again, and
              the bootstrap re-label's days done
@@ -76,8 +79,8 @@ bootstrap.py the bootstrap re-label work-types add queues: its estimate (windows
 
 timeline.py  one local day's blocks and its unlabelled stretches from the ledger, each
              counted only for its part inside the day
-settings.py  the classifier section of the agent's config file: spend cap and horizon,
-             a bad value replaced by its default and reported
+settings.py  the classifier section of the agent's config file: spend cap, horizon and
+             text budget, a bad value replaced by its default and reported
 audit.py     the call audit: calls past retention pruned (by the command, before it needs
              the key), a call's prompt as its row stores it; one classification window's
              ledger row, deciding run and kept calls; the recent runs with their calls counted
@@ -129,6 +132,7 @@ from computer_history.classify.client import (
     ModelReply,
     ModelRequest,
     ModelTimeout,
+    ModelUnreachable,
     OpenRouterClient,
     Role,
     Usage,
@@ -191,6 +195,7 @@ __all__ = [
     "ModelReply",
     "ModelRequest",
     "ModelTimeout",
+    "ModelUnreachable",
     "OpenRouterClient",
     "Role",
     "RunAudit",

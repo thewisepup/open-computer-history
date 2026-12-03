@@ -753,11 +753,12 @@ Profile dev (branch 282-classify-tracer at 1a2b3c4)
 classify failed: no API key, run `classifier set-key`
 ```
 
-Each model call keeps a row with its exact prompt, raw reply, errors, tokens,
-cost and latency for 30 days; every run prunes older ones. The log carries
-only counts, ids, timings and error types, never captured or reply text, and
-each call's records name the run and the call (`classification_run=2
-call=2`), the ids `classify inspect` and `classify runs` show.
+Each model call keeps a row in the [call audit](../../GLOSSARY.md), and
+`classify --once` prunes expired rows first, even when it then has nothing to
+do or no key. The log carries only counts, ids, timings and error types,
+never captured or reply text, and an answered or rejected call's records name
+the run and the call (`classification_run=2 call=2`), the ids `classify
+inspect` and `classify runs` show.
 
 ## classify inspect — why a window got its outcome
 
@@ -780,7 +781,7 @@ Ledger: labelled by run 1, attempt 1
   summary: Wrote the call audit
   tags: sqlite
 Run 1: completed, started 2026-11-17 11:00, openai/gpt-oss-120b, digest v1
-  5 windows from 2026-11-17 10:00 to 2026-11-17 10:25: 3 labelled, 2 afk
+  5 windows (3 labelled, 2 afk) from 2026-11-17 10:00 to 2026-11-17 10:25
   20000 input and 300 output tokens, $0.0004
 Call 1 (run 1) at 2026-11-17 11:00: 3 windows, 0.0s, 20000 input and 300 output tokens, $0.0004
   prompt: 2 messages, 853 characters (--show-prompt prints it)
@@ -822,7 +823,8 @@ Recent classification runs, newest first:
 ```
 
 A failed call is one whose reply was rejected or that brought nothing back.
-A run older than 30 days shows `calls pruned` once its calls are gone.
+A run that made calls shows `calls pruned` once the call audit has dropped
+them.
 
 ## timeline — where a day went
 

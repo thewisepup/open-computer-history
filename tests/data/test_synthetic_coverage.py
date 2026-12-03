@@ -10,6 +10,7 @@ from enum import Enum
 
 import pytest
 
+from computer_history import store
 from computer_history.sources import KNOWN_SOURCES
 from computer_history.sources.activitywatch import WINDOW_SOURCE
 from computer_history.store import source_summary, table_counts
@@ -40,6 +41,40 @@ TABLE_EXEMPTIONS: Mapping[str, str] = {
     " datasets run no classification until synthetic coverage for classification (#296)",
     "reviews": "the weekly review (M7) stores reviews; nothing fills it until M7",
     "suggestions": "the weekly review (M7) stores suggestions; nothing fills it until M7",
+}
+STORE_FUNCTION_EXEMPTIONS: Mapping[str, tuple[str, str]] = {
+    "insert_call": (
+        "classification_calls",
+        "writes the call audit; its rows and each call's fields are checked in"
+        " tests/unit/test_classify_audit.py until synthetic classification (#296) makes calls",
+    ),
+    "prune_calls": (
+        "classification_calls",
+        "deletes calls by age, which a synthetic dataset's fixed history never reaches; the"
+        " age boundary is checked in tests/unit/test_classify_audit.py",
+    ),
+    "window_calls": (
+        "classification_calls",
+        "reads the call audit, empty in every synthetic dataset until #296; classify inspect's"
+        " output is checked in tests/unit/test_classify_audit.py",
+    ),
+    "run_call_counts": (
+        "classification_calls",
+        "counts the call audit, empty in every synthetic dataset until #296; classify runs'"
+        " output is checked in tests/unit/test_classify_audit.py",
+    ),
+    "window_record": (
+        "classification_windows",
+        "reads the classification ledger, empty in every synthetic dataset until #296",
+    ),
+    "run_record": (
+        "classification_runs",
+        "reads classification runs, empty in every synthetic dataset until #296",
+    ),
+    "recent_runs": (
+        "classification_runs",
+        "reads classification runs, empty in every synthetic dataset until #296",
+    ),
 }
 FIELD_EXEMPTIONS: Mapping[tuple[type, str], str] = {
     (Stretch, "work_type"): "a classifier-eval label the manifest records once M5 needs it",
@@ -129,6 +164,20 @@ def test_every_table_holds_rows_or_has_an_exemption(day: CachedDataset) -> None:
     )
     stale = sorted(t for t in TABLE_EXEMPTIONS if counts.get(t, 0) or t not in counts)
     assert not stale, f"remove {stale} from TABLE_EXEMPTIONS: each now holds rows or is gone"
+
+
+def test_every_store_function_exemption_names_a_public_function_of_an_exempt_table() -> None:
+    unknown = sorted(name for name in STORE_FUNCTION_EXEMPTIONS if name not in store.__all__)
+    assert not unknown, f"remove {unknown} from STORE_FUNCTION_EXEMPTIONS: no such store function"
+    filled = sorted(
+        name
+        for name, (table, _) in STORE_FUNCTION_EXEMPTIONS.items()
+        if table not in TABLE_EXEMPTIONS
+    )
+    assert not filled, (
+        f"the synthetic datasets now fill the tables {filled} read or write: check their answers"
+        " against the manifest and remove them from STORE_FUNCTION_EXEMPTIONS"
+    )
 
 
 def _default_fields(cls: type) -> list[str]:

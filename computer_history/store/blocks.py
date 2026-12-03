@@ -1,12 +1,12 @@
 """Blocks, assembled from the window labels on the ledger and rebuilt, never edited in place,
-in the same transaction that writes the labels."""
+in the same transaction that writes the labels, around corrected blocks they never touch."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -17,6 +17,9 @@ from computer_history.store.ledger import (
     DecidedWindow,
     LedgerRow,
     WindowLabel,
+    WindowOutcome,
+    add_attempts,
+    delete_windows,
     insert_windows,
     ledger_rows,
 )
@@ -65,13 +68,21 @@ class RecordedWindows:
 
 
 def record_windows(
-    conn: sqlite3.Connection, run_id: int, windows: Sequence[DecidedWindow], *, now: datetime
+    conn: sqlite3.Connection,
+    run_id: int,
+    windows: Sequence[DecidedWindow],
+    *,
+    now: datetime,
+    replacing: Collection[datetime] = (),
 ) -> RecordedWindows:
-    """Write the windows' ledger rows and rebuild the uncorrected blocks around them in one
-    transaction."""
+    """Write the windows' ledger rows, replacing the rows of those taken again unless the redo
+    failed, and rebuild the uncorrected blocks around them in one transaction."""
     if not windows:
         return RecordedWindows((), 0)
     with transaction(conn):
+        redone = [window for window in windows if window.start in replacing]
+        delete_windows(conn, [w.start for w in redone if w.outcome is not WindowOutcome.FAILED])
+        add_attempts(conn, [w.start for w in redone if w.outcome is WindowOutcome.FAILED])
         written = tuple(insert_windows(conn, run_id, windows))
         if not written:
             return RecordedWindows((), 0)
@@ -80,8 +91,20 @@ def record_windows(
         return RecordedWindows(written, _rebuild_blocks(conn, start, end, now))
 
 
+_INSERT_AUTO_BLOCK = """
+INSERT INTO blocks
+  (started_at, ended_at, project_id, work_type_id, confidence, status, summary, created_at,
+   updated_at)
+SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+WHERE NOT EXISTS (
+  SELECT 1 FROM blocks WHERE status = ? AND started_at < ? AND ended_at > ?
+)
+"""
+
+
 def _rebuild_blocks(conn: sqlite3.Connection, start: datetime, end: datetime, now: datetime) -> int:
-    """Delete the uncorrected blocks touching the span and assemble them again from the ledger."""
+    """Delete the uncorrected blocks touching the span and assemble them again from the ledger
+    rows outside corrected time."""
     lowest, highest = conn.execute(
         "SELECT MIN(started_at), MAX(ended_at) FROM blocks"
         " WHERE status = ? AND started_at <= ? AND ended_at >= ?",
@@ -93,15 +116,19 @@ def _rebuild_blocks(conn: sqlite3.Connection, start: datetime, end: datetime, no
         "DELETE FROM blocks WHERE status = ? AND started_at < ? AND ended_at > ?",
         (BlockStatus.AUTO.value, utc_iso(end), utc_iso(start)),
     )
-    blocks = assemble_blocks(ledger_rows(conn, start, end))
+    walls = _corrected_spans(conn, start, end)
+    rows = [
+        row for row in ledger_rows(conn, start, end) if not _in_corrected_time(row.start, walls)
+    ]
     stamp = utc_iso(now)
-    for block in blocks:
+    written = 0
+    for block in assemble_blocks(rows):
+        started, ended = utc_iso(block.started_at), utc_iso(block.ended_at)
         cursor = conn.execute(
-            "INSERT INTO blocks (started_at, ended_at, project_id, work_type_id, confidence,"
-            " status, summary, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            _INSERT_AUTO_BLOCK,
             (
-                utc_iso(block.started_at),
-                utc_iso(block.ended_at),
+                started,
+                ended,
                 block.project_id,
                 block.work_type_id,
                 block.confidence,
@@ -109,13 +136,35 @@ def _rebuild_blocks(conn: sqlite3.Connection, start: datetime, end: datetime, no
                 block.summary,
                 stamp,
                 stamp,
+                BlockStatus.CORRECTED.value,
+                ended,
+                started,
             ),
         )
+        if not cursor.rowcount:
+            continue
         conn.executemany(
             "INSERT INTO block_tags (block_id, tag) VALUES (?, ?)",
             ((cursor.lastrowid, tag) for tag in block.tags),
         )
-    return len(blocks)
+        written += 1
+    return written
+
+
+def _corrected_spans(
+    conn: sqlite3.Connection, start: datetime, end: datetime
+) -> list[tuple[datetime, datetime]]:
+    rows = conn.execute(
+        "SELECT started_at, ended_at FROM blocks"
+        " WHERE status = ? AND started_at < ? AND ended_at > ?",
+        (BlockStatus.CORRECTED.value, utc_iso(end + CLASSIFICATION_WINDOW), utc_iso(start)),
+    )
+    return [(to_utc(started), to_utc(ended)) for started, ended in rows]
+
+
+def _in_corrected_time(window_start: datetime, walls: Sequence[tuple[datetime, datetime]]) -> bool:
+    window_end = window_start + CLASSIFICATION_WINDOW
+    return any(started < window_end and ended > window_start for started, ended in walls)
 
 
 def assemble_blocks(rows: Sequence[LedgerRow]) -> list[AssembledBlock]:

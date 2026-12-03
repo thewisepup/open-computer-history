@@ -227,8 +227,12 @@ An outcome time goes toward, never a kind of activity. The AI may propose one; t
 _Avoid_: Category, activity, client, workstream
 
 **Proposed project**:
-A project the AI named that the user has not yet confirmed. Proposed projects are the approval queue.
+A project the AI named that the user has not yet confirmed. Proposed projects are the approval queue. The model sees one only by its handle (`#12`), with its name and description inside the data fence.
 _Avoid_: Draft, suggested project
+
+**Proposal**:
+The model naming a new project for a window, with a one-line description. It labels the project sharing its match key (a merged one's survivor; an archived one, which stays archived), or else becomes a proposed project. A name outside the rules (1 to 48 letters, digits, spaces and `-.&+'`), a fourth new project in one run, or a window under confidence 0.5 leaves the window Unassigned.
+_Avoid_: Suggestion (that is the weekly review's), new project
 
 **Match key**:
 The form of a project or work-type name that uniqueness is checked on: lowercased, trimmed, with runs of spaces, `-` and `_` collapsed to one space, so "Computer-History" and "computer history" are one project. The name itself is shown as first written.
@@ -267,12 +271,24 @@ The model's validated answer for one classification window: project, work type, 
 _Avoid_: Prediction, result, classification
 
 **Classified frontier**:
-How far classification has got, kept as a ledger with one row per classification window: its outcome (labelled, AFK, empty, unobserved, failed or capped), the sources missing when it was decided, and its window label. A window with no row is still to do, and so is a failed one with window attempts left; redoing time means deleting its rows.
+How far classification has got, kept as a ledger with one row per classification window: its outcome (labelled, AFK, empty, unobserved, failed or capped), its missing streams, and its window label. A window with no row is still to do, and so is a failed one with window attempts left; redoing time means deleting its rows.
 _Avoid_: Watermark, cursor, progress (that word is ingest's)
 
 **Window attempt**:
-One run's try at labelling a classification window, counted on its ledger row; a window is retried by later runs until its third. Within a run, a timed-out call or malformed reply is asked again once (a reply cut off at the output cap is not), then each window is asked alone, and a window still without a valid label, or one bad label in a valid reply, spends the attempt as failed. When every call for a batch times out, the run ends and no attempt is spent, so an outage doesn't fail the backlog.
+One run's try at labelling a classification window, counted on its ledger row; a window is retried by later runs until its third. Within a run, a timed-out call or malformed reply is asked again once (a reply cut off at the output cap is not), then each window is asked alone, and a window still without a valid label, or one bad label in a valid reply (a blank `new` name above confidence 0.5 among them), spends the attempt as failed. When every call for a batch times out, the run ends and no attempt is spent, so an outage doesn't fail the backlog. A window taken again for late data whose redo fails keeps its old row and label, with the attempt counted.
 _Avoid_: Retry count, try
+
+**Stalled stream**:
+A stream classification stops waiting for: an ActivityWatch stream whose settled-until hasn't moved for 2 hours while the watchdog says ActivityWatch stopped reporting, or the capture streams when finished spool files have waited 2 hours or the spool can't be read.
+_Avoid_: Dead source, stuck, missing
+
+**Missing stream**:
+A stream a classification window was decided without, because it was stalled, the watchdog said the capture agent was dead, or its records were still in the spool. Kept on the window's ledger row; commands say "decided without".
+_Avoid_: Missing source, gap, unobserved (that is a window's outcome)
+
+**Late data**:
+Observations of a missing stream inside a classification window, stored after the run that decided it. The next run takes that window again, keeping its old label until the new one is written; nothing else is reopened.
+_Avoid_: Backfill, re-label (that is for a changed project set)
 
 **Call audit**:
 One row per model call, kept for 30 days: the exact prompt, the raw reply, the validation errors, tokens, cost and latency. `classify inspect` reads it back for a classification window; the log names a call only by its id.

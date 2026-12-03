@@ -729,7 +729,8 @@ classification is off and `status` says so.
 ## classify — label settled time
 
 ```bash
-computer-history classify --once   # one run over every settled window not yet decided
+computer-history classify --once                          # one run over every settled window not yet decided
+computer-history classify --spool-path /tmp/spool --once  # with another spool folder
 ```
 
 ```
@@ -743,26 +744,38 @@ Profile dev (branch 282-classify-tracer at 1a2b3c4)
 Nothing to classify: every settled window from 2026-11-17 10:00 to 2026-11-17 10:25 is decided.
 ```
 
-The model picks a listed project, says `none`, or proposes a new one with a
-name and a one-line description. A proposal whose name shares a project's
-match key (lowercase, runs of space, `-` and `_` as one space) labels that
-project instead: a merged one's survivor, or an archived one, which stays
-archived. Otherwise it becomes a `proposed` project, never confirmed by the
-classifier, and the next batch lists it with its description inside the
-data fence, marked model-written and unconfirmed. A name outside the rules (1 to 48 letters,
-digits, spaces and `-.&+'`), a fourth new project in one run, or any window
-below confidence 0.5 gets no project (Unassigned) and keeps its work type;
-the log names refused proposals by window, never by their text. A `new` with
-no name at all is a bad label, and its window is failed. Real output
-(fake model) of a run whose fourth new name was refused:
+When ActivityWatch has stopped reporting for two hours, or the capture agent
+is dead, a run labels the windows anyway and says which streams they were
+decided without; once that stream's late data arrives, the next run takes
+those windows again (real output from the tests, fake model):
 
 ```
 $ computer-history classify --once
-Profile dev (branch 284-project-proposals at 1a2b3c4)
+Profile dev (branch 288-window-selection at 1a2b3c4)
+Classified 6 windows from 2026-11-18 03:30 to 2026-11-18 04:00 (run 1): 3 labelled, 3 unobserved
+  decided without aw-afk (4), aw-web (4), aw-window (4)
+  1 model call, 20000 input and 300 output tokens, $0.0004
+  1 block rebuilt
+$ computer-history classify --once
+Profile dev (branch 288-window-selection at 1a2b3c4)
+Classified 4 windows from 2026-11-18 03:30 to 2026-11-18 04:00 (run 2): 2 labelled, 2 afk
+  4 windows taken again for late data
+  1 model call, 20000 input and 300 output tokens, $0.0004
+  2 blocks rebuilt
+```
+
+The model may propose a project (GLOSSARY: Proposal). The run prints how
+many it stored as `proposed` and how many it refused, whose windows stay
+Unassigned; the log names refused proposals by window, never by their text.
+Real output (fake model) of a run whose fourth new name was refused:
+
+```
+$ computer-history classify --once
+Profile dev (branch proposal-followups at 1a2b3c4)
 Classified 13 windows from 2026-11-17 10:00 to 2026-11-17 11:05 (run 1): 7 labelled, 6 unobserved
   2 model calls, 40000 input and 600 output tokens, $0.0008
   7 blocks rebuilt
-  3 projects proposed, 1 proposal refused (their windows left Unassigned)
+  3 projects proposed, 1 proposal refused, left Unassigned
 ```
 
 A window the model doesn't label is recorded `failed` and retried by later runs, as
@@ -858,13 +871,13 @@ computer-history classify runs --limit 5
 $ computer-history classify runs
 Profile dev (branch 286-classify-inspect-runs at 1a2b3c4)
 Recent classification runs, newest first:
-  run 2  2026-11-17 12:00  failed (ModelRateLimited)  7 windows (7 unobserved)  1 call, 1 failed  $0.0000
+  run 2  2026-11-17 12:00  failed (ModelTimeout)  7 windows (7 unobserved)  1 call, 1 failed  $0.0000
   run 1  2026-11-17 11:00  completed  5 windows (3 labelled, 2 afk)  1 call, 0 failed  $0.0004
 ```
 
-A failed call is one whose reply, or the label for one of its windows, was
-rejected, or that brought nothing back. A run that made calls shows `calls
-pruned` once the call audit has dropped them.
+A failed call is one whose reply was rejected or that brought nothing back.
+A run that made calls shows `calls pruned` once the call audit has dropped
+them.
 
 ## timeline — where a day went
 

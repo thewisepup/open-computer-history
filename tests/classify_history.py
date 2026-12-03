@@ -1,25 +1,46 @@
-"""Stored ActivityWatch history for classification tests: AFK verdicts, focused windows and
-tabs at minutes after a start, projected as ingest projects them, and settled up to a minute."""
+"""Stored history for classification tests: AFK verdicts, focused windows, tabs and captured
+text at minutes after a start, projected as ingest projects them, stored at a chosen instant, and
+settled up to a minute."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from itertools import count
 
 from projectors import AW
+from spool_records import spool_line
 
-from computer_history.classify import window_key
+from computer_history.classify import API_KEY_ACCOUNT, API_KEY_SERVICES, window_key
 from computer_history.sources import PROJECTION_VERSION
 from computer_history.sources.activitywatch import AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE
-from computer_history.store import Observation, ProgressUpdate, insert_observations, utc_iso
+from computer_history.sources.capture_spool import WINDOW_TEXT_SOURCE
+from computer_history.store import (
+    Observation,
+    Profile,
+    ProgressUpdate,
+    ProjectStatus,
+    WindowOutcome,
+    insert_observations,
+    ledger_rows,
+    utc_iso,
+)
+
+ZONE = "America/Los_Angeles"
+NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
+KEYED_HOST = {
+    (API_KEY_SERVICES[Profile.DEV], API_KEY_ACCOUNT): "sk-or-v1-" + "0123456789abcdef" * 4
+}
+PROJECT = "Computer History"
+OTHER = "Wedding"
 
 
 class History:
     def __init__(self, conn: sqlite3.Connection, start: datetime) -> None:
         self.conn = conn
         self.start = start
+        self.ingested: datetime | None = None
         self._ids = count(1)
 
     def at(self, minute: float) -> datetime:
@@ -43,15 +64,22 @@ class History:
         self.afk(start, end)
         self.focus(start, end, app, title)
 
-    def settle(self, minute: float) -> None:
-        """Every ActivityWatch stream settled up to the minute."""
+    def window_text(
+        self, minute: float, text: str = "t", app: str = "Cursor", title: str = "main.py"
+    ) -> None:
+        """Text the capture agent read from the app's window at the minute."""
+        self._capture(WINDOW_TEXT_SOURCE, minute, app_name=app, window_title=title, text=text)
+
+    def settle(self, minute: float, *streams: str) -> None:
+        """The streams, every ActivityWatch stream by default, settled up to the minute."""
         until = self.at(minute)
-        for stream in (WINDOW_SOURCE, AFK_SOURCE, WEB_SOURCE):
+        for stream in streams or (WINDOW_SOURCE, AFK_SOURCE, WEB_SOURCE):
             insert_observations(
                 self.conn,
                 [],
                 project=AW,
                 progress=ProgressUpdate(stream, utc_iso(until), until),
+                now=self.ingested,
             )
 
     def _event(self, stream: str, start: float, end: float, data: dict[str, object]) -> None:
@@ -68,4 +96,32 @@ class History:
             [Observation(stream, str(event_id), began, self.at(end), json.dumps(payload))],
             project=AW,
             projection=PROJECTION_VERSION,
+            now=self.ingested,
         )
+
+    def _capture(self, stream: str, minute: float, *args: str, **fields: object) -> None:
+        when, record_id = self.at(minute), next(self._ids)
+        line = spool_line(record_id, when, *args, **fields)
+        insert_observations(
+            self.conn,
+            [Observation(stream, str(record_id), when, when, line)],
+            project=AW,
+            projection=PROJECTION_VERSION,
+            now=self.ingested,
+        )
+
+
+def add_project(conn: sqlite3.Connection, name: str) -> int:
+    cursor = conn.execute(
+        "INSERT INTO projects (name, match_key, status, created_at)"
+        " VALUES (?, ?, ?, '2026-11-01T00:00:00.000000Z')",
+        (name, name.lower(), ProjectStatus.CONFIRMED.value),
+    )
+    assert cursor.lastrowid is not None
+    return cursor.lastrowid
+
+
+def outcomes(conn: sqlite3.Connection, history: History) -> dict[float, WindowOutcome]:
+    """Each ledger row's outcome by its window's minute after the history's start."""
+    rows = ledger_rows(conn, history.at(-60), history.at(24 * 60))
+    return {(row.start - history.start).total_seconds() / 60: row.outcome for row in rows}

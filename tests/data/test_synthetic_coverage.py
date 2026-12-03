@@ -30,7 +30,8 @@ from computer_history.synthetic.build import render_sources
 from computer_history.synthetic.manifest import true_answers
 
 TABLE_EXEMPTIONS: Mapping[str, str] = {
-    "projects": "classification (M5) proposes projects; nothing fills it until M5 defines them",
+    "projects": "classify --once writes proposed projects, and the synthetic datasets run no"
+    " classification until synthetic coverage for classification (#296)",
     "work_types": "only work-types add fills it (insert_work_types, checked against"
     " work_type_names), and the synthetic datasets add no work types until synthetic coverage"
     " for classification (#296)",
@@ -68,6 +69,12 @@ STORE_FUNCTION_EXEMPTIONS: Mapping[str, tuple[str, str]] = {
     "window_record": (
         "classification_windows",
         "reads the classification ledger, empty in every synthetic dataset until #296",
+    ),
+    "late_windows": (
+        "classification_windows",
+        "reads the classification ledger's missing streams against late observations, both"
+        " empty in every synthetic dataset until #296 (whose messy scenario has ActivityWatch"
+        " down and late spool files); checked in tests/unit/test_classify_windows.py",
     ),
     "run_record": (
         "classification_runs",

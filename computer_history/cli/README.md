@@ -727,12 +727,12 @@ Profile dev (branch 297-eval-harness at 1a2b3c4)
 Eval of 4 models on 100 windows from 1 file (text budget 2000 tokens, reasoning low)
   anthropic/claude-haiku-5.5: 20 calls, 100 of 100 windows labelled, $0.0800
   ...
-Ranked on 100 synthetic windows (no real windows given)
+Ranked on 100 synthetic windows
 model                           project work type none fits calibration flagged valid p90     reasoning cost     $/month  verdict
-anthropic/claude-haiku-5.5      97%     100%      100%      0.022       100%    100%  13.9s   0         $0.0800  $5.18    pass
-openai/gpt-oss-120b             91%     100%      100%      0.034       100%    100%  8.6s    0         $0.0180  $1.17    pass
-typesafe/jev-1.14               90%     100%      100%      0.045       0%      100%  7.2s    0         $0.0040  $0.26    pass
-mistralai/mistral-small-3.2     64%     70%       50%       0.214       0%      96%   17.2s   0         $0.0200  $1.30    fails valid output, domain floor
+anthropic/claude-haiku-5.5      97%     100%      100%      0.022       100%    100%  13.9s   -         $0.0800  $5.18    pass
+openai/gpt-oss-120b             91%     100%      100%      0.034       100%    100%  8.6s    412       $0.0180  $1.17    pass
+typesafe/jev-1.14               90%     100%      100%      0.045       0%      100%  7.2s    -         $0.0040  $0.26    pass
+mistralai/mistral-small-3.2     64%     70%       50%       0.214       0%      96%   17.2s   -         $0.0200  $1.30    fails valid output, domain floor
 Domain floor (synthetic project accuracy, at least 70%):
   anthropic/claude-haiku-5.5: design 100%  operations 96%  research 96%  sales 96%
   ...
@@ -742,41 +742,37 @@ Answers and scores: ~/Library/Application Support/ComputerHistory-dev/eval/runs/
 
 (illustrative: made with fake models)
 
-`run` sends every labelled window to each `--model` (an OpenRouter id) through
-the classifier's own batches of up to six, digest, prompt, client and reply
-validation, one call at a time, with the routing every classifier call carries
-and reasoning at `--reasoning` (default `low`). `--text-budget` sets the
-captured-text tokens per window (default 2000; `0` sends titles and URLs
-only), so the budget comparison is one run per budget on the same windows. `--windows` takes a labelled-window file, or `synthetic` for the 100
-committed synthetic windows (25 each for research, sales, design and
-operations, `computer_history/model_eval/synthetic_windows.json`); repeat it
-for several, default the synthetic ones.
+`run` sends every labelled window to each `--model` (an OpenRouter id)
+through the classifier's own batches, digest, prompt, client and reply
+validation, one call at a time, with the routing every classifier call
+carries. `--text-budget` (`0` sends titles and URLs only) and `--reasoning`
+are inputs of the run, so the budget comparison is one run per budget on the
+same windows; `--help` shows their defaults. `--windows` takes a
+labelled-window file, or `synthetic` for the committed synthetic windows
+(`computer_history/model_eval/synthetic_windows.json`); repeat it for
+several, default the synthetic ones.
 
-The table ranks models that pass every gate first, by project accuracy, then
-work-type accuracy, then calibration, then monthly cost. Real windows decide
-the ranking when any are given; synthetic ones set the floor:
+Real windows decide the ranking when any are given; otherwise the synthetic
+ones do. Synthetic windows set the per-domain floor, shown as `not checked`
+when none are given. Models that pass every gate come first. The gates, the
+floor, the ranking order, Jev's keep-or-drop test and the monthly projection
+are in `computer_history/model_eval/scores.py`. The columns:
 
 | Column | Means |
 |---|---|
-| project | the listed project the window is labelled with, or no listed project for a window labelled none or a hidden project; a window with no valid label counts wrong |
+| project | the labelled project picked; for a window labelled none, `none`; for a hidden project, `new` or `none`; a window with no valid label counts wrong |
 | work type | the labelled work type, none included |
-| none fits | the share of hidden-project windows answered with no listed project (`new` or `none`) |
+| none fits | the share of hidden-project windows answered `new` or `none` |
 | calibration | mean of (confidence - right)², lower is better |
-| flagged | the share of wrong projects given confidence under 0.5, which the classifier leaves Unassigned |
+| flagged | the share of wrong projects given confidence under the classifier's threshold, which it leaves Unassigned |
 | valid | windows with a valid label, out of every window sent |
-| p90 | the 90th-percentile call latency |
-| reasoning | reasoning tokens reported per call |
-| $/month | reported cost per window times 6,480 windows (216 a day) |
+| reasoning | reasoning tokens reported per call, `-` when the model reports none |
+| $/month | reported cost per priced window, projected over a month of windows |
 
-A model fails on valid output under 98%, no reply at all (no ZDR endpoint
-with structured output answered), a p90 of 60 s or more, $20 a month or more,
-or under 70% project accuracy in any synthetic domain. With
-`typesafe/jev-1.14` among the models, the last line says whether it stays in
-the running for a two-model design against the best passing model.
-
-Every answer (pick, work type, confidence, summary, tags, or why a window has
-none), each call's latency, tokens and cost, and the scores go to a new file
-in `ComputerHistory-dev/eval/runs/`, for reading the finalists side by side.
+Each model's answers (pick, work type, confidence, summary, tags, or why a
+window has none), each call's latency, tokens and cost, and the scores go to a
+new file in `ComputerHistory-dev/eval/runs/`, rewritten after every model, so
+a run stopped with Ctrl-C keeps the models it finished.
 
 A labelled-window file holds sets of windows, each from one kind of work with
 its own projects, hidden projects (left out of every list a model sees) and
@@ -801,8 +797,8 @@ dev eval failed: ~/Desktop/real.json holds real labelled windows, which are read
 
 Calls are paid from the eval's own key (`ComputerHistory-dev eval OpenRouter
 API key` in the Keychain, set by `set-key`), never the classifier's, and
-outside the classifier's spend cap; give that key a $5 limit on OpenRouter.
-Without it, `run` fails before any call, saying `no eval API key`.
+outside the classifier's spend cap; give that key its own small limit on
+OpenRouter. Without it, `run` fails before any call, saying `no eval API key`.
 
 ## classifier set-key — the OpenRouter API key
 

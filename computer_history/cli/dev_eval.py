@@ -12,21 +12,18 @@ from computer_history.classify import (
     ReasoningEffort,
 )
 from computer_history.cli import formatting
-from computer_history.cli.classifier import hidden_key
+from computer_history.cli.key_prompt import hidden_key
 from computer_history.model_eval import (
     JEV_MODEL,
     MIN_DOMAIN_ACCURACY,
     ModelRun,
     ModelScore,
     ScoreTable,
-    WindowSource,
-    read_window_file,
+    read_window_files,
     require_eval_api_key,
-    run_model,
-    score_table,
+    run_eval,
     store_eval_api_key,
     synthetic_windows_path,
-    write_results,
 )
 
 SYNTHETIC_WINDOWS = "synthetic"
@@ -103,41 +100,37 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
 
 def cmd_eval_run(args: argparse.Namespace) -> int:
-    paths: list[Path] = args.windows or [synthetic_windows_path()]
-    files = [read_window_file(path) for path in dict.fromkeys(paths)]
+    files = read_window_files(args.windows or [synthetic_windows_path()])
     key = require_eval_api_key(args.host)
     models = list(dict.fromkeys(args.model))
     reasoning = ReasoningEffort(args.reasoning)
     windows = sum(file.windows() for file in files)
     print(
-        f"Eval of {len(models)} model{'s' if len(models) != 1 else ''} on {windows} windows"
-        f" from {len(files)} file{'s' if len(files) != 1 else ''}"
+        f"Eval of {len(models)} {formatting.plural('model', len(models))} on {windows} windows"
+        f" from {len(files)} {formatting.plural('file', len(files))}"
         f" (text budget {args.text_budget} tokens, reasoning {reasoning.value})"
     )
-    runs: list[ModelRun] = []
-    for model in models:
-        client = OpenRouterClient(key, model=model, reasoning=reasoning)
-        run = run_model(files, model, client, text_budget=args.text_budget, clock=time.monotonic)
-        labelled = sum(answer.label is not None for answer in run.answers)
-        cost = sum(call.usage.cost for call in run.calls if call.usage is not None)
-        print(
-            f"  {model}: {len(run.calls)} calls, {labelled} of {len(run.answers)} windows"
-            f" labelled, ${cost:.4f}"
-        )
-        runs.append(run)
-    table = score_table(runs)
-    for line in table_lines(table):
-        print(line)
-    path = write_results(
-        runs,
-        table,
-        files=files,
+    report = run_eval(
+        files,
+        models,
+        lambda model: OpenRouterClient(key, model=model, reasoning=reasoning),
         text_budget=args.text_budget,
         reasoning=reasoning,
         at=formatting.utc_now(),
+        clock=time.monotonic,
+        progress=_print_run,
     )
-    print(f"Answers and scores: {path}")
+    for line in table_lines(report.table):
+        print(line)
+    print(f"Answers and scores: {report.results}")
     return 0
+
+
+def _print_run(run: ModelRun) -> None:
+    print(
+        f"  {run.model}: {len(run.calls)} calls, {run.labelled()} of {len(run.answers)} windows"
+        f" labelled, ${run.cost_usd():.4f}"
+    )
 
 
 def cmd_eval_set_key(args: argparse.Namespace) -> int:
@@ -148,14 +141,13 @@ def cmd_eval_set_key(args: argparse.Namespace) -> int:
 
 def table_lines(table: ScoreTable) -> list[str]:
     ranked = table.scores[0].ranked_windows if table.scores else 0
-    if table.ranked_on is WindowSource.REAL:
-        lines = [f"Ranked on {ranked} real windows; synthetic windows set the domain floor"]
-    else:
-        lines = [f"Ranked on {ranked} synthetic windows (no real windows given)"]
+    lines = [f"Ranked on {ranked} {table.ranked_on.value} windows"]
     lines.append(_row([name for name, _ in COLUMNS], "verdict"))
     lines += [_row(_cells(score), _verdict(score)) for score in table.scores]
     floors = [score for score in table.scores if score.domain_accuracy]
-    if floors:
+    if not floors:
+        lines.append("Domain floor: not checked, no synthetic windows given")
+    else:
         lines.append(
             f"Domain floor (synthetic project accuracy, at least {MIN_DOMAIN_ACCURACY:.0%}):"
         )

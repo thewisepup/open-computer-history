@@ -9,12 +9,30 @@ from computer_history.classify import ReasoningEffort, window_key
 from computer_history.model_eval.runner import ModelRun, WindowAnswer
 from computer_history.model_eval.scores import ModelScore, ScoreTable
 from computer_history.model_eval.window_files import WindowFile, eval_folder
+from computer_history.store import replace_atomically
 
 RUNS_FOLDER_NAME = "runs"
 RUN_FILE_FORMAT = "%Y%m%dT%H%M%SZ"
 
 
+def new_results_file(at: datetime) -> Path:
+    """A new empty results file in dev's eval folder, named for the instant, with a number added
+    when that name is taken."""
+    folder = eval_folder() / RUNS_FOLDER_NAME
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = at.astimezone(UTC).strftime(RUN_FILE_FORMAT)
+    number = 1
+    while True:
+        path = folder / (f"{stamp}.json" if number == 1 else f"{stamp}-{number}.json")
+        try:
+            with path.open("x", encoding="utf-8"):
+                return path
+        except FileExistsError:
+            number += 1
+
+
 def write_results(
+    path: Path,
     runs: Sequence[ModelRun],
     table: ScoreTable,
     *,
@@ -22,9 +40,9 @@ def write_results(
     text_budget: int,
     reasoning: ReasoningEffort,
     at: datetime,
-) -> Path:
-    """Write every model's answers and score into a new file in dev's eval folder, for reading the
-    finalists side by side, and return its path."""
+) -> None:
+    """Replace the results file with every model's answers and score so far, for reading the
+    finalists side by side."""
     scores = {score.model: score for score in table.scores}
     document = {
         "at": at.astimezone(UTC).isoformat(),
@@ -34,11 +52,8 @@ def write_results(
         "ranked_on": table.ranked_on.value,
         "models": [_model(run, scores[run.model]) for run in runs],
     }
-    folder = eval_folder() / RUNS_FOLDER_NAME
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{at.astimezone(UTC).strftime(RUN_FILE_FORMAT)}.json"
-    path.write_text(json.dumps(document, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    return path
+    text = json.dumps(document, indent=1, ensure_ascii=False) + "\n"
+    replace_atomically(path, lambda staged: staged.write_text(text, encoding="utf-8"))
 
 
 def _model(run: ModelRun, score: ModelScore) -> dict[str, object]:

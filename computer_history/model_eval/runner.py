@@ -5,6 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+from itertools import groupby
 
 from computer_history.classify import (
     MAX_BATCH_GAP,
@@ -85,6 +86,16 @@ class ModelRun:
     answers: tuple[WindowAnswer, ...]
     calls: tuple[CallRecord, ...]
 
+    def labelled(self) -> int:
+        return sum(answer.label is not None for answer in self.answers)
+
+    def priced(self) -> list[Usage]:
+        """The usage of every call that reported one."""
+        return [call.usage for call in self.calls if call.usage is not None]
+
+    def cost_usd(self) -> float:
+        return sum(usage.cost for usage in self.priced())
+
 
 def run_model(
     files: Sequence[WindowFile],
@@ -101,18 +112,22 @@ def run_model(
     with unit(log, "model eval finished") as summary:
         for file in files:
             for window_set in file.sets:
-                _run_set(file.source, window_set, client, text_budget, clock, answers, calls)
-        priced = [call.usage for call in calls if call.usage is not None]
+                set_answers, set_calls = _run_set(
+                    file.source, window_set, client, text_budget, clock
+                )
+                answers += set_answers
+                calls += set_calls
+        run = ModelRun(model, tuple(answers), tuple(calls))
         summary.add(
             model=model,
-            windows=len(answers),
-            labelled=sum(answer.label is not None for answer in answers),
-            calls=len(calls),
-            input_tokens=sum(usage.prompt_tokens for usage in priced),
-            output_tokens=sum(usage.completion_tokens for usage in priced),
-            cost_usd=sum(usage.cost for usage in priced),
+            windows=len(run.answers),
+            labelled=run.labelled(),
+            calls=len(run.calls),
+            input_tokens=sum(usage.prompt_tokens for usage in run.priced()),
+            output_tokens=sum(usage.completion_tokens for usage in run.priced()),
+            cost_usd=run.cost_usd(),
         )
-    return ModelRun(model, tuple(answers), tuple(calls))
+    return run
 
 
 def _run_set(
@@ -121,9 +136,9 @@ def _run_set(
     client: ModelClient,
     text_budget: int,
     clock: Callable[[], float],
-    answers: list[WindowAnswer],
-    calls: list[CallRecord],
-) -> None:
+) -> tuple[list[WindowAnswer], list[CallRecord]]:
+    answers: list[WindowAnswer] = []
+    calls: list[CallRecord] = []
     listed = project_choices(window_set.listed())
     types = [w.name for w in window_set.work_types]
     by_start = {w.activity.start: w for w in window_set.windows}
@@ -135,7 +150,9 @@ def _run_set(
         return _answer(source, window_set, listed, by_start[activity.start], label, problem)
 
     ordered = sorted((w.activity for w in window_set.windows), key=lambda a: a.start)
-    for batch in classification_batches(ordered):
+    days = groupby(ordered, key=lambda a: a.start.astimezone().date())
+    batches = [batch for _, day in days for batch in classification_batches(list(day))]
+    for batch in batches:
         hint = last[1] if last is not None and batch[0].start - last[0] <= MAX_BATCH_GAP else None
         request = build_request(
             batch,
@@ -146,7 +163,6 @@ def _run_set(
             hint=hint,
         )
         keys = [window_key(a.start) for a in batch]
-
         began = clock()
         try:
             reply = client.complete(request)
@@ -175,6 +191,7 @@ def _run_set(
                 last = (activity.start, _hint(found, with_work_type=bool(types)))
             else:
                 answers.append(answer(activity, None, found.value))
+    return answers, calls
 
 
 def _answer(
@@ -210,7 +227,9 @@ def _pick(
 
 
 def _hint(label: ParsedLabel, *, with_work_type: bool) -> Hint:
-    """The hint the classifier would give the next batch after this label."""
+    """The hint the classifier would give the next batch after this label. A project under the
+    confidence threshold is stored and hinted as none, and a proposed one is left out, as the
+    classifier hints only confirmed projects."""
     if label.confidence < MIN_CONFIDENCE:
         project = NO_PROJECT
     elif label.proposal is not None:

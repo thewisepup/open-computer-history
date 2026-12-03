@@ -107,8 +107,8 @@ def _score(run: ModelRun, ranked_on: WindowSource) -> ModelScore:
     hidden = [a for a in ranked if a.hidden]
     wrong = [a for a in valid if not project_right(a)]
     latencies = sorted(call.latency_seconds for call in run.calls)
-    priced = [call.usage for call in run.calls if call.usage is not None]
-    cost = sum(usage.cost for usage in priced)
+    reasoning = [u.reasoning_tokens for u in run.priced() if u.reasoning_tokens is not None]
+    priced_windows = sum(call.windows for call in run.calls if call.usage is not None)
     sent = len(run.answers)
     domains: dict[str, list[WindowAnswer]] = defaultdict(list)
     for answer in run.answers:
@@ -126,9 +126,13 @@ def _score(run: ModelRun, ranked_on: WindowSource) -> ModelScore:
         mistakes_flagged=_share(wrong, _flagged),
         valid_share=sum(a.label is not None for a in run.answers) / sent if sent else 0.0,
         p90_latency_seconds=_percentile(latencies, LATENCY_PERCENTILE),
-        reasoning_tokens_per_call=_mean([float(usage.reasoning_tokens) for usage in priced]),
-        cost_usd=cost,
-        monthly_cost_usd=cost / sent * PROJECTED_WINDOWS_PER_MONTH if sent else None,
+        reasoning_tokens_per_call=_mean([float(tokens) for tokens in reasoning]),
+        cost_usd=run.cost_usd(),
+        monthly_cost_usd=(
+            run.cost_usd() / priced_windows * PROJECTED_WINDOWS_PER_MONTH
+            if priced_windows
+            else None
+        ),
         domain_accuracy={
             domain: _share(answers, project_right) or 0.0
             for domain, answers in sorted(domains.items())
@@ -178,6 +182,8 @@ def _jev(scores: Sequence[ModelScore]) -> JevVerdict:
     if best is None:
         return JevVerdict(False, None, ("no other model passed the gates",))
     missed: list[str] = []
+    if jev.failed:
+        missed.append("failed the gates: " + ", ".join(gate.value for gate in jev.failed))
     if jev.project_accuracy < best.project_accuracy - JEV_ACCURACY_MARGIN:
         missed.append(f"project accuracy more than {JEV_ACCURACY_MARGIN:.0%} below {best.model}'s")
     if jev.none_fits is None or jev.none_fits < JEV_MIN_NONE_FITS:

@@ -27,8 +27,7 @@ app.py         the command table (one Command record per command: help, handler,
   |                restore (a backup put in place, the backend, watchdog and daily
   |                backup stopped around it)
   +-- classifier.py  classifier set-key: the OpenRouter API key, typed without
-  |                echo (the prompt dev eval set-key shares), stored in the profile's
-  |                Keychain entry through the host adapter
+  |                echo, stored in the profile's Keychain entry through the host adapter
   +-- classify.py  classify --once: one classification run with the profile's API key
   |                through the OpenRouter client, and its counts, tokens and cost as lines
   +-- timeline.py  a local day's blocks and unlabelled stretches as lines, or with
@@ -39,14 +38,14 @@ app.py         the command table (one Command record per command: help, handler,
   +-- watchdog.py  one watchdog run: check, notify, reopen ActivityWatch, and its
   |                findings as lines
   +-- dev.py       dev build-db (a database of synthetic history from the dataset cache),
-        |          dev snapshot (the live database copied into the dev folder)
-        +-- dev_eval.py  dev eval run (labelled windows sent to each model with the
-        |                eval's own key, the score table as lines, the answers written)
-        |                and dev eval set-key (that key, typed without echo)
+  |                dev snapshot (the live database copied into the dev folder)
+  +-- dev_eval.py  dev eval run (labelled windows sent to each model with the eval's own
+        |          key, the score table as lines) and dev eval set-key (that key)
         |
 profile.py (the first line: profile, version or checkout, database),
 db.py and sources.py (unusable database / source messages, and the ActivityWatch
 timeout status and the watchdog share),
+key_prompt.py (an API key typed without echo, for both set-key commands),
 formatting.py (durations, times, sizes, app names, plurals, "ahead of now", the
 release-gate and database-copy lines, watchdog findings as lines, and the clock every
 command reads)

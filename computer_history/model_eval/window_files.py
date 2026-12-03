@@ -8,7 +8,13 @@ from enum import Enum
 from pathlib import Path
 from typing import cast
 
-from computer_history.classify import AppTime, CapturedText, TextKind, WindowActivity
+from computer_history.classify import (
+    AppTime,
+    CapturedText,
+    TextKind,
+    WindowActivity,
+    window_key,
+)
 from computer_history.failures import CommandFailed
 from computer_history.store import (
     ActiveWorkType,
@@ -104,6 +110,11 @@ def is_real_window_file(text: str) -> bool:
     return document.get("kind") == FILE_KIND and document.get("source") == WindowSource.REAL.value
 
 
+def read_window_files(paths: Sequence[Path]) -> list[WindowFile]:
+    """Each labelled-window file once, however its path was written."""
+    return [read_window_file(path) for path in {path.resolve(): path for path in paths}.values()]
+
+
 def read_window_file(path: Path) -> WindowFile:
     """The labelled windows in the file, refusing one that is malformed or that holds real
     windows outside dev's eval folder."""
@@ -172,7 +183,8 @@ def _window_set(found: Mapping[str, object], where: str) -> WindowSet:
     windows: list[LabelledWindow] = []
     for i, item in enumerate(_objects(found, "windows", where)):
         window = _window(item, f"{where}.windows[{i}]", names, type_names)
-        if any(w.activity.start == window.activity.start for w in windows):
+        key = window_key(window.activity.start)
+        if any(window_key(w.activity.start) == key for w in windows):
             raise _Invalid(f"{where}.windows[{i}]: a second window starting at the same time")
         windows.append(window)
     return WindowSet(

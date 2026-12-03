@@ -5,6 +5,7 @@ import builtins
 import functools
 import io
 import re
+import subprocess
 import sys
 import tokenize
 import unicodedata
@@ -1097,9 +1098,9 @@ CATCHES_A_LIBRARY_ERROR = {
     " date.fromisoformat's error into the ArgumentTypeError argparse prints",
     "computer_history/cli/classify.py::window_arg::ValueError": "argparse's type hook: it turns"
     " datetime.fromisoformat's error into the ArgumentTypeError argparse prints",
-    "computer_history/cli/classifier.py::hidden_key::EOFError": "Ctrl-D at the hidden key prompt"
+    "computer_history/cli/key_prompt.py::hidden_key::EOFError": "Ctrl-D at the hidden key prompt"
     " is an empty answer, refused as no key given",
-    "computer_history/cli/classifier.py::hidden_key::KeyboardInterrupt": "Ctrl-C at the hidden"
+    "computer_history/cli/key_prompt.py::hidden_key::KeyboardInterrupt": "Ctrl-C at the hidden"
     " key prompt stores nothing and fails without a traceback",
     "computer_history/cli/ingest.py::cmd_ingest::KeyboardInterrupt": "Ctrl-C is how ingest"
     " --watch stops, and it exits 0",
@@ -1309,3 +1310,21 @@ def test_files_and_directories_are_swapped_only_through_the_store_helpers(path: 
 def test_every_hand_written_swap_exemption_is_still_needed() -> None:
     used = {_rel(path) for path in OUTSIDE_THE_SWAP_HELPERS if _renames(_tree(path))}
     assert sorted(set(SWAPS_BY_HAND) - used) == []
+
+
+def test_the_committed_tree_holds_no_real_labelled_windows() -> None:
+    from computer_history.model_eval import FILE_KIND, is_real_window_file
+
+    tracked = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=REPO, capture_output=True, check=True
+    ).stdout.split(b"\0")
+    real = [
+        name.decode()
+        for name in tracked
+        if name
+        and (path := REPO / name.decode()).is_file()
+        and FILE_KIND.encode() in (content := path.read_bytes())
+        and is_real_window_file(content.decode("utf-8", errors="replace"))
+    ]
+
+    assert not real, f"real labelled windows belong only in dev's eval folder: {real}"

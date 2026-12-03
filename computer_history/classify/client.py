@@ -40,13 +40,13 @@ REASONING_EFFORT = ReasoningEffort.LOW
 
 @dataclass(frozen=True)
 class Usage:
-    """The tokens and cost OpenRouter reported for one call, the reasoning tokens counted among
-    the completion tokens."""
+    """The tokens and cost OpenRouter reported for one call, the reasoning tokens (None when it
+    reported none) counted among the completion tokens."""
 
     prompt_tokens: int
     completion_tokens: int
     cost: float
-    reasoning_tokens: int = 0
+    reasoning_tokens: int | None = None
 
 
 class ModelCallFailed(Exception):
@@ -279,4 +279,5 @@ def _usage(value: object) -> Usage | None:
         return None
     details = _object(usage.get("completion_tokens_details"))
     reasoning = details.get("reasoning_tokens") if details is not None else None
-    return Usage(prompt, completion, float(cost), reasoning if isinstance(reasoning, int) else 0)
+    counted = reasoning if isinstance(reasoning, int) and not isinstance(reasoning, bool) else None
+    return Usage(prompt, completion, float(cost), counted)

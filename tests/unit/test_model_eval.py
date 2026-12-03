@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import itertools
 import json
-import subprocess
 from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -48,6 +47,7 @@ from computer_history.model_eval import (
     eval_folder,
     is_real_window_file,
     read_window_file,
+    run_eval,
     run_model,
     score_table,
     synthetic_windows_path,
@@ -249,21 +249,79 @@ def test_eval_run_scores_each_model_on_the_window_file_and_writes_every_answer(
     assert code == 0, err
     assert [model for _, model, _ in clients.built] == [BAD, GOOD]
     assert (
-        out[1]
-        == "Eval of 2 models on 100 windows from 1 file (text budget 2000 tokens, reasoning low)"
+        "Eval of 2 models on 100 windows from 1 file (text budget 2000 tokens, reasoning low)"
+        in out
     )
-    assert out[4] == "Ranked on 100 synthetic windows (no real windows given)"
-    rows = {line.split()[0]: line for line in out[6:8]}
-    assert rows[GOOD].endswith("pass")
-    assert "100%" in rows[GOOD]
-    assert rows[BAD].endswith(f"fails {Gate.DOMAIN_FLOOR.value}")
-    assert out[5].split()[0] == "model" and out[6].startswith(GOOD)
-    written = Path(out[-1].removeprefix("Answers and scores: "))
+    assert "Ranked on 100 synthetic windows" in out
+    header = next(line for line in out if line.startswith("model "))
+    rows = out[out.index(header) + 1 : out.index(header) + 3]
+    assert rows[0].startswith(GOOD) and rows[0].endswith("pass") and "100%" in rows[0]
+    assert rows[1].startswith(BAD) and rows[1].endswith(f"fails {Gate.DOMAIN_FLOOR.value}")
+    written = Path(
+        next(line for line in out if line.startswith("Answers and scores: ")).split(": ", 1)[1]
+    )
     assert written.parent == eval_folder() / RUNS_FOLDER_NAME
     results = json.loads(written.read_text())
     assert [m["model"] for m in results["models"]] == [BAD, GOOD]
     assert all(len(m["answers"]) == 100 for m in results["models"])
     assert results["models"][0]["failed"] == [Gate.DOMAIN_FLOOR.value]
+
+
+def test_the_same_window_file_given_twice_is_read_once(
+    run: RunCli, monkeypatch: pytest.MonkeyPatch, dev: Path, pin_now: PinNow
+) -> None:
+    pin_now(NOW)
+    clients = Clients({GOOD: LabellingModel(Labels(synthetic()).answer())})
+    spelled = synthetic_windows_path().parent / ".." / "model_eval" / synthetic_windows_path().name
+
+    code, out, err, _ = eval_run(
+        run,
+        monkeypatch,
+        clients,
+        "--model",
+        GOOD,
+        "--windows",
+        "synthetic",
+        "--windows",
+        str(spelled),
+    )
+
+    assert code == 0, err
+    assert any(line.startswith("Eval of 1 model on 100 windows from 1 file") for line in out)
+
+
+def test_a_stopped_eval_keeps_the_models_it_finished_and_never_overwrites_a_run(dev: Path) -> None:
+    file = synthetic()
+    labels = Labels(file)
+
+    class Interrupted(ModelClient):
+        def complete(self, request: ModelRequest) -> ModelReply:
+            raise KeyboardInterrupt
+
+    clients: dict[str, ModelClient] = {GOOD: LabellingModel(labels.answer()), BAD: Interrupted()}
+    finished: list[str] = []
+
+    def eval_once(models: tuple[str, ...]) -> None:
+        run_eval(
+            [file],
+            models,
+            clients.__getitem__,
+            text_budget=2000,
+            reasoning=ReasoningEffort.LOW,
+            at=NOW,
+            clock=Ticking(),
+            progress=lambda done: finished.append(done.model),
+        )
+
+    with pytest.raises(KeyboardInterrupt):
+        eval_once((GOOD, BAD))
+    eval_once((GOOD,))
+
+    first, second = sorted((eval_folder() / RUNS_FOLDER_NAME).iterdir())
+    assert (first.name, second.name) == ("20261202T180000Z-2.json", "20261202T180000Z.json")
+    assert [m["model"] for m in json.loads(second.read_text())["models"]] == [GOOD]
+    assert [m["model"] for m in json.loads(first.read_text())["models"]] == [GOOD]
+    assert finished == [GOOD, GOOD]
 
 
 def test_every_model_gets_the_same_batches_without_the_hidden_projects(
@@ -314,7 +372,7 @@ def gate_cases() -> list[Any]:
         pytest.param(
             Faulty(LabellingModel(labels.answer()), dict.fromkeys(range(1, 100), no_endpoint)),
             Ticking(),
-            (Gate.VALID, Gate.ROUTED, Gate.DOMAIN_FLOOR),
+            (Gate.VALID, Gate.ROUTED, Gate.COST, Gate.DOMAIN_FLOOR),
             id="routed",
         ),
         pytest.param(
@@ -346,21 +404,45 @@ def test_the_gates_and_the_domain_floor_mark_a_failing_model(
 
 def test_the_score_table_counts_validity_none_fits_and_projected_cost() -> None:
     labels = Labels(synthetic())
+    no_endpoint = ModelCallFailed("OpenRouter answered 404: No endpoints found")
     model = Faulty(
-        LabellingModel(labels.answer(hidden_pick="new"), cost=0.001), {2: malformed(cost=0.001)}
+        LabellingModel(labels.answer(hidden_pick="new"), cost=0.001),
+        {2: malformed(cost=0.001), 3: no_endpoint},
     )
 
     run, found = score(model)
 
     labelled = [answer for answer in run.answers if answer.label is not None]
     hidden = [answer for answer in run.answers if answer.hidden]
-    assert 94 <= len(labelled) < 100
+    priced = [call for call in run.calls if call.usage is not None]
+    assert 88 <= len(labelled) < 100
     assert found.valid_share == len(labelled) / 100 < MIN_VALID_SHARE
     assert found.project_accuracy == len(labelled) / 100
     assert found.none_fits == sum(a.label is not None for a in hidden) / len(hidden)
+    assert found.reasoning_tokens_per_call is None
     assert found.monthly_cost_usd == pytest.approx(
-        len(run.calls) * 0.001 / 100 * PROJECTED_WINDOWS_PER_MONTH
+        len(priced) * 0.001 / sum(call.windows for call in priced) * PROJECTED_WINDOWS_PER_MONTH
     )
+
+
+def test_a_new_project_for_a_window_labelled_none_counts_wrong() -> None:
+    labels = Labels(synthetic())
+
+    def proposes_for_everything(window: str) -> Label:
+        given, hidden, _ = labels.by_key[window]
+        answer = labels.answer()(window)
+        if given.project is None or hidden:
+            return answer | {
+                "project": "new",
+                "new_project": {"name": "Errands", "description": "x"},
+            }
+        return answer
+
+    run, found = score(LabellingModel(proposes_for_everything))
+
+    none_labelled = [a for a in run.answers if a.window.label.project is None]
+    assert found.none_fits == 1.0
+    assert found.project_accuracy == (len(run.answers) - len(none_labelled)) / len(run.answers)
 
 
 def test_confidence_that_flags_its_own_mistakes_ranks_first_when_accuracy_ties() -> None:
@@ -417,6 +499,26 @@ def test_jev_is_kept_only_close_to_the_best_model_and_saying_none_fits(
         assert any("none fits" in missed for missed in jev.missed)
 
 
+def test_jev_failing_its_own_gates_is_dropped_however_accurate() -> None:
+    file = synthetic()
+    labels = Labels(file)
+    runs = [
+        run_model([file], GOOD, LabellingModel(labels.answer()), text_budget=2000, clock=Ticking()),
+        run_model(
+            [file],
+            JEV_MODEL,
+            LabellingModel(labels.answer(), cost=0.05),
+            text_budget=2000,
+            clock=Ticking(),
+        ),
+    ]
+
+    jev = score_table(runs).jev
+
+    assert jev is not None and not jev.keep
+    assert jev.missed == (f"failed the gates: {Gate.COST.value}",)
+
+
 def test_real_labelled_windows_are_read_only_from_dev_eval_folder(
     tmp_path: Path, dev: Path
 ) -> None:
@@ -447,11 +549,24 @@ def test_real_windows_decide_the_ranking_when_given(
     )
 
     assert code == 0, err
-    assert "Ranked on 1 real windows; synthetic windows set the domain floor" in out
+    assert "Ranked on 1 real windows" in out
     floor = f"Domain floor (synthetic project accuracy, at least {MIN_DOMAIN_ACCURACY:.0%}):"
     assert out[out.index(floor) + 1] == (
         f"  {GOOD}: design 100%  operations 100%  research 100%  sales 100%"
     )
+
+
+def test_with_no_synthetic_windows_the_domain_floor_is_not_checked(
+    run: RunCli, monkeypatch: pytest.MonkeyPatch, dev: Path, pin_now: PinNow
+) -> None:
+    pin_now(NOW)
+    real = write_document(eval_folder() / "real.json", window_document(WindowSource.REAL))
+    clients = Clients({GOOD: LabellingModel(Labels(read_window_file(real)).answer())})
+
+    code, out, err, _ = eval_run(run, monkeypatch, clients, "--model", GOOD, "--windows", str(real))
+
+    assert code == 0, err
+    assert "Domain floor: not checked, no synthetic windows given" in out
 
 
 def test_a_real_window_file_outside_the_eval_folder_is_refused_before_any_call(
@@ -474,8 +589,14 @@ def test_a_real_window_file_outside_the_eval_folder_is_refused_before_any_call(
         (lambda d: d["sets"][0]["windows"][0]["label"].update(project="Wedding"), "not among"),
         (lambda d: d["sets"][0].update(hidden_projects=["Wedding"]), "hidden projects not"),
         (lambda d: d["sets"][0]["windows"][0].update(start="2026-11-20T17:00:00"), "time zone"),
+        (
+            lambda d: d["sets"][0]["windows"].append(
+                d["sets"][0]["windows"][0] | {"start": "2026-11-20T09:00:00-08:00"}
+            ),
+            "a second window starting at the same time",
+        ),
     ],
-    ids=["kind", "label", "hidden", "naive-start"],
+    ids=["kind", "label", "hidden", "naive-start", "same-window"],
 )
 def test_a_malformed_window_file_is_refused_naming_what_is_wrong(
     tmp_path: Path, change: Callable[[dict[str, Any]], None], problem: str
@@ -487,22 +608,31 @@ def test_a_malformed_window_file_is_refused_naming_what_is_wrong(
         read_window_file(write_document(tmp_path / "windows.json", document))
 
 
-def test_the_committed_tree_holds_no_real_labelled_windows() -> None:
-    tracked = subprocess.run(
-        ["git", "ls-files", "-z"], cwd=REPO, capture_output=True, check=True
-    ).stdout.split(b"\0")
-    marker = FILE_KIND.encode()
-    real = [
-        name.decode()
-        for name in tracked
-        if name
-        and (path := REPO / name.decode()).is_file()
-        and marker in (content := path.read_bytes())
-        and is_real_window_file(content.decode("utf-8", errors="replace"))
-    ]
-
-    assert real == []
+def test_a_real_window_file_is_recognised_by_its_kind_and_source() -> None:
     assert is_real_window_file(json.dumps(window_document(WindowSource.REAL)))
+    assert not is_real_window_file(json.dumps(window_document(WindowSource.SYNTHETIC)))
+    assert not is_real_window_file("not json")
+
+
+def test_windows_across_local_midnight_go_in_separate_batches(
+    tmp_path: Path, local_zone: Callable[[str], None]
+) -> None:
+    local_zone("America/Los_Angeles")
+    document = window_document(WindowSource.SYNTHETIC)
+    first = document["sets"][0]["windows"][0]
+    document["sets"][0]["windows"] = [
+        first | {"start": "2026-11-21T07:55:00Z"},
+        first | {"start": "2026-11-21T08:00:00Z"},
+    ]
+    file = read_window_file(write_document(tmp_path / "windows.json", document))
+    model = LabellingModel(Labels(file).answer())
+
+    run_model([file], GOOD, model, text_budget=2000, clock=Ticking())
+
+    assert [batch_windows(r) for r in model.requests] == [
+        ["2026-11-21T07:55:00Z"],
+        ["2026-11-21T08:00:00Z"],
+    ]
 
 
 def test_eval_run_reads_its_own_key_never_the_classifier_key(

@@ -12,6 +12,7 @@ INVISIBLE_CHARACTERS = (
 
 _URL_CONTROL_CHARS = dict.fromkeys([*range(0x20), 0x7F])
 _INVISIBLE = re.compile(f"[\x07\x1b{INVISIBLE_CHARACTERS}]")
+_MATCH_KEY_SEPARATORS = re.compile(r"[\s_-]+")
 
 
 def clean_text(value: object, limit: int | None = MAX_TEXT_LENGTH) -> str | None:
@@ -29,6 +30,11 @@ def clean_url(value: str | None) -> str | None:
 def strip_invisible(value: str) -> str:
     """The text without zero-width, bidi-control, Unicode tag, ESC and BEL characters."""
     return _INVISIBLE.sub("", value)
+
+
+def match_key(name: str) -> str:
+    """The name lowercased and trimmed, with runs of spaces, - and _ collapsed to one space."""
+    return _MATCH_KEY_SEPARATORS.sub(" ", name.lower()).strip()
 
 
 def extract_domain(url: str | None) -> str | None:

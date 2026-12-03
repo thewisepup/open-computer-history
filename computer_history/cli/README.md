@@ -434,6 +434,7 @@ Rows:
 
 Classification:
   off: no API key, run `classifier set-key`
+  work types    none yet, suggestions after a few hours of activity
   spend         $0.00 today of $2.00, $0.00 this month of $20.00
 
 Backups:
@@ -468,8 +469,11 @@ Stable watchdog:
 Read-only: it never creates, migrates or writes, never changes the spool, and
 never notifies. Everything down to `Backups:` is the given database's own, and
 `Classification:` checks this profile's Keychain entry for the OpenRouter key
-without reading the key, and shows what classification spent against its spend
-cap (see `classify`); the
+without reading the key, shows what classification spent against its spend
+cap (see `classify`), and counts the active work types; with none it
+nudges: "none yet, suggestions after a few hours of activity" under 4 hours of
+labelled windows in the last 7 days, and "Run `computer-history work-types
+suggest`" from 4 hours on. The
 three `Stable` sections describe the stable install whichever profile runs.
 `Watchdog checks` are the watchdog's findings, judged now by its thresholds,
 in the same words as `Stable watchdog`. Gaps are unobserved time, never assumed
@@ -879,6 +883,43 @@ Total: labelled 25m, AFK 5m
 
 A block crossing midnight counts only its part inside the day, and says where
 it really starts or ends.
+
+## work-types add and work-types list — the work-type vocabulary
+
+```bash
+computer-history work-types add \
+  --type coding --definition "writing, changing or debugging code" --includes "programming, debugging" \
+  --type "code review" --definition "reading someone else's change" --not coding
+computer-history work-types list
+```
+
+```
+$ computer-history work-types add --type coding --definition "writing, changing or debugging code" --includes "programming, debugging" --type "code review" --definition "reading someone else's change" --not coding
+Profile dev (branch 293-work-types at 1a2b3c4), database .../ComputerHistory-dev/history.db
+Added 2 work types: coding, code review
+$ computer-history work-types list
+Profile dev (branch 293-work-types at 1a2b3c4), database .../ComputerHistory-dev/history.db
+Work types (2 active):
+  code review: reading someone else's change
+    not: coding
+  coding: writing, changing or debugging code
+    includes: programming, debugging
+$ computer-history work-types add --type Code-Review --definition again
+Profile dev (branch 293-work-types at 1a2b3c4), database .../ComputerHistory-dev/history.db
+work-types add failed: "code-review" is already the work type "code review"
+```
+
+Only you add work types; the classifier picks one per window from the active
+ones, or `none`, and has no work-type field at all while none exist. Each
+`--type NAME` opens a type that the `--definition` (one line, required),
+`--includes` (other words for it) and `--not` (types it must not be taken
+for, existing or added in the same command) after it fill; `--includes` and
+`--not` take comma-separated lists and repeat. A name is 1-3 words of letters,
+numbers and `-.&+'`, stored lowercased and unique on its match key, so
+`Code-Review` and `code review` are one type. Each type's line in the prompt,
+`- code review: reading someone else's change (not: coding)`, may be at most
+300 characters; a longer one is refused with its length. One invalid type
+refuses the whole command, and nothing is stored.
 
 ## logs — what the commands did
 

@@ -26,7 +26,7 @@ Preconditions:
 
 - **Take.** Run `$C cli backup`. Exit `0`; stdout has `Backed up <run db>`,
   `copied to <run folder>/backups/daily/history-<today>.db` and
-  `schema v5, ... KB, integrity ok`.
+  `schema v8, ... KB, integrity ok` (the newest migration's number).
 - **Again.** Run `$C cli backup`. `Today's backup is already taken: <path>`.
 - **Status.** Run `$C cli status`. `Backups:` has `latest        <today>, taken ...`,
   `daily         1 kept (the newest 7), oldest <today>`,

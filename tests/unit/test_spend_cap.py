@@ -240,7 +240,7 @@ def test_status_shows_spend_today_and_this_month_and_until_when_classification_i
     code, out, err = run(cli_app.CODE_LOCATION, *STATUS, "--db-path", str(db_path), host=host)
 
     assert code == 0, err
-    assert section(out, "Classification:")[1:] == [
+    assert section(out, "Classification:")[2:] == [
         "  spend         $1.50 today of $2.00, $1.50 this month of $20.00",
         "  capped until  2026-11-19 00:00 (in 20h): the daily spend cap is reached",
     ]

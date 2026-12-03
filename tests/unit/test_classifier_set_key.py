@@ -164,6 +164,8 @@ def test_status_json_says_no_api_key_is_set(run: RunCli, db_path: Path) -> None:
         "capped": None,
         "api_key_error": None,
         "config_problems": [],
+        "work_types": None,
+        "nudge": None,
     }
 
 

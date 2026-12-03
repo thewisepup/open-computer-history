@@ -744,8 +744,8 @@ Profile dev (branch 282-classify-tracer at 1a2b3c4)
 Nothing to classify: every settled window from 2026-11-17 10:00 to 2026-11-17 10:25 is decided.
 ```
 
-When ActivityWatch has stopped reporting for two hours, or the capture agent
-is dead, a run labels the windows anyway and says which streams they were
+When ActivityWatch has stopped reporting for two awake hours, or the capture
+agent is dead, a run labels the windows anyway and says which streams they were
 decided without; once that stream's late data arrives, the next run takes
 those windows again (real output from the tests, fake model):
 
@@ -762,6 +762,26 @@ Classified 4 windows from 2026-11-18 03:30 to 2026-11-18 04:00 (run 2): 2 labell
   4 windows taken again for late data
   1 model call, 20000 input and 300 output tokens, $0.0004
   2 blocks rebuilt
+```
+
+After a start or wake (the newest stored `woke` record, or the running
+watchdog's start) a run makes no model call while records from before it, or
+the wake's own, are still in the spool, or while ActivityWatch hasn't answered
+since. After 30 minutes without ActivityWatch it classifies without it and
+marks the windows. The two-hour stall clock starts again at each start or
+wake, so a night asleep never counts toward it. A call that fails in the
+first 10 minutes after a start or wake says it is not counted as a failed run.
+Real output from the tests (fake model):
+
+```
+$ computer-history classify --once
+Profile dev (branch 289-startup-gate-awake-clocks at 1a2b3c4)
+Waiting for the startup gate after the start or wake at 2026-11-18 03:55, so no model call:
+  ActivityWatch has not answered since; classifying without it from 2026-11-18 04:25
+$ computer-history classify --once
+Profile dev (branch 289-startup-gate-awake-clocks at 1a2b3c4)
+Waiting for the startup gate after the wake still in the spool, so no model call:
+  the spool backlog is not stored yet
 ```
 
 The model may propose a project (GLOSSARY: Proposal). The run prints how

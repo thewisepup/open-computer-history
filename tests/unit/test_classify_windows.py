@@ -26,8 +26,14 @@ from computer_history.classify import ModelClient
 from computer_history.classify.windows import observe_windows
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
+from computer_history.cli import formatting
 from computer_history.sources.activitywatch import AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE
-from computer_history.sources.capture_spool import SCREENSHOT_SOURCE, WINDOW_TEXT_SOURCE
+from computer_history.sources.capture_spool import (
+    SCREENSHOT_SOURCE,
+    SLEPT_KIND,
+    WINDOW_TEXT_SOURCE,
+    WOKE_KIND,
+)
 from computer_history.store import WindowOutcome, blocks_between, window_record
 from computer_history.watchdog import Check, Finding, Reason, Verdict, WatchdogFile, WatchdogState
 
@@ -91,12 +97,13 @@ def missing(conn: sqlite3.Connection, history: History, minute: float) -> tuple[
 def watchdog_says(
     db_path: Path, *problems: tuple[Check, datetime | None], ran_at: datetime = NOW
 ) -> None:
-    """The watchdog ran at the instant and found each check a problem, last seen working then."""
+    """The watchdog, running for a day, ran at the instant and found each check a problem, last
+    seen working then."""
     findings = tuple(
         Finding(check, Verdict.PROBLEM, Reason.SILENT, last_seen) for check, last_seen in problems
     )
     WatchdogFile.beside(db_path).write(
-        WatchdogState(ran_at=ran_at, watching_since=ran_at, findings=findings)
+        WatchdogState(ran_at=ran_at, watching_since=ran_at - timedelta(days=1), findings=findings)
     )
 
 
@@ -458,3 +465,126 @@ def test_the_newest_day_runs_first_and_each_day_oldest_first(
         [history.key(today + 60)],
         [history.key(yesterday)],
     ]
+
+
+def test_right_after_a_wake_with_its_records_in_the_spool_a_run_waits_then_labels_once_drained(
+    classify: Classify, conn: sqlite3.Connection, spool: Path, recent: History
+) -> None:
+    recent.active(0, 20)
+    recent.settle(20)
+    recent.moment(21, SLEPT_KIND)
+    woke = recent.at(28)
+    finished_file(spool, woke).write_text(spool_line(None, woke, WOKE_KIND) + "\n")
+    model = LabellingModel()
+
+    code, out, err = classify(model)
+
+    assert code == 0, err
+    assert model.requests == []
+    assert outcomes(conn, recent) == {}
+    assert out[1:] == [
+        "Waiting for the startup gate after the wake still in the spool, so no model call:",
+        "  the spool backlog is not stored yet",
+    ]
+    for path in spool.iterdir():
+        path.unlink()
+    recent.ingested = recent.at(29)
+    recent.moment(28, WOKE_KIND)
+    recent.settle(25)
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    assert [batch_windows(request) for request in model.requests] == [
+        [recent.key(0), recent.key(5), recent.key(10), recent.key(15)]
+    ]
+
+
+def test_activitywatch_silent_since_a_wake_holds_runs_for_30_minutes_then_windows_are_marked(
+    classify: Classify, conn: sqlite3.Connection, db_path: Path, pin_now: PinNow, recent: History
+) -> None:
+    stalled_activitywatch(recent, db_path, settled=10)
+    recent.window_text(12, app="Notes")
+    recent.window_text(17, app="Notes")
+    recent.moment(20, SLEPT_KIND)
+    recent.moment(25, WOKE_KIND)
+    model = LabellingModel()
+
+    code, out, err = classify(model)
+
+    assert code == 0, err
+    assert model.requests == []
+    assert out[1:] == [
+        "Waiting for the startup gate after the start or wake at"
+        f" {formatting.when(recent.at(25))}, so no model call:",
+        "  ActivityWatch has not answered since; classifying without it from"
+        f" {formatting.when(recent.at(55))}",
+    ]
+    pin_now(recent.at(56))
+    watchdog_says(db_path, (Check.ACTIVITYWATCH, recent.at(10)), ran_at=recent.at(56))
+
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    assert [batch_windows(request) for request in model.requests] == [
+        [recent.key(0), recent.key(5), recent.key(10), recent.key(15)]
+    ]
+    assert [missing(conn, recent, minute) for minute in (5, 10, 15)] == [(), *[ACTIVITYWATCH] * 2]
+
+
+def test_a_night_asleep_does_not_count_toward_the_spool_stall_clock(
+    classify: Classify, conn: sqlite3.Connection, spool: Path, recent: History
+) -> None:
+    finished_file(spool, NOW - timedelta(hours=9))
+    recent.moment(-9 * 60 + 31, SLEPT_KIND)
+    recent.moment(-10, WOKE_KIND)
+    recent.active(0, 20)
+    recent.window_text(8)
+    recent.ingested = NOW - timedelta(minutes=5)
+    recent.settle(20)
+    recent.settle(8, WINDOW_TEXT_SOURCE)
+
+    code, _, err = classify(LabellingModel())
+
+    assert code == 0, err
+    assert outcomes(conn, recent) == {0: WindowOutcome.LABELLED}
+    assert missing(conn, recent, 0) == ()
+
+
+@pytest.mark.parametrize(
+    ("woke", "counted"),
+    [(-3, False), (-20, True)],
+    ids=["first-minutes", "later"],
+)
+def test_a_failed_call_in_the_first_minutes_after_a_wake_is_not_counted_as_a_failed_run(
+    classify: Classify, conn: sqlite3.Connection, recent: History, woke: float, counted: bool
+) -> None:
+    recent.active(0, 20)
+    recent.moment(30 + woke, WOKE_KIND)
+    recent.ingested = NOW
+    recent.settle(20)
+
+    code, _, err = classify(FakeModel(timed_out()))
+
+    assert code == 1
+    assert ("not counted as a failed run" not in err) is counted
+    assert outcomes(conn, recent) == {}
+
+
+def test_after_the_watchdog_starts_activitywatch_must_answer_before_a_run_labels(
+    classify: Classify, db_path: Path, recent: History
+) -> None:
+    recent.active(0, 20)
+    recent.settle(20)
+    started = NOW - timedelta(minutes=5)
+    WatchdogFile.beside(db_path).write(WatchdogState(ran_at=NOW, watching_since=started))
+    model = LabellingModel()
+
+    code, out, err = classify(model)
+
+    assert code == 0, err
+    assert model.requests == []
+    assert out[1] == (
+        f"Waiting for the startup gate after the start or wake at {formatting.when(started)},"
+        " so no model call:"
+    )

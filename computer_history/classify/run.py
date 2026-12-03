@@ -14,6 +14,7 @@ from computer_history.classify.digest import DIGEST_VERSION, window_key
 from computer_history.classify.labels import InvalidReply, parse_labels
 from computer_history.classify.prompt import build_request, project_choices
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN, Attribution, attribute
+from computer_history.classify.startup import FIRST_MINUTES, StartupGate, startup_gate
 from computer_history.classify.windows import (
     SettledSpan,
     SourceHealth,
@@ -57,6 +58,11 @@ class ClassifyFailed(CommandFailed):
     """A model call brought back no reply, which ended the run."""
 
 
+class FailedAfterStart(ClassifyFailed):
+    """A model call brought back no reply in the first minutes after a start or wake, which ends
+    the run without counting toward the failure streak."""
+
+
 @dataclass
 class RunReport:
     """What one run took, decided and cost."""
@@ -95,9 +101,9 @@ class RunReport:
 
 def classify_once(
     conn: sqlite3.Connection, client: ModelClient, *, now: datetime, health: SourceHealth
-) -> RunReport | None:
+) -> RunReport | StartupGate | None:
     """Label the settled windows still to do, then those late data has reached, and return the
-    run's report, or None when nothing has settled."""
+    run's report, the startup gate while it waits, or None when nothing has settled."""
     projection = projection_state(conn)
     if not projection.current:
         raise SignalsOutdated(
@@ -105,7 +111,11 @@ def classify_once(
             f" v{projection.code}, and may still hold secrets; run `computer-history"
             " rebuild-signals` first"
         )
-    span = settled_range(conn, now, health)
+    gate = startup_gate(conn, now, health)
+    if gate.waiting:
+        log.info("classification waiting for the startup gate", extra=fields(unmet=gate.unmet))
+        return gate
+    span = settled_range(conn, now, health, gate.since)
     if span is None:
         return None
     fresh = pending_windows(conn, span.start, span.end)
@@ -146,10 +156,17 @@ def classify_once(
             )
             summary.add(**_run_summary(report, error))
         if status is not RunStatus.COMPLETED:
-            raise ClassifyFailed(
+            message = (
                 f"a model call failed ({error}); {report.windows.total()} of"
                 f" {len(fresh) + len(late)} windows decided, the rest left for the next run"
             )
+            if gate.just_started(now):
+                minutes = FIRST_MINUTES.seconds // 60
+                raise FailedAfterStart(
+                    f"{message}; within {minutes} minutes of a start or wake, so not counted"
+                    " as a failed run"
+                )
+            raise ClassifyFailed(message)
     return report
 
 

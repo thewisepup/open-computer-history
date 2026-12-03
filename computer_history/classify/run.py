@@ -13,6 +13,7 @@ from computer_history.classify.client import MODEL, ModelCallFailed, ModelClient
 from computer_history.classify.digest import DIGEST_VERSION, window_key
 from computer_history.classify.labels import NO_PROJECT, NO_WORK_TYPE, InvalidReply, parse_labels
 from computer_history.classify.prompt import Hint, build_request
+from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN, Attribution, attribute
 from computer_history.classify.text_budget import DEFAULT_TEXT_BUDGET
 from computer_history.classify.windows import (
     WindowActivity,
@@ -71,6 +72,8 @@ class RunReport:
     output_tokens: int = 0
     cost: float = 0.0
     blocks: int = 0
+    proposed: int = 0
+    proposals_refused: int = 0
 
     def add_usage(self, usage: Usage | None) -> None:
         if usage is not None:
@@ -220,8 +223,16 @@ def _label_batch(
     decided: list[DecidedWindow] = []
     for activity, key in zip(batch, keys, strict=True):
         label = parsed[key]
+        attribution = attribute(
+            conn,
+            label,
+            projects,
+            may_propose=report.proposed < MAX_PROPOSALS_PER_RUN,
+            now=now,
+        )
+        _count_proposal(report, attribution, call_id, key)
         window_label = WindowLabel(
-            None if label.project is None else projects[label.project],
+            attribution.project_id,
             None if label.work_type is None else work_types[label.work_type],
             label.confidence,
             label.summary,
@@ -262,6 +273,32 @@ def _previous_label(
         NO_WORK_TYPE if label.work_type_id is None else type_names.get(label.work_type_id),
     )
     return None if hint.project is None and hint.work_type is None else hint
+
+
+def _count_proposal(report: RunReport, attribution: Attribution, call_id: int, key: str) -> None:
+    """Count the window's proposal on the report and log it by id, never by its text."""
+    if attribution.proposed:
+        report.proposed += 1
+        log.debug(
+            "project proposed",
+            extra=fields(
+                classification_run=report.run_id,
+                call=call_id,
+                window_start=key,
+                project_id=attribution.project_id,
+            ),
+        )
+    elif attribution.refused is not None:
+        report.proposals_refused += 1
+        log.debug(
+            "project proposal refused",
+            extra=fields(
+                classification_run=report.run_id,
+                call=call_id,
+                window_start=key,
+                refused=attribution.refused.value,
+            ),
+        )
 
 
 class _CallAudit:
@@ -370,6 +407,8 @@ def _run_summary(report: RunReport, error: str | None) -> Fields:
         "failed": report.windows[WindowOutcome.FAILED],
         "blocks": report.blocks,
         "calls": report.calls,
+        "proposed": report.proposed,
+        "proposals_refused": report.proposals_refused,
         "input_tokens": report.input_tokens,
         "output_tokens": report.output_tokens,
         "cost_usd": report.cost,

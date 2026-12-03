@@ -16,12 +16,17 @@ the day's blocks read back.
       |   +-- text_budget.py  only 8-word runs the window had not shown yet (window text
       |                       first), cut to the window's token budget shared by attended
       |                       time, each cut marked with the tokens it dropped
-      +-- prompt.py   one call's request: the rules, the project and work-type lists (each
-      |               type's line from work_types.py), a hint with the last window's label,
-      |               and the digests inside a fence whose random tag is new for every call
+      +-- prompt.py   one call's request: the rules, the confirmed projects and work types
+      |               (each type's line from work_types.py), a hint with the last window's
+      |               label, then fenced under a tag new for every call, the proposed
+      |               projects and the digests
       +-- labels.py   the reply's strict schema, and its validation into window labels:
       |               rejected whole when a window is missing, repeated or unknown, or a
-      |               project is not listed
+      |               project is neither listed, "new" nor "none"
+      +-- proposals.py  each label's project: none below confidence 0.5, a listed one, or
+      |               a "new" name checked against the name rules and resolved on its
+      |               match key (through merges, archived ones too), else stored as a
+      |               proposed project while the run has made fewer than 3
       +-- client.py   ModelClient (the Protocol): a request (messages, a strict JSON
       |               schema, an output-token cap) -> the reply's text with the tokens
       |               and cost OpenRouter reported (also carried by a failed call that

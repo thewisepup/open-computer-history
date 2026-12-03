@@ -51,6 +51,7 @@ from computer_history.store.db import (
 )
 from computer_history.store.ledger import (
     CLASSIFICATION_WINDOW,
+    CapLimit,
     DecidedWindow,
     LedgerRow,
     RunRecord,
@@ -59,6 +60,7 @@ from computer_history.store.ledger import (
     WindowLabel,
     WindowOutcome,
     WindowRecord,
+    capped_runs_since,
     cost_per_sent_window,
     decided_window_starts,
     finish_run,
@@ -69,7 +71,6 @@ from computer_history.store.ledger import (
     reopen_capped_windows,
     run_cost_since,
     run_record,
-    runs_ended_since,
     start_run,
     window_record,
 )
@@ -162,6 +163,7 @@ __all__ = [
     "VERSIONS_FOLDER_NAME",
     "ActiveWorkType",
     "CallCounts",
+    "CapLimit",
     "ClassificationCall",
     "DatabaseCopy",
     "DatabaseExists",
@@ -204,6 +206,7 @@ __all__ = [
     "add_work_types",
     "backup_database",
     "blocks_between",
+    "capped_runs_since",
     "configured_db_path",
     "connect",
     "connect_immutable",
@@ -247,7 +250,6 @@ __all__ = [
     "run_cost_since",
     "run_record",
     "running_code",
-    "runs_ended_since",
     "schema_version",
     "screenshot_totals",
     "sidecars",

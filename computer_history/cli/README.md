@@ -761,14 +761,11 @@ only counts, ids, timings and error types, never captured or reply text, and
 each call's records name the run and the call (`classification_run=2
 call=2`), the ids `classify inspect` and `classify runs` show.
 
-Spend is capped at $2 a local day and $20 a local calendar month, counted
-from the cost OpenRouter reports for each call. Before each call the run adds
-an estimate (the last week's cost per window) to what runs started today and
-this month spent; a call that would cross either limit isn't made. The run
-ends `capped`, keeps what it labelled, marks the rest `capped` for the next
-run to take again once the day or month resets, and posts one notification
-per capped day or month. Real output through the CLI with the test suite's
-fake model at $1.50 a call and a typo in the config file:
+A run stops making calls at the spend cap (`GLOSSARY.md`, Spend cap): it
+keeps what it labelled, marks the windows that still needed a call `capped`,
+and posts one notification per capped day or month. Real output through the
+CLI with the test suite's fake model at $1.50 a call and a typo in the config
+file, the second run an hour later:
 
 ```
 $ computer-history classify --once
@@ -776,25 +773,23 @@ Profile dev (branch 290-spend-cap at 1a2b3c4)
 Classified 16 windows from 2026-11-17 10:00 to 2026-11-17 11:20 (run 1): 6 labelled, 7 unobserved, 3 capped
   1 model call, 20000 input and 300 output tokens, $1.5000
   1 block rebuilt
-  capped: the daily spend cap is reached; 3 windows left until 2026-11-19 00:00
+  capped: the daily spend cap is reached until 2026-11-19 00:00; 3 windows left for then
   config problem: classifier.horizon_days must be a whole number from 1 to 365, using 14
-$ computer-history status
-...
-Classification:
-  api key       set (Keychain entry "ComputerHistory-dev OpenRouter API key")
-  spend         $1.50 today of $2.00, $1.50 this month of $20.00
-  capped until  2026-11-19 00:00 (in 19h): the daily spend cap is reached
+$ computer-history classify --once
+Profile dev (branch 290-spend-cap at 1a2b3c4)
+Nothing to classify: every settled window from 2026-11-17 10:00 to 2026-11-17 11:20 is decided.
+  capped: the daily spend cap is reached until 2026-11-19 00:00
   config problem: classifier.horizon_days must be a whole number from 1 to 365, using 14
 ```
 
 The `classifier` section of the agent's config file beside the database
-(`agent-config.json`, so dev and stable each have their own) sets the caps,
-the 14-day horizon, the text budget and the confidence below which a window
-gets no project; a bad value falls back to its default and shows as a
+(`agent-config.json`, so dev and stable each have their own) can change the
+caps and the horizon; `computer_history/classify/settings.py` has the
+defaults and ranges. A bad value falls back to its default and shows as a
 `config problem:` line in `classify` and `status`:
 
 ```json
-{"classifier": {"daily_cap_usd": 2, "monthly_cap_usd": 20, "horizon_days": 14, "text_budget_tokens": 2000, "min_confidence": 0.5}}
+{"classifier": {"daily_cap_usd": 3, "horizon_days": 21}}
 ```
 
 ## classify inspect — why a window got its outcome

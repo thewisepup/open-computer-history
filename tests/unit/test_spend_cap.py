@@ -12,7 +12,7 @@ import pytest
 from classify_history import History
 from cli_output import STATUS, PinNow, RunCli, section
 from fake_host import FakeHost
-from fake_model import LabellingModel, batch_windows
+from fake_model import FakeModel, LabellingModel, batch_windows, timed_out
 
 from computer_history.classify import (
     API_KEY_ACCOUNT,
@@ -120,6 +120,8 @@ def calls(model: LabellingModel, history: History) -> list[list[float]]:
 def test_a_run_stops_before_the_call_that_would_cross_the_daily_cap_and_keeps_its_labels(
     classify: Classify, conn: sqlite3.Connection, morning: History, host: FakeHost, log_dir: Path
 ) -> None:
+    morning.afk(80, 90, afk=True)
+    morning.settle(90)
     model = LabellingModel(cost=1.5)
 
     code, out, err = classify(model)
@@ -129,9 +131,11 @@ def test_a_run_stops_before_the_call_that_would_cross_the_daily_cap_and_keeps_it
     assert outcomes(conn, morning) == {
         **dict.fromkeys(FIRST_BATCH, WindowOutcome.LABELLED),
         **dict.fromkeys(SECOND_BATCH, WindowOutcome.CAPPED),
+        80: WindowOutcome.AFK,
+        85: WindowOutcome.AFK,
     }
     assert out[-1] == (
-        "  capped: the daily spend cap is reached; 3 windows left until 2026-11-19 00:00"
+        "  capped: the daily spend cap is reached until 2026-11-19 00:00; 3 windows left for then"
     )
     assert runs(conn) == [("capped", "daily", 1.5)]
     assert host.notifications == [DAILY_NOTICE]
@@ -155,10 +159,12 @@ def test_a_capped_day_lasts_until_local_midnight_and_a_cap_on_the_next_day_notif
     classify(LabellingModel(cost=1.5))
     model = LabellingModel(cost=1.9)
 
-    classify(model, at=NOW + timedelta(hours=1))
+    later_that_day = classify(model, at=NOW + timedelta(hours=1))[1]
     classify(model, at=NEXT_LOCAL_MIDNIGHT - timedelta(minutes=1))
 
+    assert later_that_day[-1] == "  capped: the daily spend cap is reached until 2026-11-19 00:00"
     assert model.requests == []
+    assert runs(conn) == [("capped", "daily", 1.5)]
     assert host.notifications == [DAILY_NOTICE]
     assert classify(model, at=NEXT_LOCAL_MIDNIGHT)[0] == 0
     assert calls(model, morning) == [list(SECOND_BATCH)]
@@ -193,7 +199,7 @@ def test_a_capped_month_lasts_until_the_first_local_midnight_of_the_next(
 
     assert code == 0, err
     assert out[-1] == (
-        "  capped: the monthly spend cap is reached; 3 windows left until 2026-12-01 00:00"
+        "  capped: the monthly spend cap is reached until 2026-12-01 00:00; 3 windows left for then"
     )
     assert calls(model, morning) == [list(FIRST_BATCH)]
     assert host.notifications == [
@@ -202,6 +208,28 @@ def test_a_capped_month_lasts_until_the_first_local_midnight_of_the_next(
     ]
     assert classify(model, at=NEXT_LOCAL_MONTH)[0] == 0
     assert calls(model, morning)[1:] == [list(SECOND_BATCH)]
+
+
+def test_capped_windows_past_the_horizon_when_the_cap_resets_are_left_still_to_do(
+    classify: Classify, conn: sqlite3.Connection, morning: History, db_path: Path
+) -> None:
+    configure(db_path, {"monthly_cap_usd": 1, "horizon_days": 2})
+    model = LabellingModel(cost=0.9)
+    classify(model)
+
+    classify(model, at=NEXT_LOCAL_MONTH)
+
+    assert calls(model, morning) == [list(FIRST_BATCH)]
+    assert outcomes(conn, morning) == dict.fromkeys(FIRST_BATCH, WindowOutcome.LABELLED)
+
+
+def test_a_call_that_fails_without_reporting_its_cost_counts_its_estimate(
+    classify: Classify, conn: sqlite3.Connection, morning: History
+) -> None:
+    code, _, _ = classify(FakeModel(timed_out()))
+
+    assert code == 1
+    assert runs(conn) == [("failed", "ModelTimeout", pytest.approx(6 * 0.01))]
 
 
 def test_a_bad_cap_in_the_config_falls_back_to_the_default_and_is_reported(
@@ -246,6 +274,20 @@ def test_status_shows_spend_today_and_this_month_and_until_when_classification_i
     ]
 
 
+def test_status_stops_saying_capped_once_the_cap_is_raised(
+    classify: Classify, morning: History, run: RunCli, db_path: Path, host: FakeHost
+) -> None:
+    classify(LabellingModel(cost=1.5))
+    configure(db_path, {"daily_cap_usd": 5})
+
+    code, out, err = run(cli_app.CODE_LOCATION, *STATUS, "--db-path", str(db_path), host=host)
+
+    assert code == 0, err
+    assert section(out, "Classification:")[2:] == [
+        "  spend         $1.50 today of $5.00, $1.50 this month of $20.00"
+    ]
+
+
 def installed_stable(live: Path) -> Path:
     folder = live / VERSIONS_FOLDER_NAME / "1a2b3c4"
     code = folder / "venv" / "lib" / "python3.12" / "site-packages" / "computer_history"
@@ -258,14 +300,14 @@ def test_dev_and_stable_each_read_the_config_beside_their_own_database(
     run: RunCli, live: Path, dev: Path, checkout: Path
 ) -> None:
     dev.mkdir(parents=True)
-    configure(live / DATABASE_NAME, {"min_confidence": 2})
-    configure(dev / DATABASE_NAME, {"min_confidence": 0.7})
+    configure(live / DATABASE_NAME, {"daily_cap_usd": 200})
+    configure(dev / DATABASE_NAME, {"daily_cap_usd": 3})
 
     stable_out = run(installed_stable(live), *STATUS, host=FakeHost())[1]
     dev_out = run(checkout, *STATUS, host=FakeHost())[1]
 
     assert section(stable_out, "Classification:")[1:] == [
-        "  config problem: classifier.min_confidence must be a number from 0 to 1, using 0.5"
+        "  config problem: classifier.daily_cap_usd must be a number from 0 to 100, using 2"
     ]
     assert section(dev_out, "Classification:")[1:] == []
 
@@ -273,13 +315,11 @@ def test_dev_and_stable_each_read_the_config_beside_their_own_database(
 def test_settings_default_without_a_config_file(tmp_path: Path) -> None:
     settings = read_settings(tmp_path / "agent-config.json")
 
-    assert (
-        settings.cap,
-        settings.horizon,
-        settings.text_budget_tokens,
-        settings.min_confidence,
-        settings.problems,
-    ) == (SpendCap(2.0, 20.0), timedelta(days=14), 2000, 0.5, ())
+    assert (settings.cap, settings.horizon, settings.problems) == (
+        SpendCap(2.0, 20.0),
+        timedelta(days=14),
+        (),
+    )
 
 
 def test_settings_take_every_good_value_from_the_classifier_section(tmp_path: Path) -> None:
@@ -292,8 +332,6 @@ def test_settings_take_every_good_value_from_the_classifier_section(tmp_path: Pa
                     "daily_cap_usd": 0,
                     "monthly_cap_usd": 7.5,
                     "horizon_days": 30,
-                    "text_budget_tokens": 4000,
-                    "min_confidence": 0.65,
                 },
             }
         )
@@ -301,13 +339,11 @@ def test_settings_take_every_good_value_from_the_classifier_section(tmp_path: Pa
 
     settings = read_settings(config)
 
-    assert (
-        settings.cap,
-        settings.horizon,
-        settings.text_budget_tokens,
-        settings.min_confidence,
-        settings.problems,
-    ) == (SpendCap(0.0, 7.5), timedelta(days=30), 4000, 0.65, ())
+    assert (settings.cap, settings.horizon, settings.problems) == (
+        SpendCap(0.0, 7.5),
+        timedelta(days=30),
+        (),
+    )
 
 
 @pytest.mark.parametrize(
@@ -326,13 +362,17 @@ def test_settings_take_every_good_value_from_the_classifier_section(tmp_path: Pa
             "classifier.horizon_days must be a whole number from 1 to 365, using 14",
         ),
         (
-            {"text_budget_tokens": None},
-            "classifier.text_budget_tokens must be a whole number from 0 to 32000, using 2000",
+            {"horizon_days": None},
+            "classifier.horizon_days must be a whole number from 1 to 365, using 14",
+        ),
+        (
+            {"horizon_days": 10**400},
+            "classifier.horizon_days must be a whole number from 1 to 365, using 14",
         ),
         ({"capp": 5}, 'unknown key "classifier.capp" ignored'),
         ([20, 2], "classifier must be an object, using the defaults"),
     ],
-    ids=["negative", "boolean", "fraction", "null", "unknown-key", "not-an-object"],
+    ids=["negative", "boolean", "fraction", "null", "huge", "unknown-key", "not-an-object"],
 )
 def test_a_bad_setting_falls_back_to_its_default_and_says_why(
     tmp_path: Path, classifier: object, problem: str

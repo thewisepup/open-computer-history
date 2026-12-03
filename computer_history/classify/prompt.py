@@ -10,6 +10,7 @@ from computer_history.classify.work_types import work_type_line
 from computer_history.store import ActiveWorkType, ListedProject
 
 SCHEMA_NAME = "window_labels"
+MAX_BATCH_WINDOWS = 6
 OUTPUT_TOKENS_PER_WINDOW = 300
 RULES = (
     "You label how a person spent five-minute classification windows of computer activity.",

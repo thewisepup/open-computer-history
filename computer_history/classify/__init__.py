@@ -6,13 +6,14 @@ the day's blocks read back.
       |          without a ledger row (capped ones taken again): decided without a call
       |          (afk, empty, unobserved) or labelled in batches of up to six, each call's
       |          row written with its exact prompt and raw reply, each batch's ledger rows
-      |          and rebuilt blocks written in one transaction; a batch that would cross
-      |          the spend cap ends the run as capped, the windows left marked capped,
-      |          with one notification per capped day or month; log records name the run
-      |          and the call, never their text
+      |          and rebuilt blocks written in one transaction; from the first batch
+      |          that would cross the spend cap the run makes no call, marking windows
+      |          that need one capped, with one notification per capped day or month;
+      |          capped windows are taken again once the cap no longer holds; log
+      |          records name the run and the call, never their text
       +-- spend.py    the spend cap: what runs started this local day and month spent, a
       |               call's estimate from the last week's cost per window, the limit a call
-      |               would cross, and until when a capped run's limit lasts
+      |               would cross, and whether a full call would cross one now
       +-- windows.py  the settled span on the 5-minute grid (ActivityWatch's settled-until,
       |               the 14-day horizon), the windows still to do, and what each holds:
       |               attended, AFK and unobserved time, apps ranked by attended time
@@ -35,9 +36,8 @@ the day's blocks read back.
 
 timeline.py  one local day's blocks and its unlabelled stretches from the ledger, each
              counted only for its part inside the day
-settings.py  the classifier section of the agent's config file: spend cap, horizon, text
-             budget and the confidence below which a window gets no project, a bad value
-             replaced by its default and reported
+settings.py  the classifier section of the agent's config file: spend cap and horizon,
+             a bad value replaced by its default and reported
 audit.py     a call's prompt as its row stores it; one classification window's ledger
              row, deciding run and kept calls; the recent runs with their calls counted
 

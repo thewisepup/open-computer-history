@@ -3,23 +3,17 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from enum import Enum
 
+from computer_history.classify.prompt import MAX_BATCH_WINDOWS
 from computer_history.store import (
-    RunStatus,
+    CapLimit,
+    capped_runs_since,
     cost_per_sent_window,
-    recent_runs,
     run_cost_since,
-    runs_ended_since,
 )
 
 ESTIMATE_LOOKBACK = timedelta(days=7)
 UNMEASURED_COST_PER_WINDOW_USD = 0.01
-
-
-class CapLimit(Enum):
-    DAILY = "daily"
-    MONTHLY = "monthly"
 
 
 @dataclass(frozen=True)
@@ -82,19 +76,14 @@ def capped_until(limit: CapLimit, at: datetime) -> datetime:
 
 
 def first_cap_of_period(conn: sqlite3.Connection, limit: CapLimit, at: datetime) -> bool:
-    """Whether no run started in the instant's day or month has yet ended at this limit."""
-    return not runs_ended_since(conn, period_start(limit, at), RunStatus.CAPPED, limit.value)
+    """Whether no run started in the instant's day or month has yet stopped at this limit."""
+    return not capped_runs_since(conn, period_start(limit, at), limit)
 
 
-def current_cap(conn: sqlite3.Connection, now: datetime) -> Capped | None:
-    """The limit the latest run stopped at, while its day or month lasts."""
-    latest = recent_runs(conn, 1)
-    if not latest or latest[0].status is not RunStatus.CAPPED or latest[0].error is None:
-        return None
-    run = latest[0]
-    limit = CapLimit(run.error)
-    until = capped_until(limit, run.started_at)
-    return Capped(limit, until) if until > now else None
+def current_cap(conn: sqlite3.Connection, cap: SpendCap, now: datetime) -> Capped | None:
+    """The limit a full call would cross now, and when it resets, or None."""
+    limit = limit_reached(cap, spend(conn, now), call_estimate(conn, MAX_BATCH_WINDOWS, now))
+    return None if limit is None else Capped(limit, capped_until(limit, now))
 
 
 def _local_midnight(day: date) -> datetime:

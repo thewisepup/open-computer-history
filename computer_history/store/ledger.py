@@ -31,6 +31,13 @@ class RunStatus(Enum):
     CAPPED = "capped"
 
 
+class CapLimit(Enum):
+    """The spend cap limit a capped run stopped at, kept in its error column."""
+
+    DAILY = "daily"
+    MONTHLY = "monthly"
+
+
 @dataclass(frozen=True)
 class WindowLabel:
     """The validated answer for one classification window, with project and work type as ids."""
@@ -127,14 +134,12 @@ def finish_run(
     )
 
 
-def runs_ended_since(
-    conn: sqlite3.Connection, since: datetime, status: RunStatus, error: str | None
-) -> int:
-    """How many runs started at or after the instant ended with the status and error."""
+def capped_runs_since(conn: sqlite3.Connection, since: datetime, limit: CapLimit) -> int:
+    """How many runs started at or after the instant stopped at the limit."""
     return conn.execute(
         "SELECT COUNT(*) FROM classification_runs"
-        " WHERE started_at >= ? AND status = ? AND error IS ?",
-        (utc_iso(since), status.value, error),
+        " WHERE started_at >= ? AND status = ? AND error = ?",
+        (utc_iso(since), RunStatus.CAPPED.value, limit.value),
     ).fetchone()[0]
 
 
@@ -157,13 +162,11 @@ def cost_per_sent_window(conn: sqlite3.Connection, since: datetime | None) -> fl
     return cost / sent if sent else None
 
 
-def reopen_capped_windows(conn: sqlite3.Connection, start: datetime, end: datetime) -> int:
-    """Delete the capped windows' ledger rows in the span, so the run takes them again, and
-    return how many."""
+def reopen_capped_windows(conn: sqlite3.Connection) -> int:
+    """Delete every capped window's ledger row, so it is still to do again, and return how
+    many."""
     return conn.execute(
-        "DELETE FROM classification_windows"
-        " WHERE outcome = ? AND window_start >= ? AND window_start < ?",
-        (WindowOutcome.CAPPED.value, utc_iso(start), utc_iso(end)),
+        "DELETE FROM classification_windows WHERE outcome = ?", (WindowOutcome.CAPPED.value,)
     ).rowcount
 
 

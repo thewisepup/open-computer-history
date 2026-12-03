@@ -12,13 +12,13 @@ from computer_history.classify.audit import CALL_RETENTION, stored_prompt
 from computer_history.classify.client import MODEL, ModelCallFailed, ModelClient, Usage
 from computer_history.classify.digest import DIGEST_VERSION, window_key
 from computer_history.classify.labels import InvalidReply, parse_labels
-from computer_history.classify.prompt import build_request
+from computer_history.classify.prompt import MAX_BATCH_WINDOWS, build_request
 from computer_history.classify.spend import (
-    CapLimit,
     Capped,
     SpendCap,
     call_estimate,
     capped_until,
+    current_cap,
     first_cap_of_period,
     limit_reached,
     spend,
@@ -35,6 +35,7 @@ from computer_history.logs import Fields, Outcome, fields, unit
 from computer_history.sources import projection_state
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
+    CapLimit,
     ClassificationCall,
     DecidedWindow,
     RunStatus,
@@ -52,7 +53,6 @@ from computer_history.store import (
     start_run,
 )
 
-MAX_BATCH_WINDOWS = 6
 MAX_BATCH_GAP = timedelta(minutes=30)
 
 log = logging.getLogger(__name__)
@@ -65,14 +65,6 @@ class SignalsOutdated(CommandFailed):
 
 class ClassifyFailed(CommandFailed):
     """A model call brought back no reply, which ended the run."""
-
-
-class SpendCapReached(Exception):
-    """The next call would take spend past one of the spend cap's limits."""
-
-    def __init__(self, limit: CapLimit) -> None:
-        super().__init__(limit.value)
-        self.limit = limit
 
 
 @dataclass
@@ -111,8 +103,9 @@ def classify_once(
     horizon: timedelta,
     cap: SpendCap,
 ) -> RunReport | None:
-    """Label every settled classification window without a ledger row, capped ones taken again,
-    and return the run's report, or None when nothing has settled."""
+    """Label every settled classification window without a ledger row, every capped one still to
+    do again unless the cap still holds, and return the run's report, or None when nothing has
+    settled."""
     projection = projection_state(conn)
     if not projection.current:
         raise SignalsOutdated(
@@ -120,11 +113,13 @@ def classify_once(
             f" v{projection.code}, and may still hold secrets; run `computer-history"
             " rebuild-signals` first"
         )
+    capped = current_cap(conn, cap, now)
+    if capped is None:
+        reopen_capped_windows(conn)
     span = settled_range(conn, now, horizon)
     if span is None:
         return None
-    report = RunReport(*span)
-    reopen_capped_windows(conn, *span)
+    report = RunReport(*span, capped=capped)
     pending = pending_windows(conn, *span)
     if not pending:
         return report
@@ -144,11 +139,9 @@ def classify_once(
             for day in _local_days(pending):
                 _classify_day(conn, client, report, day, now, cap)
             status = RunStatus.COMPLETED
-        except SpendCapReached as exc:
-            _record(conn, report, _capped(conn, span), now)
-            report.capped = Capped(exc.limit, capped_until(exc.limit, now))
-            notify = first_cap_of_period(conn, exc.limit, now)
-            status, error = RunStatus.CAPPED, exc.limit.value
+            if report.capped is not None:
+                notify = first_cap_of_period(conn, report.capped.limit, now)
+                status, error = RunStatus.CAPPED, report.capped.limit.value
         except ModelCallFailed as exc:
             report.add_usage(exc.usage)
             error = type(exc).__name__
@@ -187,10 +180,21 @@ def _classify_day(
     without_call = [DecidedWindow(a.start, a.outcome) for a in activities if a.outcome]
     _record(conn, report, without_call, now)
     for batch in _batches([a for a in activities if a.outcome is None]):
-        limit = limit_reached(cap, spend(conn, now), call_estimate(conn, len(batch), now))
-        if limit is not None:
-            raise SpendCapReached(limit)
-        _record(conn, report, _label_batch(conn, client, report, batch, now), now)
+        estimate = call_estimate(conn, len(batch), now)
+        if report.capped is None:
+            limit = limit_reached(cap, spend(conn, now), estimate)
+            report.capped = None if limit is None else Capped(limit, capped_until(limit, now))
+        if report.capped is not None:
+            capped = [DecidedWindow(a.start, WindowOutcome.CAPPED) for a in batch]
+            _record(conn, report, capped, now)
+            continue
+        try:
+            decided = _label_batch(conn, client, report, batch, now)
+        except ModelCallFailed as exc:
+            if exc.usage is None:
+                report.cost += estimate
+            raise
+        _record(conn, report, decided, now)
 
 
 def _label_batch(
@@ -325,10 +329,6 @@ def _record(
     report.blocks += record_windows(conn, report.run_id, windows, now=now)
     report.windows.update(window.outcome for window in windows)
     record_run_totals(conn, report.run_id, report.totals)
-
-
-def _capped(conn: sqlite3.Connection, span: tuple[datetime, datetime]) -> list[DecidedWindow]:
-    return [DecidedWindow(start, WindowOutcome.CAPPED) for start in pending_windows(conn, *span)]
 
 
 def _notify_capped(host: Host, capped: Capped, cap: SpendCap) -> None:

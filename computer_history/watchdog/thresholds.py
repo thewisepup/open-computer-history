@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 
-from computer_history.sources.capture_spool import read_config_section
+from computer_history.sources.capture_spool import number_in_range, read_config_section
 from computer_history.watchdog.checks import Check
 
 WATCHDOG_KEY = "watchdog"
@@ -36,11 +36,7 @@ def read_thresholds(config: Path) -> Thresholds:
         if key not in section.values:
             continue
         value = section.values[key]
-        if (
-            isinstance(value, int | float)
-            and not isinstance(value, bool)
-            and MIN_SILENT_MINUTES <= value <= MAX_SILENT_MINUTES
-        ):
+        if number_in_range(value, MIN_SILENT_MINUTES, MAX_SILENT_MINUTES):
             silent_after[check] = timedelta(minutes=value)
             continue
         problems.append(

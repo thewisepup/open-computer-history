@@ -157,7 +157,10 @@ def report_lines(report: RunReport | None) -> list[str]:
         return ["Nothing to classify: ActivityWatch has settled no time yet."]
     span = f"{formatting.when(report.start)} to {formatting.when(report.end)}"
     if report.run_id is None:
-        return [f"Nothing to classify: every settled window from {span} is decided."]
+        return [
+            f"Nothing to classify: every settled window from {span} is decided.",
+            *_capped_lines(report),
+        ]
     windows = report.windows.total()
     return [
         f"Classified {windows} {formatting.plural('window', windows)} from {span}"
@@ -173,12 +176,14 @@ def report_lines(report: RunReport | None) -> list[str]:
 def _capped_lines(report: RunReport) -> list[str]:
     if report.capped is None:
         return []
-    left = report.windows[WindowOutcome.CAPPED]
-    return [
-        f"  capped: the {report.capped.limit.value} spend cap is reached;"
-        f" {left} {formatting.plural('window', left)} left until"
+    line = (
+        f"  capped: the {report.capped.limit.value} spend cap is reached until"
         f" {formatting.when(report.capped.until)}"
-    ]
+    )
+    left = report.windows[WindowOutcome.CAPPED]
+    if left:
+        line += f"; {left} {formatting.plural('window', left)} left for then"
+    return [line]
 
 
 def inspect_lines(audit: WindowAudit, *, show_prompt: bool) -> list[str]:

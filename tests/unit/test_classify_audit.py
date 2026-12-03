@@ -259,7 +259,7 @@ def test_runs_lists_recent_runs_with_outcome_cost_and_error_counts(
     assert out[1:] == [
         "Recent classification runs, newest first:",
         "  run 2  2026-11-18 04:00  failed (ModelTimeout)  22 windows (22 unobserved)  1 call,"
-        " 1 failed  $0.0000",
+        " 1 failed  $0.0004",
         "  run 1  2026-11-18 04:00  completed  2 windows (1 afk, 1 failed)  1 call, 1 failed"
         "  $0.0004",
     ]

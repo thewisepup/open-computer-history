@@ -237,7 +237,7 @@ def _classification(
         key,
         settings.cap,
         spend(conn, now),
-        current_cap(conn, now),
+        current_cap(conn, settings.cap, now),
         error,
         settings.problems,
         len(active_work_types(conn)),

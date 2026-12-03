@@ -25,6 +25,15 @@ OFF_THE_E2E_PATH = re.compile(
     r"|docs/agents/merge-risk-paths\.txt$"
     r"|\.github/workflows/(fix-conflicts|door|digest|pr-body)\.yml$)"
 )
+OFF_THE_DATA_PATH = re.compile(
+    r"^(tests/unit/|capture-agent/|formal/|\.(codex|agents|githooks)/"
+    r"|\.claude/(?!skills/verify-computer-history/scripts/)"
+    r"|scripts/(?!ci-changes$|pr-files$)"
+    r"|docs/agents/merge-risk-paths\.txt$"
+    r"|\.github/workflows/(fix-conflicts|door|digest|pr-body)\.yml$"
+    r"|computer_history/(model_eval/|host/live\.py$|stable/(?!__init__\.py$|layout\.py$)"
+    r"|cli/(agent_guard|backfill|backup|classify|install|logs|rebuild|update|watchdog)\.py$))"
+)
 AGENT = re.compile(
     r"^(capture-agent/|fixtures/spool/|\.github/workflows/ci\.yml$|scripts/(ci-changes|pr-files)$)"
 )
@@ -36,9 +45,10 @@ def is_doc(path: str) -> bool:
 
 def reaches(paths: list[str]) -> dict[str, bool]:
     if not paths:
-        return {"python": True, "e2e": True, "agent": True}
+        return {"python": True, "data": True, "e2e": True, "agent": True}
     return {
         "python": not all(is_doc(p) for p in paths),
+        "data": not all(is_doc(p) or OFF_THE_DATA_PATH.match(p) for p in paths),
         "e2e": not all(is_doc(p) or p in READ_BY_TESTS or OFF_THE_E2E_PATH.match(p) for p in paths),
         "agent": any(AGENT.match(p) for p in paths),
     }

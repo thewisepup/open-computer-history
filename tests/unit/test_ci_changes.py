@@ -25,22 +25,32 @@ def reaches(*paths: str) -> dict[str, bool]:
 
 
 @pytest.mark.parametrize(
-    ("paths", "python", "e2e", "agent"),
+    ("paths", "python", "data", "e2e", "agent"),
     [
-        (("GLOSSARY.md", "docs/milestones.md", ".claude/x/SKILL.md"), False, False, False),
-        (("docs/DESIGN.md",), True, False, False),
-        (("tests/unit/test_install.py", "computer_history/cli/install.py"), True, False, False),
-        (("computer_history/stable/install.py",), True, True, False),
-        (("computer_history/host/live.py",), True, True, False),
-        (("computer_history/cli/update.py", "README.md"), True, False, False),
-        (("scripts/preflight", "tests/unit/test_preflight.py"), True, False, False),
-        (("computer_history/cli/status.py",), True, True, False),
-        (("computer_history/sources/capture_spool/adapter.py",), True, True, False),
-        (("tests/data/test_synthetic_spool.py",), True, True, False),
-        (("capture-agent/Sources/CaptureAgent/SpoolWriter.swift",), True, True, True),
-        (("fixtures/spool/records.jsonl",), True, True, True),
-        ((".github/workflows/ci.yml",), True, True, True),
-        (("scripts/check-changed", "tests/unit/test_check_changed.py"), True, False, False),
+        (("GLOSSARY.md", "docs/milestones.md", ".claude/x/SKILL.md"), False, False, False, False),
+        (("docs/DESIGN.md",), True, True, False, False),
+        (
+            ("tests/unit/test_install.py", "computer_history/cli/install.py"),
+            True,
+            False,
+            False,
+            False,
+        ),
+        (("computer_history/stable/install.py",), True, False, True, False),
+        (("computer_history/stable/layout.py",), True, True, True, False),
+        (("computer_history/host/live.py",), True, False, True, False),
+        (("computer_history/model_eval/run.py",), True, False, True, False),
+        (("computer_history/classify/run.py",), True, True, True, False),
+        (("computer_history/cli/update.py", "README.md"), True, False, False, False),
+        (("scripts/preflight", "tests/unit/test_preflight.py"), True, False, False, False),
+        (("computer_history/cli/status.py",), True, True, True, False),
+        (("computer_history/sources/capture_spool/adapter.py",), True, True, True, False),
+        (("tests/data/test_synthetic_spool.py",), True, True, True, False),
+        ((".claude/skills/verify-computer-history/scripts/chv",), True, True, False, False),
+        (("capture-agent/Sources/CaptureAgent/SpoolWriter.swift",), True, False, True, True),
+        (("fixtures/spool/records.jsonl",), True, True, True, True),
+        ((".github/workflows/ci.yml",), True, True, True, True),
+        (("scripts/check-changed", "tests/unit/test_check_changed.py"), True, False, False, False),
         (
             (
                 "scripts/merge-risk",
@@ -56,6 +66,7 @@ def reaches(*paths: str) -> dict[str, bool]:
             True,
             False,
             False,
+            False,
         ),
         (
             (
@@ -68,17 +79,18 @@ def reaches(*paths: str) -> dict[str, bool]:
             True,
             False,
             False,
+            False,
         ),
-        (("scripts/pr-files",), True, True, True),
-        (("pyproject.toml",), True, True, False),
-        (("somewhere/new.py",), True, True, False),
-        ((), True, True, True),
+        (("scripts/pr-files",), True, True, True, True),
+        (("pyproject.toml",), True, True, True, False),
+        (("somewhere/new.py",), True, True, True, False),
+        ((), True, True, True, True),
     ],
 )
 def test_jobs_run_unless_every_path_is_known_not_to_reach_them(
-    paths: tuple[str, ...], python: bool, e2e: bool, agent: bool
+    paths: tuple[str, ...], python: bool, data: bool, e2e: bool, agent: bool
 ) -> None:
-    assert reaches(*paths) == {"python": python, "e2e": e2e, "agent": agent}
+    assert reaches(*paths) == {"python": python, "data": data, "e2e": e2e, "agent": agent}
 
 
 def test_every_markdown_file_the_code_names_runs_the_python_checks() -> None:

@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Print how long each CI job and its slowest steps took over recent runs, read through gh.
+
+    scripts/ci-timings                          # the last 30 completed CI runs, any branch
+    scripts/ci-timings --runs 50 --branch main
+    scripts/ci-timings --branch my-branch       # compare jobs that ran side by side on one branch
+
+A job counts once per run attempt it ran in, so a rerun adds a sample; a skipped job counts
+toward "skip". Times are wall
+clock from the job's start to its end, in minutes; queueing before the start is left out.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import subprocess
+from collections import defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+STEPS_SHOWN = 8
+
+
+@dataclass
+class Timings:
+    seconds: list[float] = field(default_factory=list)
+    skipped: int = 0
+
+    def row(self, name: str) -> str:
+        if not self.seconds:
+            return f"{name:40} {0:4} {self.skipped:5}"
+        ordered = sorted(self.seconds)
+        p90 = ordered[min(len(ordered) - 1, int(len(ordered) * 0.9))]
+        median = statistics.median(ordered)
+        return (
+            f"{name:40} {len(ordered):4} {self.skipped:5} {median / 60:6.1f} "
+            f"{p90 / 60:6.1f} {ordered[-1] / 60:6.1f} {sum(ordered) / 60:7.0f}"
+        )
+
+
+def _seconds(start: str | None, end: str | None) -> float | None:
+    if not start or not end:
+        return None
+    parse = datetime.fromisoformat
+    return (parse(end.replace("Z", "+00:00")) - parse(start.replace("Z", "+00:00"))).total_seconds()
+
+
+def summarize(
+    runs: Iterable[list[dict[str, Any]]],
+) -> tuple[dict[str, Timings], dict[str, Timings]]:
+    """Per-job and per-step timings from each run's jobs, as the GitHub jobs API returns them."""
+    jobs: dict[str, Timings] = defaultdict(Timings)
+    steps: dict[str, Timings] = defaultdict(Timings)
+    for run in runs:
+        for job in run:
+            took = _seconds(job.get("started_at"), job.get("completed_at"))
+            if job.get("conclusion") == "skipped" or took is None:
+                jobs[job["name"]].skipped += 1
+                continue
+            jobs[job["name"]].seconds.append(took)
+            for step in job.get("steps") or []:
+                step_took = _seconds(step.get("started_at"), step.get("completed_at"))
+                if step.get("conclusion") != "skipped" and step_took is not None:
+                    steps[f"{job['name']} | {step['name']}"[:40]].seconds.append(step_took)
+    return dict(jobs), dict(steps)
+
+
+def report(jobs: dict[str, Timings], steps: dict[str, Timings]) -> str:
+    header = f"{'':40} {'ran':>4} {'skip':>5} {'med':>6} {'p90':>6} {'max':>6} {'total':>7}"
+    by_total = sorted(jobs.items(), key=lambda item: -sum(item[1].seconds))
+    slowest = sorted(steps.items(), key=lambda item: -sum(item[1].seconds))[:STEPS_SHOWN]
+    return "\n".join(
+        [
+            "jobs (minutes)",
+            header,
+            *(timings.row(name) for name, timings in by_total),
+            "",
+            "slowest steps (minutes)",
+            header,
+            *(timings.row(name) for name, timings in slowest),
+        ]
+    )
+
+
+def _gh(*args: str) -> Any:
+    return json.loads(
+        subprocess.run(["gh", *args], capture_output=True, text=True, check=True).stdout
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--runs", type=int, default=30, help="completed runs to read (default 30)")
+    parser.add_argument("--workflow", default="ci.yml")
+    parser.add_argument("--branch")
+    args = parser.parse_args()
+
+    listing = ["run", "list", "--workflow", args.workflow, "--status", "completed"]
+    listing += ["--limit", str(args.runs), "--json", "databaseId"]
+    if args.branch:
+        listing += ["--branch", args.branch]
+    ids = [run["databaseId"] for run in _gh(*listing)]
+    runs = [
+        _gh("api", f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs?filter=all&per_page=100")[
+            "jobs"
+        ]
+        for run_id in ids
+    ]
+    print(f"{len(runs)} runs of {args.workflow}" + (f" on {args.branch}" if args.branch else ""))
+    print(report(*summarize(runs)))
+
+
+if __name__ == "__main__":
+    main()

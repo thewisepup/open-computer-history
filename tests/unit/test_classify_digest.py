@@ -18,6 +18,7 @@ from computer_history.classify import (
     API_KEY_SERVICES,
     ModelRequest,
     Role,
+    SourceHealth,
     classify_once,
 )
 from computer_history.classify import prompt as classify_prompt
@@ -151,7 +152,7 @@ def test_digest_shows_coverage_apps_by_attended_time_short_urls_and_only_novel_t
     assert code == 0, err
     [request] = model.requests
     digest = digests(request)[morning.key(0)]
-    assert digest.splitlines()[0].endswith("attended 3m · AFK 1m · unobserved 1m")
+    assert digest.splitlines()[0].endswith("attended 3m30s · AFK 1m · unobserved 30s")
     assert [line.split(" (")[0] for line in digest.splitlines()[1:] if line[0] != " "] == [
         "Cursor",
         "Google Chrome",
@@ -189,7 +190,7 @@ def test_recognized_text_repeats_nothing_window_text_gave_and_no_window_shares_i
 
 
 def test_over_budget_text_is_shared_by_attended_time_with_a_minimum_and_marked_as_cut(
-    conn: sqlite3.Connection, morning: History
+    conn: sqlite3.Connection, morning: History, tmp_path: Path
 ) -> None:
     morning.afk(0, 5)
     morning.focus(0, 4.25, "Cursor", "main.py")
@@ -206,7 +207,9 @@ def test_over_budget_text_is_shared_by_attended_time_with_a_minimum_and_marked_a
     morning.settle(5)
     model = LabellingModel()
 
-    report = classify_once(conn, model, now=NOW, text_budget=1000)
+    report = classify_once(
+        conn, model, now=NOW, health=SourceHealth(tmp_path / "spool"), text_budget=1000
+    )
 
     assert report is not None
     shown = texts(digests(model.requests[0])[morning.key(0)])

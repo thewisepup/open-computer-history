@@ -283,8 +283,20 @@ The model's validated answer for one classification window: project, work type, 
 _Avoid_: Prediction, result, classification
 
 **Classified frontier**:
-How far classification has got, kept as a ledger with one row per classification window: its outcome (labelled, AFK, empty, unobserved, failed or capped), the sources missing when it was decided, and its window label. A window with no row is still to do; redoing time means deleting its rows.
+How far classification has got, kept as a ledger with one row per classification window: its outcome (labelled, AFK, empty, unobserved, failed or capped), its missing streams, and its window label. A window with no row is still to do; redoing time means deleting its rows.
 _Avoid_: Watermark, cursor, progress (that word is ingest's)
+
+**Stalled stream**:
+A stream classification stops waiting for: an ActivityWatch stream whose settled-until hasn't moved for 2 hours while the watchdog says ActivityWatch stopped reporting, or the capture streams when finished spool files have waited 2 hours or the spool can't be read.
+_Avoid_: Dead source, stuck, missing
+
+**Missing stream**:
+A stream a classification window was decided without, because it was stalled, the watchdog said the capture agent was dead, or its records were still in the spool. Kept on the window's ledger row; commands say "decided without".
+_Avoid_: Missing source, gap, unobserved (that is a window's outcome)
+
+**Late data**:
+Observations of a missing stream inside a classification window, stored after the run that decided it. The next run takes that window again, keeping its old label until the new one is written; nothing else is reopened.
+_Avoid_: Backfill, re-label (that is for a changed project set)
 
 **Call audit**:
 One row per model call, kept for 30 days: the exact prompt, the raw reply, the validation errors, tokens, cost and latency. `classify inspect` reads it back for a classification window; the log names a call only by its id.

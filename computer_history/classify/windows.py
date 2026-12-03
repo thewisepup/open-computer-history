@@ -4,9 +4,10 @@ import re
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import Enum
+from pathlib import Path
 from typing import TypeVar
 from urllib.parse import urlsplit
 
@@ -17,7 +18,14 @@ from computer_history.sources.activitywatch import (
     AfkSpan,
     stored_afk_spans,
 )
-from computer_history.sources.capture_spool import SCREENSHOT_SOURCE, WINDOW_TEXT_SOURCE
+from computer_history.sources.capture_spool import (
+    CAPTURE_TOLERANCE,
+    SCREENSHOT_SOURCE,
+    SPOOL_STREAMS,
+    WINDOW_TEXT_SOURCE,
+    SpoolError,
+    spool_backlog,
+)
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
     SignalSpan,
@@ -29,6 +37,7 @@ from computer_history.store import (
 )
 
 HORIZON = timedelta(days=14)
+STALLED_AFTER = timedelta(hours=2)
 SETTLED_STREAMS = (WINDOW_SOURCE, AFK_SOURCE, WEB_SOURCE)
 MAX_TITLES_PER_APP = 8
 MAX_URLS_PER_APP = 8
@@ -98,17 +107,43 @@ class BatchCaptures:
     unmatched: int
 
 
+@dataclass(frozen=True)
+class SourceHealth:
+    """Where the spool is and what the running watchdog last judged of the sources."""
+
+    spool: Path
+    agent_dead_since: datetime | None = None
+    activitywatch_down: bool = False
+
+
+@dataclass(frozen=True)
+class SettledSpan:
+    """The whole classification windows a run may take, and since when each missing stream has
+    been missing."""
+
+    start: datetime
+    end: datetime
+    missing_since: Mapping[str, datetime]
+
+    def missing_streams(self, window: datetime) -> tuple[str, ...]:
+        """The streams missing since before the window ends."""
+        end = window + CLASSIFICATION_WINDOW
+        return tuple(sorted(s for s, since in self.missing_since.items() if since < end))
+
+
 def grid_floor(at: datetime) -> datetime:
     """The start of the classification window holding the instant."""
     at = at.astimezone(UTC)
     return at.replace(minute=at.minute - at.minute % 5, second=0, microsecond=0)
 
 
-def settled_range(conn: sqlite3.Connection, now: datetime) -> Interval | None:
-    """The span of whole classification windows ActivityWatch has settled, from where its history
-    begins but no earlier than the horizon, or None when nothing has settled."""
+def settled_range(
+    conn: sqlite3.Connection, now: datetime, health: SourceHealth
+) -> SettledSpan | None:
+    """The whole windows every working stream has settled, with the missing streams in them, or
+    None when ActivityWatch has settled nothing."""
     settled = [
-        progress.settled_until
+        (stream, progress.settled_until, progress.advanced_at)
         for stream in SETTLED_STREAMS
         if (progress := get_progress(conn, stream)) is not None
         and progress.settled_until is not None
@@ -116,9 +151,58 @@ def settled_range(conn: sqlite3.Connection, now: datetime) -> Interval | None:
     first = first_observation_at(conn, SETTLED_STREAMS)
     if not settled or first is None:
         return None
+    missing_since: dict[str, datetime] = {}
+    bounds = [now]
+    for stream, until, moved_at in settled:
+        if health.activitywatch_down and now - moved_at >= STALLED_AFTER:
+            _miss(missing_since, [stream], until)
+        else:
+            bounds.append(until)
+    captured = {
+        stream: progress.settled_until
+        for stream in SPOOL_STREAMS
+        if (progress := get_progress(conn, stream)) is not None
+    }
+    newest = max((at for at in captured.values() if at is not None), default=first)
+    match _spool_state(health.spool, now):
+        case _Spool.WAITING:
+            bounds.append(newest)
+        case _Spool.STALLED | _Spool.OPEN:
+            _miss(missing_since, list(captured) or SPOOL_STREAMS, newest)
+        case _Spool.EMPTY:
+            pass
+    if health.agent_dead_since is not None:
+        _miss(missing_since, list(captured), health.agent_dead_since)
     start = max(grid_floor(first), grid_floor(now - HORIZON))
-    end = grid_floor(min(*settled, now))
-    return (start, end) if start < end else None
+    end = grid_floor(min(bounds))
+    return SettledSpan(start, end, missing_since) if start < end else None
+
+
+def _miss(missing_since: dict[str, datetime], streams: Iterable[str], since: datetime) -> None:
+    for stream in streams:
+        missing_since[stream] = min(since, missing_since.get(stream, since))
+
+
+class _Spool(Enum):
+    """Unstored records: none, only in the agent's open file, in finished files waiting, or in
+    finished files waiting longer than STALLED_AFTER or a spool that cannot be read."""
+
+    EMPTY = "empty"
+    OPEN = "open"
+    WAITING = "waiting"
+    STALLED = "stalled"
+
+
+def _spool_state(folder: Path, now: datetime) -> _Spool:
+    try:
+        backlog = spool_backlog(folder)
+    except SpoolError:
+        return _Spool.STALLED
+    if backlog.waiting:
+        finished = backlog.oldest_finished_at
+        stuck = finished is not None and now - finished >= STALLED_AFTER
+        return _Spool.STALLED if stuck else _Spool.WAITING
+    return _Spool.OPEN if backlog.unstored else _Spool.EMPTY
 
 
 def pending_windows(conn: sqlite3.Connection, start: datetime, end: datetime) -> list[datetime]:
@@ -140,7 +224,7 @@ def observe_windows(conn: sqlite3.Connection, starts: Sequence[datetime]) -> lis
     start, end = min(starts), max(starts) + CLASSIFICATION_WINDOW
     afk = _by_window(stored_afk_spans(conn, start, end), lambda span: (span.start, span.end))
     signals = _by_window(
-        signals_between(conn, (WINDOW_SOURCE, WEB_SOURCE), start, end),
+        signals_between(conn, (WINDOW_SOURCE, WEB_SOURCE, *SPOOL_STREAMS), start, end),
         lambda span: (span.started_at, span.ended_at),
     )
     return [_activity(window, afk.get(window, []), signals.get(window, [])) for window in starts]
@@ -167,6 +251,14 @@ def _activity(
     active = _minus(
         _union(_clip([(s.start, s.end) for s in afk_spans if not s.afk], start, end)), afk
     )
+    captures = [s for s in signals if s.source in SPOOL_STREAMS and (s.app or s.title)]
+    judged = _union([*afk, *active])
+    vouched = [
+        (c.started_at - CAPTURE_TOLERANCE, c.started_at + CAPTURE_TOLERANCE) for c in captures
+    ]
+    active = _union([*active, *_minus(_clip(vouched, start, end), judged)])
+    focused = _union((s.started_at, s.ended_at) for s in signals if s.source == WINDOW_SOURCE)
+    signals = [*signals, *_capture_focus(captures, focused)]
     attended, away = _seconds(active), _seconds(afk)
     unobserved = (end - start).total_seconds() - attended - away
     apps = _app_times(start, end, active, signals)
@@ -248,6 +340,24 @@ def _random_case(run: str) -> bool:
     share = sum(c.isupper() for c in letters) / len(letters)
     low, high = TOKEN_UPPER_SHARE
     return low <= share <= high
+
+
+def _capture_focus(captures: Sequence[SignalSpan], focused: Sequence[Interval]) -> list[SignalSpan]:
+    """Captures standing in for window focus where there is none, each focused from its capture
+    until the next, at most the capture tolerance either side."""
+    ordered = sorted(captures, key=lambda c: c.started_at)
+    times = [c.started_at for c in ordered]
+    focus: list[SignalSpan] = []
+    floor = datetime.min.replace(tzinfo=UTC)
+    for i, capture in enumerate(ordered):
+        at = capture.started_at
+        begin = max(at - CAPTURE_TOLERANCE, floor)
+        floor = min([at + CAPTURE_TOLERANCE, *times[i + 1 : i + 2]])
+        focus += [
+            replace(capture, source=WINDOW_SOURCE, started_at=a, ended_at=b)
+            for a, b in _minus([(begin, floor)], focused)
+        ]
+    return focus
 
 
 def _app_times(

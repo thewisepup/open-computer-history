@@ -227,7 +227,8 @@ def _classification(
     work_types = nudge = None
     if conn is not None:
         spent, capped = spend(conn, now), current_cap(conn, now)
-        work_types, nudge = len(active_work_types(conn)), work_type_nudge(conn, now=now)
+        work_types = len(active_work_types(conn))
+        nudge = work_type_nudge(conn, work_types, now=now)
     key_error = None
     try:
         key = ApiKeyState.SET if api_key_set(host, profile) else ApiKeyState.UNSET

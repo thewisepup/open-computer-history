@@ -9,11 +9,13 @@ import pytest
 from cli_output import STATUS, PinNow, RunCli, section
 from fake_host import FakeHost
 
-from computer_history.classify import MAX_PROMPT_LINE_LENGTH
+from computer_history.classify import MAX_PROMPT_LINE_LENGTH, add_new_work_types
+from computer_history.classify import work_types as classify_work_types
 from computer_history.cli import app as cli_app
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
     DecidedWindow,
+    NewWorkType,
     WindowLabel,
     WindowOutcome,
     record_windows,
@@ -156,6 +158,30 @@ def test_a_field_before_any_type_is_a_usage_error(work_types: RunWorkTypes) -> N
         work_types("add", "--definition", "x", "--type", "writing")
 
     assert exited.value.code == 2
+
+
+def test_a_name_taken_after_the_check_is_refused_and_nothing_is_stored(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn.execute(
+        "INSERT INTO work_types (name, match_key, definition, status, created_at)"
+        " VALUES ('coding', 'coding', 'writing code', 'archived', '2026-11-01T00:00:00Z')"
+    )
+    checked_in_transaction: list[bool] = []
+
+    def stale_names(read: sqlite3.Connection) -> dict[str, str]:
+        checked_in_transaction.append(read.in_transaction)
+        return {}
+
+    monkeypatch.setattr(classify_work_types, "work_type_names", stale_names)
+
+    with pytest.raises(classify_work_types.WorkTypeRefused, match="added meanwhile"):
+        add_new_work_types(
+            conn, [NewWorkType("drafting", "x"), NewWorkType("coding", "y")], now=NOW
+        )
+
+    assert checked_in_transaction == [True]
+    assert [row[0] for row in stored(conn)] == ["coding"]
 
 
 def label_windows(conn: sqlite3.Connection, count: int, *, end: datetime) -> None:

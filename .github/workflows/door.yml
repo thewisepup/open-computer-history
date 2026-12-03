@@ -19,6 +19,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      id-token: write # exchanged for the Claude app's token, so an approved merge starts main's workflows
     env:
       GH_TOKEN: ${{ github.token }}
       PR: ${{ github.event.pull_request.number }}
@@ -43,23 +44,95 @@ jobs:
             --labels-file "$RUNNER_TEMP/labels" --body-file "$RUNNER_TEMP/body" > "$RUNNER_TEMP/notice"
           cat "$RUNNER_TEMP/notice"
           if [ -s "$RUNNER_TEMP/notice" ]; then echo "one_way=yes" >> "$GITHUB_OUTPUT"; fi
+      - name: Record Brandon's approval
+        # The label event's head is the commit Brandon approved; a push after it gets its own run.
+        if: >-
+          steps.judge.outputs.one_way == 'yes' && github.event.action == 'labeled'
+          && github.event.label.name == 'approved'
+          && github.event.sender.login == github.repository_owner
+        run: |
+          live=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)
+          if [ "$live" = "$HEAD_SHA" ]; then
+            python3 scripts/merge-risk mark --sha "$HEAD_SHA" --by label > "$RUNNER_TEMP/marker"
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F "body=@$RUNNER_TEMP/marker" > /dev/null
+          fi
+      - name: Check the approval
+        # Judged against the live head: auto-merge merges that, whichever event started this run.
+        id: approval
+        if: steps.judge.outputs.one_way == 'yes'
+        run: |
+          live=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)
+          [[ "$live" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name' > "$RUNNER_TEMP/labels"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+            --jq '.[] | {user: .user.login, body, created_at, updated_at} | @json' > "$RUNNER_TEMP/comments"
+          python3 scripts/merge-risk approval --head "$live" --pr "$PR" \
+            --labels-file "$RUNNER_TEMP/labels" --comments-file "$RUNNER_TEMP/comments" \
+            --revocation-file "$RUNNER_TEMP/revocation" > "$RUNNER_TEMP/approval"
+          cat "$RUNNER_TEMP/approval"
+          grep -xE 'approval=(approved|none|revoked)' "$RUNNER_TEMP/approval" >> "$GITHUB_OUTPUT"
+          echo "live=$live" >> "$GITHUB_OUTPUT"
       - name: Label a one-way pull request
         if: steps.judge.outputs.one_way == 'yes'
         run: |
           gh label create door:one-way --repo "$GITHUB_REPOSITORY" --color B60205 --force \
             --description "Hard to reverse: never auto-merged, Brandon merges it" 2>/dev/null || true
           gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/labels" -f 'labels[]=door:one-way' > /dev/null
+      - name: Take off an approval that doesn't cover the head
+        # Only the judge group revokes, so two runs never take the label off or comment twice.
+        if: steps.approval.outputs.approval == 'revoked' && github.event.action != 'auto_merge_enabled'
+        run: |
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/approved" > /dev/null
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F "body=@$RUNNER_TEMP/revocation" > /dev/null
       - name: Turn auto-merge off
-        if: steps.judge.outputs.one_way == 'yes'
+        if: steps.judge.outputs.one_way == 'yes' && steps.approval.outputs.approval != 'approved'
         run: |
           armed() { gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json autoMergeRequest --jq '.autoMergeRequest != null'; }
           if [ "$(armed)" = true ]; then
             gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --disable-auto || true
           fi
           [ "$(armed)" = false ]
+      - name: Turn auto-merge on for an approved head
+        # Armed by the Claude app, not this job's token: a merge by GITHUB_TOKEN starts no workflow
+        # on main (CI for the release gate, the conflict fixer for the other pull requests).
+        # --match-head-commit refuses to arm if the head moved since the approval was checked.
+        if: steps.approval.outputs.approval == 'approved' && github.event.action != 'auto_merge_enabled'
+        env:
+          LIVE: ${{ steps.approval.outputs.live }}
+        run: |
+          armed() { gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json autoMergeRequest --jq '.autoMergeRequest != null'; }
+          if [ "$(armed)" = true ]; then
+            echo "auto-merge is already on"
+          else
+            # The Claude app's token, as fix-conflicts.yml's land job gets it.
+            app=""
+            oidc=$(curl -q -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=claude-code-github-action" | jq -r '.value // empty') || oidc=""
+            if [ -n "$oidc" ]; then
+              echo "::add-mask::$oidc"
+              app=$(curl -q -sSf -X POST -H "Authorization: Bearer $oidc" \
+                https://api.anthropic.com/api/github/github-app-token-exchange | jq -r '.token // .app_token // empty') || app=""
+            fi
+            if [ -n "$app" ]; then
+              echo "::add-mask::$app"
+              trap 'curl -q -sS -o /dev/null -X DELETE -H "Accept: application/vnd.github+json" -H "Authorization: Bearer $app" https://api.github.com/installation/token || true' EXIT
+            fi
+            if [ -z "$app" ] || ! GH_TOKEN="$app" gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" \
+              --auto --squash --match-head-commit "$LIVE"; then
+              echo "::warning::could not turn auto-merge on"
+              gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body \
+                "Brandon's approval covers \`${LIVE:0:12}\`, but \`door\` couldn't turn auto-merge on with the Claude app's token. Merge it by hand, or take the \`approved\` label off and add it again to retry."
+            fi
+          fi
       - name: Post or update the one-way notice
         if: steps.judge.outputs.one_way == 'yes' && github.event.action != 'auto_merge_enabled'
+        env:
+          APPROVAL: ${{ steps.approval.outputs.approval }}
         run: |
+          approved=()
+          if [ "$APPROVAL" = approved ]; then approved=(--approved); fi
+          python3 scripts/merge-risk notice --base HEAD --head "$HEAD_SHA" --pr "$PR" "${approved[@]}" \
+            --labels-file "$RUNNER_TEMP/labels" --body-file "$RUNNER_TEMP/body" > "$RUNNER_TEMP/notice"
           ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
             --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- door-notice -->"))) | .id')
           id=${ids%%$'\n'*}

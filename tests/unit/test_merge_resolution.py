@@ -31,6 +31,7 @@ def load_script() -> ModuleType:
 
 merge_resolution = load_script()
 Side = merge_resolution.Side
+Approval = merge_resolution.Approval
 
 Files = dict[str, str | bytes | None]
 
@@ -360,11 +361,14 @@ def test_a_binary_conflict_is_not_text(tmp_path: Path) -> None:
     assert (f.conflicted, f.not_text) == (True, True)
 
 
-def run_main(repo: Path, judged: str | None = "door=two-way\n") -> list[str]:
+def run_main(
+    repo: Path, judged: str | None = "door=two-way\n", approved: bool = False
+) -> list[str]:
     scratch = repo / ".git"
     (scratch / "labels").write_text("")
     args = ["--merge", "HEAD", "--base-name", "main", "--labels-file", str(scratch / "labels")]
-    args += ["--account", str(scratch / "account.md")]
+    args += ["--account", str(scratch / "account.md"), "--pr", "319"]
+    args += ["--approved"] if approved else []
     if judged is not None:
         (scratch / "judged").write_text(judged)
         args += ["--judged", str(scratch / "judged")]
@@ -388,8 +392,14 @@ SIMPLE: dict[str, Files] = {
 def test_the_command_prints_fixed_tokens_and_writes_the_account(tmp_path: Path) -> None:
     repo = merged(tmp_path, **SIMPLE, resolution={"m.py": "x = 2\nx = 3\n"})
 
-    assert run_main(repo) == ["paths=ok", "secret=no", "protected=no", "one_way=no"]
-    assert run_main(repo, judged=None)[-1] == "one_way=yes"
+    assert run_main(repo) == [
+        "paths=ok",
+        "secret=no",
+        "protected=no",
+        "one_way=no",
+        "approval=none",
+    ]
+    assert run_main(repo, judged=None)[-2] == "one_way=yes"
     assert (
         (repo / ".git" / "account.md")
         .read_text()
@@ -499,3 +509,53 @@ def test_the_account_names_sides_and_quotes_lines_without_backticks_or_secrets()
         "there: `a = 'b'`, `token = '[redacted]'`, `c` and 1 more, and dropped this branch's "
         "side of a conflict entirely, and dropped `main`'s side of 2 conflicts entirely."
     )
+
+
+@pytest.mark.parametrize(
+    ("approved", "files", "expected"),
+    [
+        (False, [resolution()], Approval.NONE),
+        (False, [resolution(invented=["x = 4"])], Approval.NONE),
+        (True, [resolution(), resolution(path="n.py", whole=Side.OURS)], Approval.CARRIES),
+        (True, [resolution(), resolution(path="n.py", invented=["x = 4"])], Approval.REVOKED),
+        (True, [resolution(dropped=[Side.THEIRS])], Approval.REVOKED),
+        (True, [resolution(conflicted=False, outside=True)], Approval.REVOKED),
+        (True, [resolution(not_text=True)], Approval.REVOKED),
+    ],
+    ids=[
+        "unapproved",
+        "unapproved-rewrite",
+        "kept-both",
+        "invented",
+        "dropped",
+        "outside",
+        "not-text",
+    ],
+)
+def test_an_approval_carries_over_only_a_merge_that_kept_both_sides(
+    approved: bool, files: list[Any], expected: Any
+) -> None:
+    assert merge_resolution.carried(approved, files) is expected
+
+
+def test_the_account_says_whether_the_approval_carried_over() -> None:
+    files = [resolution(invented=["x = 4"])]
+    verdict = merge_resolution.door("door=two-way\n", {"door:one-way"}, files)
+
+    carries = merge_resolution.account([resolution()], verdict, "main", Approval.CARRIES, "319")
+    revoked = merge_resolution.account(files, verdict, "main", Approval.REVOKED, "319")
+
+    assert "Brandon's approval carries over" in carries
+    assert "Auto-merge is off" not in carries
+    assert "Brandon's approval doesn't carry over" in revoked
+    assert "`gh pr edit 319 --add-label approved`" in revoked
+    assert "Auto-merge is off: Brandon merges this himself." in revoked
+
+
+def test_the_command_carries_an_approval_over_a_merge_that_kept_both_sides(tmp_path: Path) -> None:
+    repo = merged(tmp_path / "kept", **SIMPLE, resolution={"m.py": "x = 2\nx = 3\n"})
+    rewritten = merged(tmp_path / "rewritten", **SIMPLE, resolution={"m.py": "x = 5\n"})
+
+    assert run_main(repo, approved=True)[-1] == "approval=carries"
+    assert run_main(rewritten, approved=True)[-1] == "approval=revoked"
+    assert run_main(rewritten)[-1] == "approval=none"

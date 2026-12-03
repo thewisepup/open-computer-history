@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -32,6 +33,7 @@ def load_script() -> ModuleType:
 merge_risk = load_script()
 Door = merge_risk.Door
 Trigger = merge_risk.Trigger
+Approval = merge_risk.Approval
 RULES_TEXT = (REPO / merge_risk.RULES).read_text(encoding="utf-8")
 RULES = merge_risk.parse_rules(RULES_TEXT)
 
@@ -714,7 +716,9 @@ def test_a_strictness_change_counts_as_loosening_unless_it_clearly_tightens(
 ONE_WAY = merge_risk.ONE_WAY_LABEL
 REASON = "5 guardrail: guard/hook.py (guard/**)"
 HEADLINE = (
-    "One-way door: auto-merge is off. Brandon merges this himself after reading the decision box."
+    "One-way door: auto-merge is off. Brandon reads the decision box, then merges this himself"
+    " or approves it with `gh pr edit <number> --add-label approved`, and it merges itself once"
+    " CI is green."
 )
 NO_BOX = "the description doesn't open with a decision box"
 
@@ -978,10 +982,174 @@ def test_door_finds_its_own_comment_by_the_marker_the_script_writes() -> None:
 
 
 @pytest.mark.parametrize("workflow", sorted(p.name for p in WORKFLOWS.glob("*.yml")))
-def test_no_workflow_turns_auto_merge_on_or_removes_the_one_way_label(workflow: str) -> None:
+def test_only_an_approval_turns_auto_merge_on_and_nothing_removes_the_one_way_label(
+    workflow: str,
+) -> None:
     text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+    arming = [step for step in steps(text) if "--auto " in step or step.rstrip().endswith("--auto")]
 
     for merge in re.findall(r"gh pr merge[^\n]*", text):
-        assert "--disable-auto" in merge, merge
+        assert "--disable-auto" in merge or (workflow == "door.yml" and arming), merge
+    if workflow == "door.yml":
+        assert len(arming) == 1
+        assert "if: steps.approval.outputs.approval == 'approved'" in arming[0]
+        assert "--match-head-commit" in arming[0]
+    else:
+        assert arming == []
     assert f"labels/{ONE_WAY}" not in text
     assert "--remove-label" not in text
+
+
+SHA = "a" * 40
+OTHER = "b" * 40
+WHEN = "2026-12-01T10:00:00Z"
+
+
+def bot_comment(
+    body: str, user: str = "github-actions[bot]", edited: bool = False
+) -> dict[str, object]:
+    return {
+        "user": user,
+        "body": body,
+        "created_at": WHEN,
+        "updated_at": "2026-12-01T11:00:00Z" if edited else WHEN,
+    }
+
+
+def marker(sha: str = SHA, by: str = "label") -> str:
+    return merge_risk.approval_marker(sha, by)
+
+
+@pytest.mark.parametrize(
+    ("labels", "comments", "expected"),
+    [
+        (set(), [bot_comment(marker())], Approval.NONE),
+        ({"approved"}, [bot_comment(marker())], Approval.APPROVED),
+        (
+            {"approved"},
+            [bot_comment(marker(OTHER)), bot_comment(marker(by="fixer"))],
+            Approval.APPROVED,
+        ),
+        ({"approved"}, [], Approval.REVOKED),
+        ({"approved"}, [bot_comment(marker(OTHER))], Approval.REVOKED),
+        ({"approved"}, [bot_comment(marker(), user="thewisepup")], Approval.REVOKED),
+        ({"approved"}, [bot_comment(marker(), edited=True)], Approval.REVOKED),
+        ({"approved"}, [bot_comment("Quoting it:\n" + marker())], Approval.REVOKED),
+        ({"approved"}, [bot_comment(marker(SHA[:12]))], Approval.REVOKED),
+    ],
+    ids=[
+        "no-label",
+        "label-and-marker",
+        "marker-among-others",
+        "label-without-marker",
+        "marker-for-an-older-head",
+        "marker-written-by-a-person",
+        "marker-edited-after-posting",
+        "marker-not-on-the-first-line",
+        "short-sha",
+    ],
+)
+def test_an_approval_covers_only_the_head_a_bot_recorded_it_for(
+    labels: set[str], comments: list[dict[str, object]], expected: object
+) -> None:
+    assert merge_risk.approval(SHA, labels, comments) is expected
+
+
+def test_the_approved_notice_says_auto_merge_is_on_and_what_revokes_it() -> None:
+    text = merge_risk.notice(Door.ONE_WAY, [REASON], set(), FILLED_BOX, approved=True, pr="319")
+
+    assert text is not None
+    assert "One-way door, approved:" in text
+    assert "auto-merge is on" in text
+    assert "--add-label" not in text
+
+
+def test_the_unapproved_notice_names_the_pull_request_in_the_approve_command() -> None:
+    text = merge_risk.notice(Door.ONE_WAY, [REASON], set(), FILLED_BOX, pr="319")
+
+    assert text is not None
+    assert "`gh pr edit 319 --add-label approved`" in text
+
+
+def approval_cli(
+    tmp_path: Path, labels: str, comments: list[dict[str, object]]
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    (tmp_path / "labels").write_text(labels)
+    (tmp_path / "comments").write_text("".join(json.dumps(c) + "\n" for c in comments))
+    revocation = tmp_path / "revocation"
+    done = script(
+        tmp_path,
+        *("approval", "--head", SHA, "--pr", "319"),
+        *("--labels-file", str(tmp_path / "labels")),
+        *("--comments-file", str(tmp_path / "comments")),
+        *("--revocation-file", str(revocation)),
+    )
+    return done, revocation
+
+
+def test_the_approval_command_prints_a_token_and_writes_a_revocation_only_when_revoked(
+    tmp_path: Path,
+) -> None:
+    approved, revocation = approval_cli(tmp_path, "approved\n", [bot_comment(marker())])
+    assert (approved.returncode, approved.stdout) == (0, "approval=approved\n")
+    assert not revocation.exists()
+
+    none, revocation = approval_cli(tmp_path, "door:one-way\n", [])
+    assert (none.returncode, none.stdout) == (0, "approval=none\n")
+    assert not revocation.exists()
+
+    revoked, revocation = approval_cli(tmp_path, "approved\n", [bot_comment(marker(OTHER))])
+    assert (revoked.returncode, revoked.stdout) == (0, "approval=revoked\n")
+    text = revocation.read_text()
+    assert text.startswith(
+        f"Removed the `approved` label: no approval by Brandon covers the head `{SHA[:12]}`"
+    )
+    assert "`gh pr edit 319 --add-label approved`" in text
+
+
+def test_the_approval_command_fails_on_comments_it_cant_read(tmp_path: Path) -> None:
+    done, _ = approval_cli(tmp_path, "approved\n", [])
+    (tmp_path / "comments").write_text("not json\n")
+    done = script(
+        tmp_path,
+        *("approval", "--head", SHA),
+        *("--labels-file", str(tmp_path / "labels")),
+        *("--comments-file", str(tmp_path / "comments")),
+        *("--revocation-file", str(tmp_path / "revocation")),
+    )
+
+    assert (done.returncode, done.stdout) == (2, "")
+
+
+def test_the_mark_command_writes_a_marker_the_approval_check_reads_back(tmp_path: Path) -> None:
+    for by in ("label", "fixer"):
+        done = script(tmp_path, "mark", "--sha", SHA, "--by", by)
+
+        assert done.returncode == 0
+        assert merge_risk.approved_shas([bot_comment(done.stdout)]) == {SHA}
+    assert script(tmp_path, "mark", "--sha", SHA[:12], "--by", "label").returncode == 2
+
+
+def test_door_records_an_approval_only_from_the_repository_owners_label() -> None:
+    (record,) = [step for step in steps(DOOR_WORKFLOW) if "mark --sha" in step]
+
+    assert "github.event.label.name == 'approved'" in record
+    assert "github.event.sender.login == github.repository_owner" in record
+    assert '[ "$live" = "$HEAD_SHA" ]' in record
+
+
+def test_door_keeps_auto_merge_on_only_for_an_approved_head() -> None:
+    (disable,) = [step for step in steps(DOOR_WORKFLOW) if "--disable-auto" in step]
+    (revoke,) = [step for step in steps(DOOR_WORKFLOW) if "labels/approved" in step]
+
+    assert "steps.approval.outputs.approval != 'approved'" in disable
+    assert "-X DELETE" in revoke
+    assert "if: steps.approval.outputs.approval == 'revoked'" in revoke
+
+
+def test_the_conflict_fixer_records_a_carried_approval_before_it_pushes() -> None:
+    fixer = (WORKFLOWS / "fix-conflicts.yml").read_text(encoding="utf-8")
+    (push,) = [step for step in steps(fixer) if "push -q origin" in step]
+
+    assert push.index('mark --sha "$RESULT" --by fixer') < push.index("push -q origin")
+    assert 'if [ "$APPROVAL" != carries ]; then' in push

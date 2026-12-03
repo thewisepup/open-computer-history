@@ -477,22 +477,37 @@ jobs:
           mkdir -p "$t"
           git show "origin/$DEFAULT_BRANCH:scripts/merge-resolution" > "$t/merge-resolution" || finish needs-you judge
           gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name' > "$t/labels" || finish needs-you labels
+          gh api --paginate "repos/$REPO/issues/$PR/comments" \
+            --jq '.[] | {user: .user.login, body, created_at, updated_at} | @json' > "$t/comments" || finish needs-you labels
           judged=()
-          if git show "origin/$DEFAULT_BRANCH:scripts/merge-risk" > "$t/merge-risk" \
-            && python3 -I "$t/merge-risk" judge --base "origin/$BASE_BRANCH" --head "$result" > "$t/judged"; then
-            judged=(--judged "$t/judged")
+          approved=()
+          if git show "origin/$DEFAULT_BRANCH:scripts/merge-risk" > "$t/merge-risk"; then
+            if python3 -I "$t/merge-risk" judge --base "origin/$BASE_BRANCH" --head "$result" > "$t/judged"; then
+              judged=(--judged "$t/judged")
+            fi
+            # Brandon's approval of the tip this merge builds on; door checks the merge's own.
+            if python3 -I "$t/merge-risk" approval --head "$(git rev-parse "$result^1")" \
+              --labels-file "$t/labels" --comments-file "$t/comments" \
+              --revocation-file "$t/revocation" > "$t/approval" \
+              && grep -qx 'approval=approved' "$t/approval"; then
+              approved=(--approved)
+            fi
           fi
           python3 -I "$t/merge-resolution" --merge "$result" --base-name "$BASE_BRANCH" "${judged[@]}" \
-            --labels-file "$t/labels" --account "$t/account.md" > "$t/out" || finish needs-you judge
+            "${approved[@]}" --pr "$PR" --labels-file "$t/labels" --account "$t/account.md" > "$t/out" \
+            || finish needs-you judge
           cat "$t/out"
           grep -qx 'paths=ok' "$t/out" || finish needs-you unsafe
           grep -qx 'secret=no' "$t/out" || finish needs-you secret
           grep -qx 'protected=no' "$t/out" || finish needs-you protected
           one_way=yes
           if grep -qx 'one_way=no' "$t/out"; then one_way=no; fi
+          approval=none
+          if grep -qx 'approval=carries' "$t/out"; then approval=carries; fi
           cat "$t/account.md"
           {
             echo "one_way=$one_way"
+            echo "approval=$approval"
             echo "result=$result"
             echo "ready=yes"
           } >> "$GITHUB_OUTPUT"
@@ -505,6 +520,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RESULT: ${{ steps.check.outputs.result }}
           ONE_WAY: ${{ steps.check.outputs.one_way }}
+          APPROVAL: ${{ steps.check.outputs.approval }}
         run: |
           finish() {
             echo "outcome=$1" >> "$GITHUB_OUTPUT"
@@ -516,17 +532,26 @@ jobs:
             finish needs-you secret
           fi
 
+          # Recorded before the push, so door's run for the new head finds it.
+          if [ "$APPROVAL" = carries ]; then
+            python3 -I "$RUNNER_TEMP/judge/merge-risk" mark --sha "$RESULT" --by fixer > "$RUNNER_TEMP/marker" \
+              && gh api -X POST "repos/$REPO/issues/$PR/comments" -F "body=@$RUNNER_TEMP/marker" > /dev/null \
+              || APPROVAL=lost
+          fi
+
           if [ "$ONE_WAY" != no ]; then
             gh label create door:one-way --repo "$REPO" --color B60205 --force \
               --description "Hard to reverse: never auto-merged, Brandon merges it" 2>/dev/null || true
             gh api -X POST "repos/$REPO/issues/$PR/labels" -f 'labels[]=door:one-way' > /dev/null || finish needs-you labels
             labels=$(gh api "repos/$REPO/issues/$PR/labels" --jq '.[].name') || finish needs-you labels
             grep -qx door:one-way <<<"$labels" || finish needs-you labels
-            armed() { gh pr view "$PR" --repo "$REPO" --json autoMergeRequest --jq '.autoMergeRequest != null'; }
-            if [ "$(armed)" = true ]; then
-              gh pr merge "$PR" --repo "$REPO" --disable-auto || true
+            if [ "$APPROVAL" != carries ]; then
+              armed() { gh pr view "$PR" --repo "$REPO" --json autoMergeRequest --jq '.autoMergeRequest != null'; }
+              if [ "$(armed)" = true ]; then
+                gh pr merge "$PR" --repo "$REPO" --disable-auto || true
+              fi
+              [ "$(armed)" = false ] || finish needs-you auto-merge
             fi
-            [ "$(armed)" = false ] || finish needs-you auto-merge
           fi
 
           # The Claude app's token, as the Claude action gets it (src/github/token.ts).

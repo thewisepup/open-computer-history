@@ -83,6 +83,68 @@ def spelled(name: str, start: datetime) -> str:
     return " ".join(part.capitalize() for part in _NAME_PARTS.split(written) if part)
 
 
+@dataclass(frozen=True)
+class AskedWindows:
+    """What one request asks the model about, and the names its reply may use."""
+
+    windows: tuple[str, ...]
+    projects: tuple[str, ...]
+    work_types: frozenset[str]
+    choices: Mapping[str, str]
+    handles: Mapping[str, str]
+
+
+def asked_windows(request: ModelRequest) -> AskedWindows:
+    """The windows, work types and projects the request's reply schema and project list offer."""
+    schema: Any = request.schema
+    properties = schema["properties"]["labels"]["items"]["properties"]
+    listed: list[str] = list(properties["project"]["enum"])
+    handles = {
+        handle: name
+        for message in request.messages
+        for handle, name in _HANDLED.findall(message.content)
+        if handle in listed
+    }
+    projects = tuple(choice for choice in listed if choice not in (NEW_PROJECT, NO_PROJECT))
+    choices = {
+        match_key(choice): choice for choice in projects if not choice.startswith(HANDLE_PREFIX)
+    }
+    for handle, name in handles.items():
+        choices.setdefault(match_key(name), handle)
+    return AskedWindows(
+        tuple(properties["window"]["enum"]),
+        projects,
+        frozenset(properties.get("work_type", {}).get("enum", ())),
+        choices,
+        handles,
+    )
+
+
+def labels_reply(request: ModelRequest, labels: Sequence[Mapping[str, object]]) -> ModelReply:
+    """The labels as one reply, with the usage a cheap model would report for them."""
+    prompt_chars = sum(len(message.content) for message in request.messages)
+    usage = Usage(
+        prompt_chars // CHARS_PER_TOKEN,
+        COMPLETION_TOKENS_PER_WINDOW * len(labels),
+        COST_PER_WINDOW_USD * len(labels),
+    )
+    return ModelReply(json.dumps({"labels": list(labels)}), usage, False)
+
+
+def project_label(
+    window: str, project: str | None, description: str | None, asked: AskedWindows
+) -> dict[str, object]:
+    """A label's project fields for a project name: the request's own word for it when listed,
+    else a proposal under that name."""
+    if project is None:
+        return {"window": window, "project": NO_PROJECT, "new_project": None}
+    listed = asked.choices.get(match_key(project))
+    if listed is not None:
+        return {"window": window, "project": listed, "new_project": None}
+    proposal = {"name": project, "description": description or ""}
+    return {"window": window, "project": NEW_PROJECT, "new_project": proposal}
+
+
 class AnswerKeyModel(ModelClient):
     """Labels every window it is asked about from the timeline's truth, naming a project from the
     request's list when its match key is listed and proposing it otherwise."""
@@ -92,64 +154,23 @@ class AnswerKeyModel(ModelClient):
         self.answered = 0
 
     def complete(self, request: ModelRequest) -> ModelReply:
-        schema: Any = request.schema
-        properties = schema["properties"]["labels"]["items"]["properties"]
-        windows: list[str] = list(properties["window"]["enum"])
-        work_types = set(properties.get("work_type", {}).get("enum", ()))
-        choices = _choices(request, properties["project"]["enum"])
-        labels = [self._label(window, choices, work_types) for window in windows]
-        self.answered += len(windows)
-        prompt_chars = sum(len(message.content) for message in request.messages)
-        usage = Usage(
-            prompt_chars // CHARS_PER_TOKEN,
-            COMPLETION_TOKENS_PER_WINDOW * len(windows),
-            COST_PER_WINDOW_USD * len(windows),
-        )
-        return ModelReply(json.dumps({"labels": labels}), usage, False)
+        asked = asked_windows(request)
+        return labels_reply(request, [self.label(window, asked) for window in asked.windows])
 
-    def _label(
-        self, window: str, choices: Mapping[str, str], work_types: set[str]
-    ) -> dict[str, object]:
+    def label(self, window: str, asked: AskedWindows) -> dict[str, object]:
+        """The answer key's label for one asked window."""
         start = to_utc(window)
         answer = window_answer(self._stretches, start)
-        project, new_project = NO_PROJECT, None
-        if answer.project is not None:
-            name = spelled(answer.project, start)
-            listed = choices.get(match_key(name))
-            if listed is not None:
-                project = listed
-            else:
-                project = NEW_PROJECT
-                new_project = {"name": name, "description": f"Work on {answer.project}"}
-        label: dict[str, object] = {
-            "window": window,
-            "project": project,
-            "new_project": new_project,
-            "confidence": answer.confidence,
-            "summary": answer.summary,
-            "tags": list(answer.tags),
-        }
-        if work_types:
+        self.answered += 1
+        name = None if answer.project is None else spelled(answer.project, start)
+        description = None if answer.project is None else f"Work on {answer.project}"
+        label = project_label(window, name, description, asked)
+        label.update(confidence=answer.confidence, summary=answer.summary, tags=list(answer.tags))
+        if asked.work_types:
             label["work_type"] = (
-                answer.work_type if answer.work_type in work_types else NO_WORK_TYPE
+                answer.work_type if answer.work_type in asked.work_types else NO_WORK_TYPE
             )
         return label
-
-
-def _choices(request: ModelRequest, listed: Sequence[str]) -> dict[str, str]:
-    """Each project the reply may name, by match key: a listed name as itself, and a proposed
-    project's handle by the name the request's project list gives it."""
-    choices = {
-        match_key(choice): choice
-        for choice in listed
-        if choice not in (NEW_PROJECT, NO_PROJECT) and not choice.startswith(HANDLE_PREFIX)
-    }
-    handles = {choice for choice in listed if choice.startswith(HANDLE_PREFIX)}
-    for message in request.messages:
-        for handle, name in _HANDLED.findall(message.content):
-            if handle in handles:
-                choices.setdefault(match_key(name), handle)
-    return choices
 
 
 def _overlapping(stretches: Sequence[Stretch], start: datetime, end: datetime) -> list[Stretch]:

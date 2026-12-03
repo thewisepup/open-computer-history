@@ -463,5 +463,9 @@ The true answers for a dataset, computed from its timeline and never its databas
 _Avoid_: Snapshot, golden file, expected output
 
 **Answer key**:
-The fake model a synthetic dataset's build classifies with: it labels each window from the timeline's truth (the project and work type holding most of the attended time), never from the request's digest.
-_Avoid_: Mock model, oracle, recorded replies (replies saved from a real model)
+The fake model a synthetic dataset's build falls back to for windows with no recorded reply: it labels each window from the timeline's truth (the project and work type holding most of the attended time), never from the request's digest.
+_Avoid_: Mock model, oracle
+
+**Recorded replies**:
+A real model's labels for one synthetic dataset, saved by window start in a committed recording by `dev record-replies`. The dataset's build replays them whatever the prompt or digest says, and asks the answer key only for windows the recording lacks.
+_Avoid_: Cassette, fixture, request-hash cache (a prompt change would break it)

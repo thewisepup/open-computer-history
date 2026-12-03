@@ -173,8 +173,10 @@ def test_each_run_the_faults_call_for_is_recorded_with_the_calls_it_made(
         run_id: CallCounts(n, 0, n)
         for run_id, n in Counter(call.call.run_id for call in calls).items()
     }
-    assert sum(len(call.call.window_starts) for call in calls) == messy.classify_runs.answered
-    assert messy.manifest.classification.answered_from_key == messy.classify_runs.answered
+    replayed, answered = messy.classify_runs.replayed, messy.classify_runs.answered_from_key
+    assert sum(len(call.call.window_starts) for call in calls) == replayed + answered
+    assert messy.manifest.classification.answered_from_key == answered
+    assert messy.manifest.classification.replayed == replayed
     for at, outcome in expected_outcomes(messy.manifest).items():
         record = window_record(conn, at)
         assert record is not None

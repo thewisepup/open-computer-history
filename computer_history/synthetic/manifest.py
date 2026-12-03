@@ -18,6 +18,7 @@ from computer_history.synthetic.expected_classification import (
 )
 from computer_history.synthetic.gaps import ExplainedGap, explained, unobserved
 from computer_history.synthetic.generate import DatasetInputs
+from computer_history.synthetic.recordings import RecordedLabel
 from computer_history.synthetic.renderer import RenderedSource
 from computer_history.synthetic.screenshots import (
     ScreenshotCounts,
@@ -81,6 +82,8 @@ def true_answers(
     rendered: Iterable[RenderedSource],
     content_digest: str,
     *,
+    recorded: Mapping[datetime, RecordedLabel],
+    replayed: int,
     answered_from_key: int,
 ) -> Manifest:
     afk = reported_afk(timeline)
@@ -114,7 +117,9 @@ def true_answers(
         screenshots=screenshot_counts(agent_screenshots(records)),
         unobserved=unobserved(timeline, afk, records),
         explained=explained(timeline, records, afk),
-        classification=expected_classification(timeline, afk, records, answered_from_key),
+        classification=expected_classification(
+            timeline, afk, records, recorded, replayed=replayed, answered_from_key=answered_from_key
+        ),
         content_digest=content_digest,
     )
 

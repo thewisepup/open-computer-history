@@ -40,6 +40,7 @@ app.py         the command table (one Command record per command: help, handler,
   +-- watchdog.py  one watchdog run: check, notify, reopen ActivityWatch, and its
   |                findings as lines
   +-- dev.py       dev build-db (a database of synthetic history from the dataset cache),
+  |                dev record-replies (a real model's labels for a dataset, saved and scored),
   |                dev snapshot (the live database copied into the dev folder)
   +-- dev_eval.py  dev eval run (labelled windows sent to each model with the eval's own
         |          key, the score table as lines) and dev eval set-key (that key)

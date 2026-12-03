@@ -207,7 +207,13 @@ def _probe(cls: type, name: str) -> Timeline:
 def _outputs(timeline: Timeline) -> tuple[Mapping[str, object], object]:
     rendered = render_sources(timeline, seed=1)
     return rendered, true_answers(
-        None, timeline, rendered.values(), content_digest="", answered_from_key=0
+        None,
+        timeline,
+        rendered.values(),
+        content_digest="",
+        recorded={},
+        replayed=0,
+        answered_from_key=0,
     )
 
 

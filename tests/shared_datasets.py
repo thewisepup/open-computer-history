@@ -25,6 +25,7 @@ from computer_history.synthetic import build as synthetic_build
 from computer_history.synthetic.build import render_sources
 from computer_history.synthetic.cache import locked
 from computer_history.synthetic.manifest import true_answers
+from computer_history.synthetic.recordings import dataset_recording
 from computer_history.synthetic.renderer import RenderedSource
 from computer_history.synthetic.runs import finished_at
 
@@ -86,11 +87,14 @@ def _load(inputs: DatasetInputs, entry: CachedDataset) -> SharedDataset:
     rendered = render_sources(timeline, inputs.seed)
     stored = entry.manifest_path.read_text(encoding="utf-8")
     fields = json.loads(stored)
+    recording = dataset_recording(inputs)
     manifest = true_answers(
         inputs,
         timeline,
         rendered.values(),
         fields["content_digest"],
+        recorded={} if recording is None else recording.labels(),
+        replayed=fields["classification"]["replayed"],
         answered_from_key=fields["classification"]["answered_from_key"],
     )
     assert manifest.to_json() == stored, "the regenerated manifest differs from the cached one"

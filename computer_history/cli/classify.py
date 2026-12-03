@@ -9,6 +9,7 @@ from computer_history.classify import (
     RunAudit,
     RunReport,
     SourceHealth,
+    StartupGate,
     WindowAudit,
     classify_once,
     inspect_window,
@@ -29,7 +30,15 @@ from computer_history.store import (
     WindowOutcome,
     WindowRecord,
 )
-from computer_history.watchdog import Check, Finding, Verdict, WatchdogFile, WatchdogState, stopped
+from computer_history.watchdog import (
+    Check,
+    Finding,
+    Verdict,
+    WatchdogFile,
+    WatchdogState,
+    running_since,
+    stopped,
+)
 
 DEFAULT_RUNS_SHOWN = 20
 
@@ -102,6 +111,7 @@ def cmd_classify_once(args: argparse.Namespace) -> int:
         resolve_spool_path(args.spool_path, args.database, args.profile),
         agent_dead_since=None if agent is None else agent.last_seen,
         activitywatch_down=Check.ACTIVITYWATCH in problems,
+        watching_since=running_since(watchdog, now),
     )
     with opened_store(args.database, Purpose.WRITE_EXISTING) as conn:
         prune_expired_calls(conn, now)
@@ -142,9 +152,11 @@ CLASSIFY_HANDLERS: Mapping[str, Callable[[argparse.Namespace], int]] = {
 }
 
 
-def report_lines(report: RunReport | None) -> list[str]:
+def report_lines(report: RunReport | StartupGate | None) -> list[str]:
     if report is None:
         return ["Nothing to classify: ActivityWatch has settled no time yet."]
+    if isinstance(report, StartupGate):
+        return gate_lines(report)
     span = f"{formatting.when(report.start)} to {formatting.when(report.end)}"
     if report.run_id is None:
         return [f"Nothing to classify: every settled window from {span} is decided."]
@@ -180,6 +192,16 @@ def report_lines(report: RunReport | None) -> list[str]:
     if proposals:
         lines.append(f"  {', '.join(proposals)}")
     return lines
+
+
+def gate_lines(gate: StartupGate) -> list[str]:
+    since = gate.since
+    after = "a wake" if since is None else f"the start or wake at {formatting.when(since)}"
+    return [
+        f"Waiting for the startup gate after {after}, so no model call before"
+        f" {formatting.when(gate.ends_by)} at the latest:",
+        *(f"  {wait.value}" for wait in sorted(gate.waits, key=lambda wait: wait.name)),
+    ]
 
 
 def inspect_lines(audit: WindowAudit, *, show_prompt: bool) -> list[str]:

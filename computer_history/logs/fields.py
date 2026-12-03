@@ -23,7 +23,9 @@ class Fields(TypedDict, total=False):
     blocks: int
     calls: int
     call: int
-    pruned_calls: int
+    proposed: int
+    proposals_refused: int
+    refused: str
     input_tokens: int
     output_tokens: int
     cost_usd: float

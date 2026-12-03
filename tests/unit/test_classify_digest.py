@@ -252,6 +252,10 @@ def test_urls_keep_site_and_path_redact_tokens_and_drop_local_and_inline_pages(
         "https://blog.example.com/posts/release-notes-2024-12-01": (
             "blog.example.com/posts/release-notes-2024-12-01"
         ),
+        "https://app.example.com/invite/AbCdEfGhIjKlMnOpQrStUv": "app.example.com/invite/[id]",
+        "https://en.wikipedia.org/wiki/Albert_Einstein_and_quantum_physics": (
+            "en.wikipedia.org/wiki/Albert_Einstein_and_quantum_physics"
+        ),
         "http://localhost:8000/admin/users": "localhost:8000/admin/users",
         "file:///Users/me/taxes.pdf": None,
         "data:text/html,<h1>private</h1>": None,
@@ -351,8 +355,9 @@ def test_the_previous_windows_project_and_work_type_appear_as_one_hint_line(
     assert "hint" not in user_text(second).casefold()
 
 
-def test_a_hint_leaves_out_a_project_that_is_no_longer_listed(
-    classify: Classify, conn: sqlite3.Connection, morning: History
+@pytest.mark.parametrize("status", [ProjectStatus.ARCHIVED, ProjectStatus.PROPOSED])
+def test_a_hint_leaves_out_a_project_that_is_unlisted_or_only_proposed(
+    classify: Classify, conn: sqlite3.Connection, morning: History, status: ProjectStatus
 ) -> None:
     add_project(conn, OTHER)
     add_work_type(conn, WORK_TYPE)
@@ -364,7 +369,7 @@ def test_a_hint_leaves_out_a_project_that_is_no_longer_listed(
 
     code, _, err = classify(LabellingModel(answer))
     assert code == 0, err
-    conn.execute("UPDATE projects SET status = ?", (ProjectStatus.ARCHIVED.value,))
+    conn.execute("UPDATE projects SET status = ?", (status.value,))
     morning.settle(35)
     model = LabellingModel()
 

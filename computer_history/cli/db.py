@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 from computer_history.store import (
@@ -10,7 +13,9 @@ from computer_history.store import (
     DEV_FOLDER_NAME,
     LIVE_FOLDER_NAME,
     OpenedStore,
+    Purpose,
     StoreState,
+    open_store,
 )
 
 DB_PATH_HELP = (
@@ -27,6 +32,25 @@ def db_path_after_command() -> argparse.ArgumentParser:
     parent = argparse.ArgumentParser(add_help=False)
     parent.add_argument("--db-path", default=argparse.SUPPRESS, help=DB_PATH_HELP)
     return parent
+
+
+class StoreUnavailable(Exception):
+    """The command's database could not be opened; cli/app.py prints why."""
+
+    def __init__(self, store: OpenedStore) -> None:
+        super().__init__(str(store.path))
+        self.store = store
+
+
+@contextmanager
+def opened_store(database: Path, purpose: Purpose) -> Generator[sqlite3.Connection]:
+    """The database's connection for the block, closed after it, raising StoreUnavailable when
+    it cannot be opened."""
+    store = open_store(database, purpose)
+    if store.conn is None:
+        raise StoreUnavailable(store)
+    with store:
+        yield store.conn
 
 
 def store_unavailable(store: OpenedStore) -> int:

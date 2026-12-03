@@ -2,11 +2,11 @@
 the day's blocks read back.
 
     run.py       classify_once: refuse while signals are behind the projection version,
-      |          prune calls past the 30-day retention, then per local day, the windows
-      |          without a ledger row: decided without a call (afk, empty, unobserved) or
-      |          labelled in batches of up to six, each call's row written with its exact
-      |          prompt and raw reply, each batch's ledger rows and rebuilt blocks written
-      |          in one transaction; log records name the run and the call, never their text
+      |          then per local day, the windows without a ledger row: decided without a
+      |          call (afk, empty, unobserved) or labelled in batches of up to six, each
+      |          call's row written to the call audit, each batch's ledger rows and rebuilt
+      |          blocks written in one transaction; log records name the run and the call,
+      |          never their text
       +-- windows.py  the settled span on the 5-minute grid (ActivityWatch's settled-until,
       |               the 14-day horizon), the windows still to do, and what each holds:
       |               attended, AFK and unobserved time, apps ranked by attended time,
@@ -16,12 +16,17 @@ the day's blocks read back.
       |   +-- text_budget.py  only 8-word runs the window had not shown yet (window text
       |                       first), cut to the window's token budget shared by attended
       |                       time, each cut marked with the tokens it dropped
-      +-- prompt.py   one call's request: the rules, the project and work-type lists (each
-      |               type's line from work_types.py), a hint with the last window's label,
-      |               and the digests inside a fence whose random tag is new for every call
+      +-- prompt.py   one call's request: the rules, the confirmed projects and work types
+      |               (each type's line from work_types.py), a hint with the last window's
+      |               label, then fenced under a tag new for every call, the proposed
+      |               projects and the digests
       +-- labels.py   the reply's strict schema, and its validation into window labels:
       |               rejected whole when a window is missing, repeated or unknown, or a
-      |               project is not listed
+      |               project is neither listed, "new" nor "none"
+      +-- proposals.py  each label's project: none below confidence 0.5, a listed one, or
+      |               a "new" name checked against the name rules and resolved on its
+      |               match key (through merges, archived ones too), else stored as a
+      |               proposed project while the run has made fewer than 3
       +-- client.py   ModelClient (the Protocol): a request (messages, a strict JSON
       |               schema, an output-token cap) -> the reply's text with the tokens
       |               and cost OpenRouter reported (also carried by a failed call that
@@ -35,8 +40,9 @@ the day's blocks read back.
 
 timeline.py  one local day's blocks and its unlabelled stretches from the ledger, each
              counted only for its part inside the day
-audit.py     a call's prompt as its row stores it; one classification window's ledger
-             row, deciding run and kept calls; the recent runs with their calls counted
+audit.py     the call audit: calls past retention pruned (by the command, before it needs
+             the key), a call's prompt as its row stores it; one classification window's
+             ledger row, deciding run and kept calls; the recent runs with their calls counted
 
 work_types.py  the user's vocabulary: new work types checked (1-3 word names unique on the
                match key, one-line definitions, "not" naming known types, a prompt line of
@@ -63,6 +69,7 @@ from computer_history.classify.audit import (
     WindowAudit,
     inspect_window,
     prompt_messages,
+    prune_expired_calls,
     recent_run_audits,
 )
 from computer_history.classify.client import (
@@ -128,6 +135,7 @@ __all__ = [
     "inspect_window",
     "post_json",
     "prompt_messages",
+    "prune_expired_calls",
     "read_api_key",
     "recent_run_audits",
     "require_api_key",

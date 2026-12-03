@@ -8,11 +8,12 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from computer_history.classify.audit import CALL_RETENTION, stored_prompt
+from computer_history.classify.audit import stored_prompt
 from computer_history.classify.client import MODEL, ModelCallFailed, ModelClient, Usage
 from computer_history.classify.digest import DIGEST_VERSION, window_key
 from computer_history.classify.labels import NO_PROJECT, NO_WORK_TYPE, InvalidReply, parse_labels
 from computer_history.classify.prompt import Hint, build_request
+from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN, Attribution, attribute
 from computer_history.classify.text_budget import DEFAULT_TEXT_BUDGET
 from computer_history.classify.windows import (
     WindowActivity,
@@ -30,6 +31,7 @@ from computer_history.store import (
     ClassificationCall,
     DecidedWindow,
     ListedProject,
+    ProjectStatus,
     RunStatus,
     RunTotals,
     WindowLabel,
@@ -39,7 +41,6 @@ from computer_history.store import (
     insert_call,
     ledger_rows,
     listed_projects,
-    prune_calls,
     record_windows,
     start_run,
 )
@@ -72,7 +73,8 @@ class RunReport:
     output_tokens: int = 0
     cost: float = 0.0
     blocks: int = 0
-    pruned_calls: int = 0
+    proposed: int = 0
+    proposals_refused: int = 0
 
     def add_usage(self, usage: Usage | None) -> None:
         if usage is not None:
@@ -121,7 +123,6 @@ def classify_once(
     status, error = RunStatus.FAILED, None
     with unit(log, "classification run finished", failed=(ClassifyFailed,)) as summary:
         try:
-            report.pruned_calls = prune_calls(conn, now - CALL_RETENTION)
             for day in _local_days(pending):
                 _classify_day(conn, client, report, day, now, text_budget)
             status = RunStatus.COMPLETED
@@ -191,12 +192,20 @@ def _label_batch(
         text_budget=text_budget,
         hint=_previous_label(conn, batch[0].start, listed, types),
     )
-    audit = _CallAudit(conn, report, batch, stored_prompt(request), now)
+    if report.run_id is None:
+        raise RuntimeError("a model call outside a run")
+    audit = _CallAudit(conn, report.run_id, batch, stored_prompt(request), now)
     report.calls += 1
     try:
         reply = client.complete(request)
-    except ModelCallFailed as exc:
-        audit.write(None, exc.usage, type(exc).__name__, str(exc))
+    except Exception as exc:
+        failed = exc if isinstance(exc, ModelCallFailed) else None
+        audit.write(
+            None,
+            None if failed is None else failed.usage,
+            type(exc).__name__,
+            "" if failed is None else str(failed),
+        )
         raise
     report.add_usage(reply.usage)
     keys = [window_key(activity.start) for activity in batch]
@@ -215,8 +224,16 @@ def _label_batch(
     decided: list[DecidedWindow] = []
     for activity, key in zip(batch, keys, strict=True):
         label = parsed[key]
+        attribution = attribute(
+            conn,
+            label,
+            projects,
+            may_propose=report.proposed < MAX_PROPOSALS_PER_RUN,
+            now=now,
+        )
+        _count_proposal(report, attribution, call_id, key)
         window_label = WindowLabel(
-            None if label.project is None else projects[label.project],
+            attribution.project_id,
             None if label.work_type is None else work_types[label.work_type],
             label.confidence,
             label.summary,
@@ -245,12 +262,12 @@ def _previous_label(
     work_types: Sequence[ActiveWorkType],
 ) -> Hint | None:
     """The project and work type of the last window labelled in the half hour before the start,
-    each left out when it is no longer listed."""
+    each left out unless it is still listed, and a project left out unless it is confirmed."""
     rows = ledger_rows(conn, start - MAX_BATCH_GAP, start)
     label = next((row.label for row in reversed(rows) if row.label is not None), None)
     if label is None:
         return None
-    project_names = {p.id: p.name for p in projects}
+    project_names = {p.id: p.name for p in projects if p.status is ProjectStatus.CONFIRMED}
     type_names = {w.id: w.name for w in work_types}
     hint = Hint(
         NO_PROJECT if label.project_id is None else project_names.get(label.project_id),
@@ -259,20 +276,45 @@ def _previous_label(
     return None if hint.project is None and hint.work_type is None else hint
 
 
+def _count_proposal(report: RunReport, attribution: Attribution, call_id: int, key: str) -> None:
+    """Count the window's proposal on the report and log it by id, never by its text."""
+    if attribution.proposed:
+        report.proposed += 1
+        log.debug(
+            "project proposed",
+            extra=fields(
+                classification_run=report.run_id,
+                call=call_id,
+                window_start=key,
+                project_id=attribution.project_id,
+            ),
+        )
+    elif attribution.refused is not None:
+        report.proposals_refused += 1
+        log.debug(
+            "project proposal refused",
+            extra=fields(
+                classification_run=report.run_id,
+                call=call_id,
+                window_start=key,
+                refused=attribution.refused.value,
+            ),
+        )
+
+
 class _CallAudit:
-    """Writes one model call's row and its log record, naming the run and the call."""
+    """Writes one model call's row and, unless the call failed, its log record naming the run
+    and the call."""
 
     def __init__(
         self,
         conn: sqlite3.Connection,
-        report: RunReport,
+        run_id: int,
         batch: Sequence[WindowActivity],
         prompt: str,
         now: datetime,
     ) -> None:
-        if report.run_id is None:
-            raise RuntimeError("a model call outside a run")
-        self._conn, self._run_id, self._now = conn, report.run_id, now
+        self._conn, self._run_id, self._now = conn, run_id, now
         self._starts = tuple(activity.start for activity in batch)
         self._prompt = prompt
         self._began = time.monotonic()
@@ -316,11 +358,8 @@ class _CallAudit:
             }
         if error is None:
             log.debug("model call answered", extra=fields(**record))
-            return call_id
-        record["error"] = error
-        if reply is None:
-            log.warning("model call failed", extra=fields(**record))
-        else:
+        elif reply is not None:
+            record["error"] = error
             log.warning("model reply rejected", extra=fields(**record))
         return call_id
 
@@ -369,7 +408,8 @@ def _run_summary(report: RunReport, error: str | None) -> Fields:
         "failed": report.windows[WindowOutcome.FAILED],
         "blocks": report.blocks,
         "calls": report.calls,
-        "pruned_calls": report.pruned_calls,
+        "proposed": report.proposed,
+        "proposals_refused": report.proposals_refused,
         "input_tokens": report.input_tokens,
         "output_tokens": report.output_tokens,
         "cost_usd": report.cost,

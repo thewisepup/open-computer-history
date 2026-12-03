@@ -35,6 +35,8 @@ MAX_URLS_PER_APP = 8
 MAX_PATH_SEGMENTS = 4
 MAX_SEGMENT_CHARS = 40
 MIN_TOKEN_CHARS = 16
+MIN_DIGITLESS_TOKEN_CHARS = 20
+TOKEN_UPPER_SHARE = (0.25, 0.75)
 UNNAMED_APP = "(no name)"
 ELIDED = "…"
 REDACTED_SEGMENT = "[id]"
@@ -232,12 +234,20 @@ def _short_segment(segment: str) -> str:
 
 def _token_like(segment: str) -> bool:
     for run in _RUN.findall(segment):
-        if not any(c.isdigit() for c in run):
-            continue
         mixed_case = any(c.isupper() for c in run) and any(c.islower() for c in run)
-        if mixed_case or _HEX_RUN.fullmatch(run) or _ALNUM_RUN.search(run):
+        if any(c.isdigit() for c in run):
+            if mixed_case or _HEX_RUN.fullmatch(run) or _ALNUM_RUN.search(run):
+                return True
+        elif len(run) >= MIN_DIGITLESS_TOKEN_CHARS and _random_case(run):
             return True
     return False
+
+
+def _random_case(run: str) -> bool:
+    letters = [c for c in run if c.isalpha()]
+    share = sum(c.isupper() for c in letters) / len(letters)
+    low, high = TOKEN_UPPER_SHARE
+    return low <= share <= high
 
 
 def _app_times(

@@ -117,7 +117,7 @@ def settled_range(
     missing_since: dict[str, datetime] = {}
     bounds = [now]
     for stream, until, moved_at in settled:
-        if health.activitywatch_down and _stalled(conn, moved_at, now, started):
+        if health.activitywatch_down and _stalled(conn, moved_at, now, started, health):
             _miss(missing_since, [stream], until)
         else:
             bounds.append(until)
@@ -127,7 +127,7 @@ def settled_range(
         if (progress := get_progress(conn, stream)) is not None
     }
     newest = max((at for at in captured.values() if at is not None), default=first)
-    match _spool_state(conn, health.spool, now):
+    match _spool_state(conn, now, health):
         case _Spool.WAITING:
             bounds.append(newest)
         case _Spool.STALLED | _Spool.OPEN:
@@ -142,13 +142,24 @@ def settled_range(
 
 
 def _stalled(
-    conn: sqlite3.Connection, moved_at: datetime, now: datetime, started: datetime | None
+    conn: sqlite3.Connection,
+    moved_at: datetime,
+    now: datetime,
+    started: datetime | None,
+    health: SourceHealth,
 ) -> bool:
     """Whether a stream that last moved at the instant has stalled: two awake hours since, or
     silent through the first half hour after the newest start or wake."""
     if started is not None and moved_at < started and now - started >= STARTUP_WAIT:
         return True
-    return awake_for(conn, moved_at, now, STALLED_AFTER)
+    return _awake_two_hours(conn, moved_at, now, health)
+
+
+def _awake_two_hours(
+    conn: sqlite3.Connection, since: datetime, now: datetime, health: SourceHealth
+) -> bool:
+    since = max(since, now - HORIZON)
+    return awake_for(conn, since, now, STALLED_AFTER, health.watching_since)
 
 
 def _miss(missing_since: dict[str, datetime], streams: Iterable[str], since: datetime) -> None:
@@ -166,14 +177,14 @@ class _Spool(Enum):
     STALLED = "stalled"
 
 
-def _spool_state(conn: sqlite3.Connection, folder: Path, now: datetime) -> _Spool:
+def _spool_state(conn: sqlite3.Connection, now: datetime, health: SourceHealth) -> _Spool:
     try:
-        backlog = spool_backlog(folder)
+        backlog = spool_backlog(health.spool)
     except SpoolError:
         return _Spool.STALLED
     if backlog.waiting:
         finished = backlog.oldest_finished_at
-        stuck = finished is not None and awake_for(conn, finished, now, STALLED_AFTER)
+        stuck = finished is not None and _awake_two_hours(conn, finished, now, health)
         return _Spool.STALLED if stuck else _Spool.WAITING
     return _Spool.OPEN if backlog.unstored else _Spool.EMPTY
 

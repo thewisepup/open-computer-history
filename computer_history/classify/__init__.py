@@ -14,8 +14,8 @@ the day's blocks read back.
       +-- startup.py  the startup gate: for half an hour at most after the newest start
       |               or wake, wait while records from before it or the wake's own are in
       |               the spool, and until ActivityWatch has answered since
-      +-- awake.py    how long the Mac was awake between two instants, from slept and
-      |               woke records
+      +-- awake.py    whether the Mac was awake long enough between two instants: asleep
+      |               from each slept record until the next record
       +-- windows.py  the settled span on the 5-minute grid (each working ActivityWatch
       |               stream's settled-until, finished spool files waiting, the 14-day
       |               horizon) and its missing streams (stalled streams, a dead capture

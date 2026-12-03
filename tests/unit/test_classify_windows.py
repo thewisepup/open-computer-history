@@ -23,6 +23,7 @@ from fake_model import FakeModel, LabellingModel, batch_windows, label, timed_ou
 from spool_records import spool_line
 
 from computer_history.classify import ModelClient, SourceHealth
+from computer_history.classify.awake import awake_for
 from computer_history.classify.run import ClassifyFailed, FailedAfterStart, classify_once
 from computer_history.classify.startup import STARTUP_GRACE, GateWait
 from computer_history.classify.windows import STALLED_AFTER, STARTUP_WAIT, observe_windows
@@ -713,3 +714,40 @@ def test_a_failed_call_in_the_first_minutes_after_a_wake_raises_its_own_failure(
 
     assert failed.type is raised
     assert outcomes(conn, recent) == {}
+
+
+@pytest.mark.parametrize("woke_unpaired", [False, True], ids=["reboot-after-sleep", "woke-alone"])
+def test_a_sleep_ends_at_the_first_record_after_it(
+    classify: Classify,
+    conn: sqlite3.Connection,
+    db_path: Path,
+    recent: History,
+    woke_unpaired: bool,
+) -> None:
+    dead_from = 30 - minutes(STALLED_AFTER + timedelta(hours=1))
+    recent.moment(dead_from - 8 * 60, SLEPT_KIND)
+    recent.window_text(dead_from - 60)
+    recent.ingested = recent.at(dead_from)
+    recent.settle(dead_from, WEB_SOURCE)
+    if woke_unpaired:
+        recent.moment(10, WOKE_KIND)
+    recent.ingested = recent.at(15)
+    recent.active(0, 20)
+    recent.settle(20, WINDOW_SOURCE, AFK_SOURCE)
+    watchdog_says(db_path, (Check.ACTIVITYWATCH, recent.at(dead_from)))
+
+    code, _, err = classify(LabellingModel())
+
+    assert code == 0, err
+    assert set(outcomes(conn, recent)) == {0, 5, 10, 15}
+    assert missing(conn, recent, 0) == (WEB_SOURCE,)
+
+
+def test_a_sleep_with_nothing_stored_after_it_ends_when_the_watchdog_started(
+    conn: sqlite3.Connection, recent: History
+) -> None:
+    recent.moment(30 - minutes(4 * STALLED_AFTER), SLEPT_KIND)
+    start = NOW - 4 * STALLED_AFTER - STALLED_AFTER / 2
+
+    assert awake_for(conn, start, NOW, STALLED_AFTER, NOW - STALLED_AFTER)
+    assert not awake_for(conn, start, NOW, STALLED_AFTER, None)

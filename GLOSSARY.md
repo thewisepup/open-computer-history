@@ -295,7 +295,7 @@ The wait after a start or wake before any model call: until ActivityWatch has an
 _Avoid_: Warm-up, cooldown, grace period
 
 **Start or wake**:
-The newest moment the Mac came back: its newest `woke` record, stored or still in the spool, or when the running watchdog last started after a break. Stall clocks count only awake time, leaving out each `slept`-to-`woke` stretch.
+The newest moment the Mac came back: its newest `woke` record, stored or still in the spool, or when the running watchdog last started after a break. Stall clocks count only awake time, leaving out each stretch from a `slept` record to the next record or the watchdog's start.
 _Avoid_: Boot, resume
 
 **Block**:

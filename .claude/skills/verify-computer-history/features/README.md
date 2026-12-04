@@ -57,6 +57,11 @@ then `Sub-features`, `How to get to it (user POV)`, `Driving it with chv`
   checks the stable install runs every minute.
 - [Dev build-db](./dev-build-db.md): a synthetic dataset built into a folder,
   the cache, the refusals, `--force` and same-inputs determinism.
+- [Classify](./classify.md): `classify --once`, `classify runs`,
+  `classify inspect` and `classify-backfill` on a missing, empty and
+  dataset database, and their no-key refusals.
+- [Timeline and work types](./timeline-work-types.md): a day's classified
+  blocks, and adding and listing work types with the bootstrap re-label.
 - [Global flags](./global-flags.md): `--aw-url`, `--spool-path`,
   `--log-level` and `--spool-reads` as a run passes them.
 
@@ -76,6 +81,18 @@ driven, with the reason given here.
   install. Covered by `tests/unit/test_agent_install_guard.py`; it is
   planned for deletion.
 - `dev perf` / `dev bench`: CI gates, not user-facing behaviour.
+- `classifier set-key` and `dev eval set-key`: they prompt for a hidden key
+  and write the real login Keychain entry every dev run shares.
+- `classify --once` and `classify-backfill --from --to` with a key stored,
+  and `work-types suggest`: each calls OpenRouter with the dev Keychain key,
+  spends against the cap and sends captured titles; no flag points the CLI
+  at a fake model. Covered by the unit tests' fake model; the no-key paths
+  are in [classify](./classify.md).
+- `dev record-replies`, `dev eval run` and `dev eval draw`: they need the
+  eval's Keychain key and a real model, and write into the checkout's
+  recordings or dev's `eval/` folder.
+- `dev eval review`: it serves on 127.0.0.1 until Ctrl-C and reads and
+  writes dev's real `eval/` folder, not the run's.
 - A dev run refused the live folder (Profiles): the command has to name the
   live folder, which `.claude/hooks/guard-live-data.py` blocks. Covered by
   `tests/unit/test_profile.py` (`test_dev_is_refused_the_live_database`);

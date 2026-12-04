@@ -60,7 +60,8 @@ Preconditions:
 - **Unusable database** (`ingest-unusable`). The Newer database and Not a
   database steps in [status](./status.md) each run `$C cli ingest` on the
   broken file: exit `1`, stderr
-  `cannot use <run db>: schema v99 is newer than this CLI understands (v6); upgrade computer-history`
+  `cannot use <run db>: schema v99 is newer than this CLI understands (v10); upgrade computer-history`
+  (`v10` is the newest migration's number; see [status](./status.md))
   and `cannot open <run db>: file is not a database`.
 
 ## Gotchas

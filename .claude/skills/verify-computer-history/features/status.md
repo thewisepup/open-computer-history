@@ -2,7 +2,8 @@
 
 `status` reports, without writing anything, the database, whether
 ActivityWatch answers, each source's freshness, coverage gaps reported as
-unobserved time, the capture agent's health and the row counts, then the
+unobserved time, the capture agent's health and the row counts, then
+classification (API key, last run, backlog, work types, spend), the
 database's backups and the stable install's state.
 
 ## Sub-features
@@ -15,6 +16,7 @@ database's backups and the stable install's state.
 - `status-screenshots` the screenshots section: last kept, counts by status, disk, the no-permission warning.
 - `status-aw-down` ActivityWatch unreachable opens with a banner and its check reads `unreachable`.
 - `status-json` `--json` prints the same report as one JSON object.
+- `status-classification` the `Classification:` block: API key, last run, what is classified, `Needs you`, work types and spend; printed even without a usable database.
 - `status-stable` the `Backups`, `Stable install`, `Stable install's LaunchAgents` and `Stable watchdog` sections.
 - `status-newer` a database newer than the CLI is reported and refused, never written.
 - `status-outdated` an outdated schema gets a note and is not migrated.
@@ -86,7 +88,25 @@ Preconditions:
   is UNREACHABLE at http://127.0.0.1:9/api/0: nothing new can be ingested.`, the
   `ActivityWatch:` line has no sources list, and the checks read
   `ActivityWatch  cannot tell: unreachable, since ...` with the connection error.
-- **Stable sections.** Every output ends with `Backups:` (`none yet (the daily
+- **Classification** (`status-classification`). Every output has a
+  `Classification:` block between `Rows:` and `Backups:`. Its first line is
+  `off: no API key, run \`classifier set-key\`` while the dev Keychain entry
+  `ComputerHistory-dev OpenRouter API key` is unset (a property of this Mac,
+  not the run: every dev run shares that entry; `status --json` names it as
+  `classification.keychain_service`). On a missing, newer or outdated
+  database that is all it prints. After the fixture ingest it adds
+  `last run      never`, `classified    nothing yet, <n> windows (...) still to do`,
+  `work types    none yet, suggestions after a few hours of activity` and
+  `spend         $0.00 today of $2.00, $0.00 this month of $20.00` (the
+  default caps; no config file beside the run's database). On a
+  `up --dataset developer/typical/day` run it reads
+  `last run      2026-01-06 00:04 (...): completed, 177 windows, $0.0009`,
+  `classified    nothing to do: all settled time is older than the classification horizon`,
+  `Needs you     <n> windows before ... are unlabelled, past the horizon; at most $... to label with \`computer-history classify-backfill --db-path <run db> --from ... --to ...\``
+  and `work types    6 active (\`computer-history work-types list\`)`.
+  `$C cli status --json` has `classification.api_key` `"unset"`,
+  `work_types` and `frontier.backlog`.
+- **Stable sections.** After `Classification:` every output has `Backups:` (`none yet (the daily
   backup takes one a day into <run folder>/backups/daily)` until a
   [backup](./backup.md)), `Stable install:` (`this run      dev`, then the
   stable install's versions), `Stable install's LaunchAgents:` and
@@ -96,16 +116,16 @@ Preconditions:
   `sqlite3 "$DB" "PRAGMA user_version=99"`. `$C cli status` exits `1`; stdout
   keeps `Database: ... (... KB, schema v99)`, the checks and the stable
   sections, skipping Sources through Rows; stderr
-  `cannot use <run db>: schema v99 is newer than this CLI understands (v6); upgrade computer-history`
-  (`v6` is this CLI's schema, the newest migration's number).
+  `cannot use <run db>: schema v99 is newer than this CLI understands (v10); upgrade computer-history`
+  (`v10` is this CLI's schema: the newest migration's number, `ls computer_history/store/migrations | tail -1`; v10 on 2026-12-03).
   `$C cli status --json` has `"state": "newer"`, `"schema_version": 99` and
-  `"supported_schema_version": 6` under `database`. `$C cli ingest` exits `1`
+  `"supported_schema_version": 10` under `database`. `$C cli ingest` exits `1`
   with the same stderr.
 - **Outdated database** (`status-outdated`). `sqlite3 "$DB" "PRAGMA user_version=5"`.
   `$C cli status` exits `0` with
-  ``note: this CLI uses schema v6; `computer-history ingest` will migrate the database. No store details until then.``
+  ``note: this CLI uses schema v10; `computer-history ingest` will migrate the database. No store details until then.``
   after the Ingest line, and `$C cli backfill --dry-run` exits `1` with
-  ``cannot read <run db>: this CLI uses schema v6; `computer-history ingest` will migrate the database``.
+  ``cannot read <run db>: this CLI uses schema v10; `computer-history ingest` will migrate the database``.
 - **Not a database** (`status-not-a-database`). Remove `$DB-wal` and
   `$DB-shm`, then overwrite `$DB` with a line of plain text. `$C cli status`
   exits `1` with no `Database:` line and stderr
@@ -125,7 +145,8 @@ Preconditions:
 - Labels and counts are padded (`today         1 captures stored`,
   `aw-afk            4 observations`); match the words and numbers, not the spacing.
 - On a missing database `status` prints the database, ActivityWatch and
-  Ingest lines, the checks and the stable sections; Sources through Rows need
+  Ingest lines, the checks, `Classification:` (its key line only) and the
+  stable sections; Sources through Rows need
   a database to exist.
 - The stable sections are read, never written, from the live install on this
   machine (its versions, LaunchAgents and watchdog state); assert their
@@ -140,7 +161,8 @@ Preconditions:
   even when the spool holds a fresh record.
 - `status --json` is as read-only as the text report: on a fresh run it
   reads `"state": "missing"`, `"created": false` under `database`, with
-  `rows` and `sources` `null`, and no database file appears. After the
+  `rows` and `sources` `null` (`classification` is never `null`), and no
+  database file appears. After the
   fixture ingest its `rows.observations` (37) equals the text `Rows:` block
   and `$C sql "SELECT COUNT(*) FROM observations"`.
 - The Newer, Outdated and Not a database steps write the run's database with `sqlite3`

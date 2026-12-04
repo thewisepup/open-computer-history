@@ -39,10 +39,9 @@ summaries.
 - `fixtures/spool/records.jsonl` — example spool records, the contract the
   Swift encoder and the Python spool adapter are both tested against.
 - `formal/` — a TLA+ model of the spool handoff (agent -> spool -> ingest).
-  `formal/check.sh` is run by hand only, and agents never run it on their own.
-  A diff touching a file in `formal/handoff-paths.txt` needs a `[Gap]`
-  call-out in its PR (the `pr-body` check holds it to that); leave the run to
-  Brandon, who runs it by hand or asks for it.
+  Only Brandon runs `formal/check.sh` (`.claude/hooks/guard-formal-check.py`
+  blocks agents). A diff touching a file in `formal/handoff-paths.txt` needs a
+  `[Gap]` call-out in its PR (the `pr-body` check holds it to that).
 - `scripts/mutate.sh` — mutation testing of `computer_history/` with a kill
   matrix of which tests catch which bugs; `.claude/skills/mutation-audit`
   says when to run it and which tests to keep.
@@ -110,13 +109,8 @@ landed on `origin/main` (`--dry-run` to preview); the post-merge hook runs it
 after every pull in the main checkout.
 
 `-n auto` starts four workers off CI (the cap lives in `tests/conftest.py`);
-run `tests/data/` and `scripts/mutate.sh` only when the task needs them, and
-never run TLC (`formal/check.sh`) unless Brandon asks for that run.
-`setproctitle` stays out of every venv (`tests/unit/test_no_setproctitle.py`
-fails while it is installed): pytest-xdist uses it to rename each worker
-before every test, and on macOS each rename goes through LaunchServices,
-which stalls every open app. mutmut, which pulls it in, is the `mutation`
-extra that `scripts/mutate.sh` installs and then strips it from.
+run `tests/data/` and `scripts/mutate.sh` only when the task needs them.
+`setproctitle` stays out of every venv; `tests/unit/test_no_setproctitle.py` says why.
 
 After changing the capture agent, the spool contract or the end-to-end tests,
 run (see the agent's README; CI runs both on macOS for pull requests that can
@@ -136,13 +130,9 @@ capture-agent/scripts/e2e.sh    # scripted agent session -> spool -> ingest -> s
   Anything else that runs the code on made-up data passes its own `--db-path`
   and `--spool-path`.
 - Coding agents never write to or run commands against the live data folder
-  either, except the stable install's read-only `status` and `logs`.
-  `.claude/hooks/guard-live-data.py` blocks Bash and edit calls that name the
-  folder, and Bash calls that run a bare `computer-history` (the stable
-  install, on live data) for any other command: use
-  `.venv/bin/computer-history`. It guards against accidents and is not a
-  security boundary. When it blocks a call Brandon asked for, tell him and let
-  him run it himself.
+  either, except the stable install's read-only `status` and `logs`; use
+  `.venv/bin/computer-history`. `.claude/hooks/guard-live-data.py` blocks the
+  rest and says what to do.
 - Raw observations are immutable; signals are derived and rebuildable.
 - Agents never add the `approved` label: it is Brandon's approval for a
   one-way pull request to merge itself (`docs/agents/merge-risk.md`).

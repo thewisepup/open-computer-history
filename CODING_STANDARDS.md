@@ -218,12 +218,11 @@ Review findings ratchet into rules:
   renderer, generated rows, a rendered or manifest effect), or with an
   exemption in that test giving the reason.
 - **H9** **[checked]** in part: each CLI command has one section in
-  `computer_history/cli/README.md` (`dev` subcommands as `## dev <name>`)
-  naming every one of its `--flags`, by
-  `test_every_command_has_one_readme_section` and
-  `test_every_flag_is_in_its_commands_readme_section`:
+  `computer_history/cli/README.md` (`dev` subcommands as `## dev <name>`):
   its invocation, one happy-path example and one non-obvious case (an error,
-  an empty result, or a flag that changes behaviour). A change to a command
+  an empty result, or a flag that changes behaviour). The section names every
+  one of the command's `--flags`; `test_every_command_has_one_readme_section`
+  and `test_every_flag_is_in_its_commands_readme_section` check both. A change to a command
   updates that section in the same commit only when its invocation or examples
   stop being true. Every other branch and exit code lives in the code and its
   tests, and for the commands `docs/DESIGN.md` specifies, there too.

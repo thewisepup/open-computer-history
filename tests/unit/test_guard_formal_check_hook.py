@@ -61,6 +61,8 @@ def run_tool(tool_input: dict[str, Any], tool_name: str = "Bash") -> tuple[int, 
         "bash -c 'formal/check.sh'",
         "git pull && formal/check.sh 2>&1 | tail",
         "java -cp tla2tools.jar tlc2.TLC SpoolHandoff.tla",
+        "bash -o pipefail formal/check.sh",
+        "pushd formal && ./check.sh",
     ],
 )
 def test_running_the_model_check_is_blocked(command: str) -> None:
@@ -79,6 +81,8 @@ def test_running_the_model_check_is_blocked(command: str) -> None:
         "cd formal && cd .. && ./check.sh",
         "capture-agent/scripts/test.sh",
         "echo 'formal/check.sh' > notes.md",
+        "grep -rn tlc2.TLC formal",
+        "git log -S tlc2.TLC",
         "",
     ],
 )

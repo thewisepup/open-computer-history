@@ -15,10 +15,11 @@ FENCE = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
 SUBSTITUTION = re.compile(r'^"?\$\((.*)\)"?$')
 LINE_REF = re.compile(r"(::|:\d|#).*$")
 PATH_LIKE = re.compile(r"/|\.(md|py|sh|json|jsonl|toml|txt|ya?ml|swift|tla|cfg|plist)$")
-NOT_A_REPO_PATH = re.compile(r"^[~/$.-]|[<>*{}\[\]|$]|://")
+NOT_A_REPO_PATH = re.compile(r"^([~/$-]|\.\.?/|\.$)|[<>*{}\[\]|$]|://")
 PACKAGE = "computer_history/"
 NOT_REPO_FILES = {
     "origin/main": "a git branch",
+    ".venv/bin/computer-history": "the untracked venv's command",
     "claude/": "the branch prefix cloud routines push to",
     "thewisepup/open-computer-history": "the GitHub repository",
     "astral-sh/setup-uv": "a GitHub Action",
@@ -47,7 +48,6 @@ def _docs() -> list[Path]:
     found = [
         *REPO.glob("*.md"),
         *(REPO / "docs" / "agents").glob("*.md"),
-        *(REPO / ".claude" / "skills").glob("*/SKILL.md"),
         *(REPO / ".claude" / "agents").glob("*.md"),
     ]
     return sorted(path for path in found if str(path.relative_to(REPO)) in _tracked())

@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse guard: blocks Bash calls that run the TLC model check (formal/check.sh or TLC itself).
-
-The check runs for minutes on every core, and only Brandon starts it.
-"""
+"""PreToolUse guard: blocks Bash calls that run the TLC model check (formal/check.sh or TLC itself)."""
 
 import json
 import os
@@ -28,16 +25,30 @@ def is_formal(path):
     return path == "formal" or path.endswith("/formal")
 
 
-def runs_check(word, args, in_formal):
+def shell_script(args, options_with_value):
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg in options_with_value:
+            skip = True
+        elif not arg.startswith(("-", "+")):
+            return arg
+    return ""
+
+
+def runs_check(word, args, in_formal, options_with_value):
     target = word
     if os.path.basename(word) in SHELLS:
-        target = next((arg for arg in args if not arg.startswith("-")), "")
+        target = shell_script(args, options_with_value)
     path = os.path.normpath(target) if target else ""
     if path == SCRIPT or path.endswith("/" + SCRIPT):
         return True
     if in_formal and os.path.basename(path) == "check.sh":
         return True
-    return os.path.basename(word) == "tlc" or any(TLC_CLASS in arg for arg in args)
+    if os.path.basename(word) == "tlc":
+        return True
+    return os.path.basename(word) == "java" and any(TLC_CLASS in arg for arg in args)
 
 
 def blocked_reason(tool_name, tool_input):
@@ -46,13 +57,13 @@ def blocked_reason(tool_name, tool_input):
     command = tool_input.get("command")
     if not isinstance(command, str):
         return None
-    from shell_commands import command_calls
+    from shell_commands import SHELL_OPTIONS_WITH_VALUE, command_calls
 
     in_formal = False
     for word, args in command_calls(command):
-        if os.path.basename(word) == "cd":
+        if os.path.basename(word) in ("cd", "pushd"):
             in_formal = bool(args) and is_formal(args[-1])
-        elif runs_check(word, args, in_formal):
+        elif runs_check(word, args, in_formal, SHELL_OPTIONS_WITH_VALUE):
             return MESSAGE
     return None
 

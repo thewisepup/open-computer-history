@@ -85,14 +85,6 @@ jobs:
       - run: uv pip install --system -e '.[test,dev]'
       - run: python -m pytest -q -n auto --dist worksteal tests/data --durations=15
 
-  poc:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - run: echo "Placeholder for the deleted POC suite; docs/agents/checks.md says when it goes."
-
   typecheck:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}

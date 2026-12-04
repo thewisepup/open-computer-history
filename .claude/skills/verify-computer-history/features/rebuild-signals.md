@@ -30,8 +30,10 @@ Preconditions:
 - **Populate.** Run `$C spool-seed` and `$C cli ingest`.
 - **Before.** Run `$C sql "SELECT COUNT(*) FROM signals"` and
   `$C sql "SELECT COUNT(*), SUM(LENGTH(payload)) FROM observations"`.
-- **Rebuild.** Run `$C cli rebuild-signals`. Exit `0`; `signals before` equals
-  `signals after`, `skipped 0 (malformed payloads)`.
+- **Rebuild.** Run `$C cli rebuild-signals`. Exit `0`; stdout opens
+  `Rebuilt signals in <run db> from stored observations`, then `signals before`
+  equals `signals after` (31 after the fixture ingest), `skipped 0 (malformed payloads)`
+  and `projection v1 (secrets scrubbed)`.
 - **After.** Repeat both `sql` queries. Signals count unchanged; observations
   count and payload length identical to Before.
 - **Not a database** (`rebuild-not-a-database`). The Not a database step in

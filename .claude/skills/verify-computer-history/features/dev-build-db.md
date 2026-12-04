@@ -4,7 +4,12 @@
 through the real backfill and poll, or reuses it from the dataset cache, and
 copies its database, manifest of true answers and rendered source files into
 `--out`. It refuses a live folder and an `--out` that already holds its
-files unless `--force` is passed; the same inputs always give the same rows.
+files unless `--force` is passed. The build also classifies the dataset through
+a fake model (replaying a committed recording from `dev record-replies` where
+one exists, else answering from the dataset's answer key), so the database
+holds classification runs, windows, blocks and the persona's work types, and
+the manifest a `classification` block. The same inputs give the same
+observations, signals, window outcomes and blocks.
 
 ## Sub-features
 
@@ -39,7 +44,10 @@ Preconditions:
   `Dataset persona=developer, scenario=typical, tier=day, seed=235, start=2026-01-05, timezone=America/Los_Angeles, heavy=1.0`,
   `built: $K1/<key>`, then `database <run folder>/history.db`,
   `manifest <run folder>/manifest.json` and
-  `rendered-spool/ <run folder>/rendered-spool`. `run.txt` adds
+  `rendered-spool/ <run folder>/rendered-spool`, and last
+  `0 windows replayed from a recording, 94 answered from the answer key`
+  (the two add up to the manifest's `classification.replayed` +
+  `answered_from_key`). `run.txt` adds
   `dataset:   developer/typical/day, seed 235` and `manifest:` lines. Run
   `COUNTS`, note the two numbers, then `$C down`.
 - **Same inputs** (`build-db-same`). Repeat the build with `$K2`. Again
@@ -78,7 +86,7 @@ Preconditions:
   always uses the shared cache in `~/Library/Caches/ComputerHistory/datasets/`;
   only `up --dataset` honours it. That cache is dev data shared by every
   worktree, safe to write and to delete.
-- The cache key depends on the code, so whether the first `$C cli` build reads
+- The cache key depends on the code and the dataset's recording, so whether the first `$C cli` build reads
   `built:` or `reused from the cache:` depends on what other worktrees built;
   use a new empty cache through `up --dataset` to see a cold build.
 - `$C cli dev ...` writes its transcript as `NN-dev.txt` (chv labels by the

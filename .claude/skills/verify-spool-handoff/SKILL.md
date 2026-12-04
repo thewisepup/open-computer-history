@@ -31,7 +31,7 @@ one. The table maps each of those files to the model actions it implements.
 | `SpoolWriter.finishLocked` (stamp `max(now, lastFinished+1)`, `saveLastFinished`, then `renamex_np` with `RENAME_EXCL`) | `AgentSaves`, then `AgentFinishes` |
 | process crash or kill; launchd restart | `AgentCrashes` |
 | `computer_history/sources/capture_spool/spool.py`: `finished_files` | `IngestLists` |
-| `capture_spool/adapter.py`: `CaptureSpool.pull_after` (one `_listed` deque per stream, `_forget_all_but`, `read_file` and the file identity it returns, each stream keeping only its own records, `FileNotFoundError` -> `_drop`) | `IngestLists`, `IngestReads` |
+| `sources/capture_spool/adapter.py`: `CaptureSpool.pull_after` (one `_listed` deque per stream, `_forget_all_but`, `read_file` and the file identity it returns, each stream keeping only its own records, `FileNotFoundError` -> `_drop`) | `IngestLists`, `IngestReads` |
 | `sources/commit.py`: `commit_pull` (insert, then `after_commit`); `store/observations.py`: `insert_observations` (one transaction, `ON CONFLICT DO NOTHING`) | `IngestCommits`, then `IngestFinishes` |
 | `CaptureSpool._stored_by` (mark the stream stored that file; finish only once every stream stored the same file), `_finish`, `spool.remove_finished` (check the identity read, then unlink by name), `spool.set_aside` (`os.link`, check the link's identity, then unlink) | `IngestFinishes`, `IngestUnlinksAside` (names never repeat, so the identity check always passes and is not modeled) |
 | `sources/runner.py`: `poll`, `watch` (the same `CaptureSpool`, and its `_listed`, across cycles); `cli/ingest.py` (no lock between ingest processes) | `Ingests` constant, `IngestCrashes` |

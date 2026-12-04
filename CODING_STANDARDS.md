@@ -43,10 +43,10 @@ Review findings ratchet into rules:
 
 - **S1** **[checked]** No grab-bag module names: `utils`, `helpers`, `misc`,
   `common`, `shared`, `types`, `reads`, `writes`.
-- **S2** Name modules for what they own (`observations.py`, `cursors.py`); shared
+- **S2** Name modules for what they own (`observations.py`, `progress.py`); shared
   helpers get a focused, subject-named module (`text.py`, `formatting.py`).
 - **S3** A file that accumulates multiple stages becomes a package: one module per
-  stage plus an orchestrator (`activitywatch/ingest.py`, `cli/app.py`), with
+  stage plus an orchestrator (`sources/activitywatch/adapter.py`, `cli/app.py`), with
   `__init__.py` carrying a short flow diagram and the public re-exports.
 - **S4** **[checked]** A package diagram names every module in the package, and only
   modules that exist.

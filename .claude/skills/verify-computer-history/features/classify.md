@@ -44,7 +44,9 @@ Preconditions:
   `$C cli classify --once` and `$C cli classify-backfill --retry-failed`
   each exit `1`, stderr
   `no database at <run db>; run \`computer-history ingest\` first`; the run
-  folder has no `history.db` (nor `.classify.lock`) afterwards.
+  folder has no `history.db` afterwards. `classify --once` takes its run
+  lock before it opens the database, so it leaves an empty `.classify.lock`
+  there; the other three leave nothing (seen 2026-12-04).
 - **Empty** (`classify-runs-empty`, `classify-inspect-no-row`). `$C cli ingest`,
   then `$C cli classify runs` prints `No classification runs yet.` and
   `$C cli classify inspect --window 2026-11-17T10:07` prints

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse guard: blocks Bash calls that run the TLC model check (formal/check.sh or TLC itself).
 
-The check runs for minutes on every core, and only Brandon starts it (AGENTS.md, `formal/`).
+The check runs for minutes on every core, and only Brandon starts it.
 """
 
 import json
@@ -14,7 +14,7 @@ TLC_CLASS = "tlc2.TLC"
 MESSAGE = (
     "Blocked by .claude/hooks/guard-formal-check.py: the TLC model check (formal/check.sh) runs "
     "only by hand. Ask Brandon to run it himself, e.g. `formal/check.sh` or "
-    "`formal/check.sh --all` (.claude/skills/verify-spool-handoff/SKILL.md, \"Run\"); a diff "
+    "`formal/check.sh --all`; a diff "
     "touching formal/handoff-paths.txt gets a [Gap] call-out in its PR instead."
 )
 UNCHECKED_MESSAGE = (

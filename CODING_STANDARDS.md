@@ -89,14 +89,16 @@ Review findings ratchet into rules:
 - **A6** The top layer (CLI, later API/MCP) holds zero business logic: parse, call
   one function below, format, exit code. **[checked]** in part: no constant in
   `cli/` repeats one a lower layer defines with the same name and value.
-- **A7** A path's resolution rule (flag, then `$ENV`, then default) lives in one
+- **A7** **[checked]** A path's resolution rule (flag, then `$ENV`, then default) lives in one
   function beside what owns the path (`resolve_db_path`, `cache_root`); other
-  code calls it and never reads that variable itself.
+  code calls it and never reads that variable itself. Checked by
+  `test_only_the_resolvers_read_the_environment` in
+  `tests/unit/test_standards.py`, with the host adapter's reasoned reads in
+  `READS_THE_ENVIRONMENT`.
 - **A8** A module takes only the settings it reads: pass it the fields it
   uses, not a whole settings struct it reads part of.
 - **A9** In-memory state keeps typed values; text from the spool or the wire
   is parsed once, where it comes in.
-- **A10** Folded into A14.
 - **A11** A Bool flag that picks between two counters becomes two methods.
 - **A12** A command's failures reach the CLI as one domain exception the layer
   below raises, a subclass of `CommandFailed` (`computer_history/failures.py`:
@@ -147,8 +149,11 @@ Review findings ratchet into rules:
   `LogRecord` already uses (`created`, `filename`, `module`, `name`) cannot be
   a field. `%s` arguments only repeat fields as a human summary (the watch
   cycle's line).
-- **L4** The run id and the command come from the context `configure` sets on
-  every record; never pass them by hand.
+- **L4** **[checked]** The run id and the command come from the context `configure` sets on
+  every record; never pass them by hand. Checked by
+  `test_no_field_name_clashes_with_a_log_record_attribute` in
+  `tests/unit/test_logs.py` (no field is `run` or `cmd`) and
+  `test_every_log_extra_is_built_by_fields`.
 - **L5** The level says who has to act: CRITICAL, the command itself crashed;
   ERROR, a unit of work failed; WARNING, something was skipped or degraded and
   the run went on, worth a look, used sparingly; INFO, an expected milestone;
@@ -213,7 +218,10 @@ Review findings ratchet into rules:
   renderer, generated rows, a rendered or manifest effect), or with an
   exemption in that test giving the reason.
 - **H9** **[checked]** in part: each CLI command has one section in
-  `computer_history/cli/README.md` (`dev` subcommands as `## dev <name>`):
+  `computer_history/cli/README.md` (`dev` subcommands as `## dev <name>`)
+  naming every one of its `--flags`, by
+  `test_every_command_has_one_readme_section` and
+  `test_every_flag_is_in_its_commands_readme_section`:
   its invocation, one happy-path example and one non-obvious case (an error,
   an empty result, or a flag that changes behaviour). A change to a command
   updates that section in the same commit only when its invocation or examples

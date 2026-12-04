@@ -607,6 +607,7 @@ computer-history status --db-path /tmp/dev/history.db --aw-url http://127.0.0.1:
 computer-history backfill --dry-run           # show the plan, write nothing
 computer-history backfill                     # run it
 computer-history backfill --start 2026-11-01  # override where it starts
+computer-history backfill --end 2026-11-10    # stop early (never past the settled-until time or now)
 ```
 
 ```
@@ -713,7 +714,8 @@ classification call (a few cents, paid from the eval's key, never the
 classifier's), and writes every valid label it gave to
 `computer_history/synthetic/recordings/<dataset>.json`, keyed by window start
 and replacing any earlier recording; commit that file. `--model` defaults to
-the classifier's model. From then on `dev build-db` and the tests replay the
+the classifier's model; `--start`, `--timezone` and `--heavy` pick the dataset
+as in `dev build-db`. From then on `dev build-db` and the tests replay the
 recording, and a test fails once too many of the dataset's windows have no
 recorded reply, naming this command to rerun.
 
@@ -847,7 +849,9 @@ need a model call, at random from the dev database (`--db-path`, never one in
 the live folder), with its projects and work types. Opus 5.5 pre-labels them
 over the eval's key, about one in twenty pre-labels is swapped for a wrong one
 on purpose (a planted check), and they are saved as the label queue.
-`--hide` names a project every model in the eval is not shown.
+`--hide` names a project every model in the eval is not shown. `--seed`
+(default 0) fixes the draw and the plants; `--force` replaces a saved label
+queue and drops its labels.
 
 ```
 $ computer-history dev eval draw --day 2026-11-17
@@ -863,7 +867,8 @@ Label them with: computer-history dev eval review
 stable install refuses it). Its three queues are the drawn real windows to
 label, the synthetic windows to audit (ok, wrong label, unrealistic, gives it
 away) and, from the newest eval run, the windows its finalists (up to three
-that passed every gate, or each `--finalist`) answered differently. Every key
+that passed every gate, or each `--finalist`; `--results` picks another run's
+results file) answered differently. `--port` moves it off 8742. Every key
 is saved to `eval/review/`, a restart resumes where it stopped, and every
 accepted real label is rewritten into `eval/real_windows.json`, the file
 `run --windows` reads (a planted suggestion accepted unchanged is left out). Each sitting at least a day after the last mixes up to

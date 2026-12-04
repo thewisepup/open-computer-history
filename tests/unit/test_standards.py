@@ -982,7 +982,7 @@ def test_activitywatch_is_only_read(path: Path) -> None:
             bad.append(f"{_rel(path)}:{node.lineno}: Request() without method='GET'")
         if node.func.id == "urlopen" and (len(node.args) > 1 or _keyword(node, "data")):
             bad.append(f"{_rel(path)}:{node.lineno}: urlopen() with a body")
-    assert not bad, f"AGENTS.md 'Read-only toward ActivityWatch': send only GET requests: {bad}"
+    assert not bad, f"Read-only toward ActivityWatch: send only GET requests: {bad}"
 
 
 URL_HOST = re.compile(r"\b[a-z][a-z0-9+.-]*://([^/:?#\s{}]+)", re.IGNORECASE)
@@ -1010,7 +1010,7 @@ def test_only_loopback_addresses_are_named(path: Path) -> None:
     exempt = {host for file, host in OUTBOUND_HOSTS if file == _rel(path)}
     bad = sorted(f"{_rel(path)}:{line}: {host}" for line, host in hosts if host not in exempt)
     assert not bad, (
-        "AGENTS.md 'Everything binds to loopback': use 127.0.0.1, or add an outbound call"
+        "Everything binds to loopback with no auth: use 127.0.0.1, or add an outbound call"
         f" to OUTBOUND_HOSTS with the reason: {bad}"
     )
     stale = sorted(exempt - {host for _, host in hosts})

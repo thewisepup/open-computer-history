@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import ast
 import builtins
 import functools
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tokenize
 import unicodedata
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -980,7 +982,7 @@ def test_activitywatch_is_only_read(path: Path) -> None:
             bad.append(f"{_rel(path)}:{node.lineno}: Request() without method='GET'")
         if node.func.id == "urlopen" and (len(node.args) > 1 or _keyword(node, "data")):
             bad.append(f"{_rel(path)}:{node.lineno}: urlopen() with a body")
-    assert not bad, f"AGENTS.md 'Read-only toward ActivityWatch': send only GET requests: {bad}"
+    assert not bad, f"Read-only toward ActivityWatch: send only GET requests: {bad}"
 
 
 URL_HOST = re.compile(r"\b[a-z][a-z0-9+.-]*://([^/:?#\s{}]+)", re.IGNORECASE)
@@ -1008,7 +1010,7 @@ def test_only_loopback_addresses_are_named(path: Path) -> None:
     exempt = {host for file, host in OUTBOUND_HOSTS if file == _rel(path)}
     bad = sorted(f"{_rel(path)}:{line}: {host}" for line, host in hosts if host not in exempt)
     assert not bad, (
-        "AGENTS.md 'Everything binds to loopback': use 127.0.0.1, or add an outbound call"
+        "Everything binds to loopback with no auth: use 127.0.0.1, or add an outbound call"
         f" to OUTBOUND_HOSTS with the reason: {bad}"
     )
     stale = sorted(exempt - {host for _, host in hosts})
@@ -1040,6 +1042,57 @@ def _process_starts(tree: ast.Module) -> list[tuple[int, str]]:
 def test_only_the_host_adapter_starts_processes(path: Path) -> None:
     bad = [f"{_rel(path)}:{line}: {name}" for line, name in _process_starts(_tree(path))]
     assert not bad, f"A15: start processes through the Host in computer_history/host: {bad}"
+
+
+ENVIRONMENT = {"os.environ", "os.getenv"}
+READS_THE_ENVIRONMENT = {
+    "computer_history/store/paths.py::configured_db_path": "A7's resolver for the database path",
+    "computer_history/sources/capture_spool/paths.py::configured_spool_path": "A7's resolver for"
+    " the spool folder",
+    "computer_history/synthetic/cache.py::cache_root": "A7's resolver for the dataset cache",
+    "computer_history/logs/config.py::resolve_log_dir": "A7's resolver for the log folder",
+    "computer_history/logs/config.py::resolve_level": "A7's flag-then-variable rule, for the log"
+    " level",
+    "computer_history/cli/install.py::cmd_install": "install links the command into a folder on"
+    " the shell's PATH",
+    "computer_history/host/live.py::git_state": "the host runs git with the process environment"
+    " minus the variables that would point it at another checkout",
+    "computer_history/host/live.py::build_agent": "the host passes the environment on to the"
+    " agent's build script with the signing identity added",
+    "computer_history/host/live.py::notify": "the host's switch for silencing notifications",
+    "computer_history/host/live.py::_from_github": "the host reads the GitHub token for its API"
+    " calls",
+}
+
+
+def _environment_reads(tree: ast.Module) -> list[tuple[int, str]]:
+    names = _imported_names(tree)
+    owners: dict[ast.AST, str] = {}
+    for function in ast.walk(tree):
+        if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+            owners |= {node: function.name for node in ast.walk(function)}
+    return [
+        (node.lineno, owners.get(node, "<module>"))
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute | ast.Name) and _qualified(node, names) in ENVIRONMENT
+    ]
+
+
+@pytest.mark.parametrize("path", SOURCES, ids=_ids(SOURCES))
+def test_only_the_resolvers_read_the_environment(path: Path) -> None:
+    reads = _environment_reads(_tree(path))
+    bad = [
+        f"{_rel(path)}:{line}: {owner}"
+        for line, owner in reads
+        if f"{_rel(path)}::{owner}" not in READS_THE_ENVIRONMENT
+    ]
+    assert not bad, (
+        "A7: call the resolver beside what owns the setting, or add the function to"
+        f" READS_THE_ENVIRONMENT with the reason: {bad}"
+    )
+    exempt = {key for key in READS_THE_ENVIRONMENT if key.startswith(f"{_rel(path)}::")}
+    stale = sorted(exempt - {f"{_rel(path)}::{owner}" for _, owner in reads})
+    assert not stale, f"remove these from READS_THE_ENVIRONMENT: {stale}"
 
 
 CLI = PACKAGE / "cli"
@@ -1106,6 +1159,53 @@ def test_every_command_has_one_readme_section() -> None:
         if named.count(name) != 1
     ]
     assert not bad, f"H9: give each command one '## <command>' section in {_rel(CLI_README)}: {bad}"
+
+
+README_SECTION = re.compile(r"^## ([^\n]+?)(?: — [^\n]*)?\n(.*?)(?=^## |\Z)", re.M | re.S)
+
+
+def _readme_sections() -> dict[str, str]:
+    readme = CLI_README.read_text(encoding="utf-8")
+    return {
+        name: body
+        for heading, body in README_SECTION.findall(readme)
+        for name in re.split(r", | and ", heading)
+    }
+
+
+def _command_flags(
+    parser: argparse.ArgumentParser, path: tuple[str, ...] = ()
+) -> Iterator[tuple[tuple[str, ...], str]]:
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for name, sub in action.choices.items():
+                yield from _command_flags(sub, (*path, name))
+        elif path and action.help != argparse.SUPPRESS:
+            yield from (
+                (path, flag)
+                for flag in action.option_strings
+                if flag.startswith("--") and flag != "--help"
+            )
+
+
+def _mentions(text: str, flag: str) -> bool:
+    return re.search(rf"{re.escape(flag)}(?![\w-])", text) is not None
+
+
+def test_every_flag_is_in_its_commands_readme_section() -> None:
+    from computer_history.cli import build_parser
+
+    sections = _readme_sections()
+    everywhere = sections["Global flags"]
+    bad = []
+    for path, flag in _command_flags(build_parser()):
+        owner = next(
+            (" ".join(path[:n]) for n in range(len(path), 0, -1) if " ".join(path[:n]) in sections),
+            "",
+        )
+        if not (_mentions(sections.get(owner, ""), flag) or _mentions(everywhere, flag)):
+            bad.append(f"{' '.join(path)} {flag}")
+    assert not bad, f"H9: name each flag in its command's section of {_rel(CLI_README)}: {bad}"
 
 
 CLI_HANDLERS = [path for path in sorted(CLI.glob("*.py")) if path.name != "app.py"]

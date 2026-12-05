@@ -92,7 +92,7 @@ Illustrative, for #240 (never reuse a spool file name):
    collapsed, pasted from real runs and never summarised:
    - the final lines of each check command;
    - where CLI behaviour changed, a transcript of the real commands against
-     an isolated run (the `verify-computer-history` skill);
+     an isolated run (`.claude/skills/verify-computer-history/scripts/chv help`);
    - screenshots where there is something to see (a notification, a menu,
      `status` output, an app window), taken from isolated or synthetic runs
      only, never live data, since the repository is public. Upload them to the

@@ -6,10 +6,10 @@ from datetime import datetime, timedelta
 from enum import Enum
 
 from computer_history.classify.windows import (
-    SETTLED_STREAMS,
     STALLED_AFTER,
     STARTUP_WAIT,
     SourceHealth,
+    settled_streams,
 )
 from computer_history.sources.capture_spool import (
     RecordKind,
@@ -19,7 +19,6 @@ from computer_history.sources.capture_spool import (
     spool_backlog,
     stored_records,
 )
-from computer_history.store import get_progress
 
 STARTUP_GRACE = timedelta(minutes=10)
 
@@ -107,10 +106,5 @@ def _spool_wait_from(
 
 
 def _silent_since(conn: sqlite3.Connection, since: datetime) -> bool:
-    moved = [
-        progress.advanced_at
-        for stream in SETTLED_STREAMS
-        if (progress := get_progress(conn, stream)) is not None
-        and progress.settled_until is not None
-    ]
+    moved = [settled.moved_at for settled in settled_streams(conn)]
     return bool(moved) and max(moved) < since

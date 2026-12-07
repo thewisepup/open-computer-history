@@ -29,6 +29,7 @@ from computer_history.classify.labels import (
 )
 from computer_history.classify.prompt import MAX_BATCH_WINDOWS, Hint, build_request, project_choices
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN, Attribution, attribute
+from computer_history.classify.readiness import readiness
 from computer_history.classify.signals import require_current_signals
 from computer_history.classify.spend import (
     Capped,
@@ -47,7 +48,6 @@ from computer_history.classify.startup import (
     STARTUP_GRACE,
     GateWait,
     StartupGate,
-    startup_gate,
 )
 from computer_history.classify.windows import (
     SettledSpan,
@@ -55,8 +55,6 @@ from computer_history.classify.windows import (
     WindowActivity,
     captured_text,
     observe_windows,
-    pending_windows,
-    settled_range,
 )
 from computer_history.failures import CommandFailed
 from computer_history.host import HostError, Notifier
@@ -77,7 +75,6 @@ from computer_history.store import (
     bootstrap_done_from,
     bootstrap_relabel,
     finish_run,
-    late_windows,
     ledger_rows,
     listed_projects,
     record_run_totals,
@@ -162,7 +159,9 @@ def classify_once(
     those late data has reached, then the bootstrap re-label's under what the cap leaves, and
     return the run's report, the startup gate while it waits, or None when nothing has settled."""
     require_current_signals(conn)
-    gate = startup_gate(conn, now, health)
+    capped = _reopen_unless_capped(conn, cap, now)
+    ready = readiness(conn, now, health, now - horizon)
+    gate, span = ready.gate, ready.span
     if gate.waiting:
         log.info(
             "classification waiting for the startup gate",
@@ -172,13 +171,9 @@ def classify_once(
             ),
         )
         return gate
-    capped = _reopen_unless_capped(conn, cap, now)
-    span = settled_range(conn, now, health, gate.since, now - horizon)
     if span is None:
         return None
-    fresh = pending_windows(conn, span.start, span.end)
-    fresh_starts = set(fresh)
-    late = [s for s in late_windows(conn, span.start, span.end) if s not in fresh_starts]
+    fresh, late = list(ready.pending), list(ready.late)
     report = RunReport(span, taken_again=frozenset(late), capped=capped)
     bootstrap = _bootstrap(conn, now)
     if not fresh and not late and (bootstrap is None or capped is not None):
@@ -213,12 +208,12 @@ def classify_range(
     """Label the settled windows still to do from start to end, or None when none has settled."""
     require_current_signals(conn)
     capped = _reopen_unless_capped(conn, cap, now)
-    since = startup_gate(conn, now, health).since
-    settled = settled_range(conn, now, health, since, start)
+    ready = readiness(conn, now, health, start)
+    settled = ready.span
     if settled is None or min(end, settled.end) <= settled.start:
         return None
     span = SettledSpan(settled.start, min(end, settled.end), settled.missing_since)
-    fresh = pending_windows(conn, span.start, span.end)
+    fresh = [s for s in ready.pending if s < span.end]
     report = RunReport(span, capped=capped)
     if not fresh:
         return report

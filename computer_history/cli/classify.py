@@ -37,15 +37,7 @@ from computer_history.store import (
     WindowOutcome,
     WindowRecord,
 )
-from computer_history.watchdog import (
-    Check,
-    Finding,
-    Verdict,
-    WatchdogFile,
-    WatchdogState,
-    running_since,
-    stopped,
-)
+from computer_history.watchdog import WatchdogFile, source_health
 
 DEFAULT_RUNS_SHOWN = 20
 
@@ -149,31 +141,18 @@ def _classify_once(
             db_path=args.database,
             profile=args.profile,
             now=now,
-            health=source_health(args, now),
+            health=run_health(args, now),
             horizon=settings.horizon,
             cap=settings.cap,
             text_budget=settings.text_budget,
         )
 
 
-def source_health(args: argparse.Namespace, now: datetime) -> SourceHealth:
+def run_health(args: argparse.Namespace, now: datetime) -> SourceHealth:
     """The spool and what the running watchdog last judged of the sources."""
     watchdog, _ = WatchdogFile.beside(args.database).read()
-    problems = _problems(watchdog, now)
-    agent = problems.get(Check.CAPTURE_AGENT)
-    return SourceHealth(
-        resolve_spool_path(args.spool_path, args.database, args.profile),
-        agent_dead_since=None if agent is None else agent.last_seen,
-        activitywatch_down=Check.ACTIVITYWATCH in problems,
-        watching_since=running_since(watchdog, now),
-    )
-
-
-def _problems(watchdog: WatchdogState, now: datetime) -> dict[Check, Finding]:
-    """The running watchdog's findings of a problem, by check."""
-    if stopped(watchdog, now):
-        return {}
-    return {found.check: found for found in watchdog.findings if found.verdict is Verdict.PROBLEM}
+    spool = resolve_spool_path(args.spool_path, args.database, args.profile)
+    return source_health(spool, watchdog, now)
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:

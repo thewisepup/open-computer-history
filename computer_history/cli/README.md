@@ -476,7 +476,9 @@ Stable watchdog:
 Read-only: it never creates, migrates or writes, never changes the spool, and
 never notifies. Everything down to `Backups:` is the given database's own, and
 `Classification:` checks this profile's Keychain entry for the OpenRouter key
-without reading the key, shows where classification stands and what it spent
+without reading the key, shows where classification stands (with a `held`
+line while the startup gate holds runs after a start or wake: until when, and
+whether for the spool to drain or ActivityWatch to answer) and what it spent
 against its spend cap (see `classify` below), and counts the active work
 types, or nudges toward adding some while there are none and toward
 suggestions once too much of the last week fits none. The

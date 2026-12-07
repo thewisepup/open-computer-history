@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import fcntl
 import json
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from computer_history.classify import SourceHealth
 from computer_history.store import replace_atomically
 from computer_history.watchdog.checks import Check, Finding, Reason, Verdict
 
@@ -37,6 +38,23 @@ def stopped(state: WatchdogState, now: datetime) -> bool:
 
 def running_since(state: WatchdogState, now: datetime) -> datetime | None:
     return None if stopped(state, now) else state.watching_since
+
+
+def source_health(
+    spool: Path, state: WatchdogState, now: datetime, judged: Iterable[Finding] | None = None
+) -> SourceHealth:
+    """What classification reads of the sources: the problems among the findings judged, else
+    among the running watchdog's last ones, and since when the watchdog has run without a break."""
+    if judged is None:
+        judged = () if stopped(state, now) else state.findings
+    problems = {found.check: found for found in judged if found.verdict is Verdict.PROBLEM}
+    agent = problems.get(Check.CAPTURE_AGENT)
+    return SourceHealth(
+        spool,
+        agent_dead_since=None if agent is None else agent.last_seen,
+        activitywatch_down=Check.ACTIVITYWATCH in problems,
+        watching_since=running_since(state, now),
+    )
 
 
 @dataclass(frozen=True)

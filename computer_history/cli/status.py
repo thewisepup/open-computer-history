@@ -13,6 +13,8 @@ from computer_history.classify import (
     UNTYPED_SHARE_FOR_NUDGE,
     BootstrapProgress,
     FrontierState,
+    GateWait,
+    StartupGate,
     Unsettled,
     WorkTypeNudge,
     needs_you_text,
@@ -91,6 +93,7 @@ from computer_history.watchdog import REOPEN_LIMIT, Finding, Reason, WatchdogFil
 MAX_GAPS_SHOWN = 10
 LIVE_CHECKS_TITLE = "Watchdog checks (run now, nothing notified):"
 MAX_APP_PAIRS_SHOWN = 3
+HELD_FOR = {GateWait.SPOOL: "the spool to drain", GateWait.ACTIVITYWATCH: "ActivityWatch to answer"}
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -250,6 +253,8 @@ def _frontier_lines(frontier: FrontierState, now: datetime) -> list[str]:
             f" {plural('window', windows)}, ${run.totals.cost:.4f}"
         ]
     lines.append(f"classified    {_classified(frontier)}")
+    if frontier.held is not None:
+        lines.append(f"held          {_held(frontier.held)}")
     failed = frontier.failed
     if failed is not None:
         lines.append(
@@ -271,6 +276,12 @@ def _bootstrap(progress: BootstrapProgress) -> str:
     if progress.starved:
         return f"{where}; paused: the spend cap leaves nothing past the fresh-window reserve"
     return where
+
+
+def _held(gate: StartupGate) -> str:
+    waits = " and ".join(HELD_FOR[wait] for wait in GateWait if wait in gate.waits)
+    by = "" if gate.ends_by is None else f" before {when(gate.ends_by)} at the latest"
+    return f"after a start or wake, no model call{by}: waiting for {waits}"
 
 
 def _classified(frontier: FrontierState) -> str:

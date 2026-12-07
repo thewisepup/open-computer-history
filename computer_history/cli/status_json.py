@@ -84,7 +84,7 @@ def _iso(at: datetime) -> str:
 
 def _plain(value: object) -> JSONValue:
     """A value made of JSON types: enums by lowercase name, times in UTC ISO form, records as
-    objects of their fields."""
+    objects of their fields, sets as sorted lists."""
     if value is None or isinstance(value, bool | int | float | str):
         return value
     if isinstance(value, Enum):
@@ -100,7 +100,9 @@ def _plain(value: object) -> JSONValue:
     if isinstance(value, Mapping):
         items = cast(Mapping[object, object], value).items()
         return {str(_plain(key)): _plain(item) for key, item in items}
-    if isinstance(value, list | tuple | frozenset | set):
+    if isinstance(value, frozenset | set):
+        return sorted((_plain(item) for item in cast(Collection[object], value)), key=str)
+    if isinstance(value, list | tuple):
         members = cast(Collection[object], value)
         names: tuple[str, ...] | None = getattr(members, "_fields", None)
         if names is not None:

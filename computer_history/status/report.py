@@ -75,13 +75,13 @@ from computer_history.store import (
 )
 from computer_history.watchdog import (
     Assessment,
-    Verdict,
     WatchdogFile,
     WatchdogState,
     assess,
     read_thresholds,
     recent_reopens,
     running_since,
+    source_health,
     stopped,
 )
 
@@ -223,7 +223,12 @@ def status_report(
         assessment=assessment,
         store=details,
         classification=_classification(
-            host, profile, db_path, conn, now, _source_health(assessment, spool)
+            host,
+            profile,
+            db_path,
+            conn,
+            now,
+            source_health(spool, previous, now, assessment.findings),
         ),
         backups=backups,
         backups_overdue=backups.overdue(now),
@@ -231,15 +236,6 @@ def status_report(
         agents=agents,
         agents_error=agents_error,
         watchdog=_saved_watchdog(stable_watchdog.path, saved, saved_error, now),
-    )
-
-
-def _source_health(assessment: Assessment, spool: Path) -> SourceHealth:
-    agent, activitywatch = assessment.capture_agent, assessment.activitywatch
-    return SourceHealth(
-        spool,
-        agent_dead_since=agent.last_seen if agent.verdict is Verdict.PROBLEM else None,
-        activitywatch_down=activitywatch.verdict is Verdict.PROBLEM,
     )
 
 

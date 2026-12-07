@@ -7,7 +7,8 @@ from datetime import date, datetime
 from computer_history.classify import UNASSIGNED, DayTimeline, TimelineEntry, day_timeline
 from computer_history.cli import formatting
 from computer_history.cli.db import opened_store
-from computer_history.store import Purpose, WindowOutcome, utc_iso
+from computer_history.store import Purpose, utc_iso
+from computer_history.store.classification import WindowOutcome
 
 STRETCH_NAMES = {
     WindowOutcome.AFK: "AFK",

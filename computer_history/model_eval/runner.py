@@ -35,7 +35,7 @@ from computer_history.model_eval.window_files import (
     WindowSet,
     WindowSource,
 )
-from computer_history.store import ListedProject
+from computer_history.store.classification import ListedProject
 
 log = logging.getLogger(__name__)
 

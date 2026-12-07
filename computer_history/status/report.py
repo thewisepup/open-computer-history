@@ -70,10 +70,10 @@ from computer_history.store import (
     SourceCoverage,
     SourceSummary,
     StoreState,
-    active_work_types,
     source_summary,
     status_reads,
 )
+from computer_history.store.classification import active_work_types
 from computer_history.watchdog import (
     Assessment,
     WatchdogFile,

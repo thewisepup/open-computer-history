@@ -34,7 +34,8 @@ from computer_history.classify.windows import AppTime, CapturedText, TextKind, o
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
 from computer_history.sources.capture_spool import agent_config_path
-from computer_history.store import Profile, ProjectStatus
+from computer_history.store import Profile
+from computer_history.store.classification import ProjectStatus
 
 ZONE = "America/Los_Angeles"
 MORNING = datetime(2026, 11, 17, 18, 0, tzinfo=UTC)

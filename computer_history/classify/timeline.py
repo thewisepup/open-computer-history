@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from computer_history.store import (
+from computer_history.store.classification import (
     CLASSIFICATION_WINDOW,
     LedgerRow,
     WindowOutcome,

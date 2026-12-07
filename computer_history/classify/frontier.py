@@ -9,7 +9,7 @@ from computer_history.classify.readiness import Unsettled, readiness
 from computer_history.classify.spend import SpendCap
 from computer_history.classify.startup import StartupGate, startup_gate
 from computer_history.classify.windows import SourceHealth
-from computer_history.store import (
+from computer_history.store.classification import (
     FailedWindows,
     RunKind,
     RunRecord,

@@ -14,7 +14,7 @@ from shared_datasets import SharedDatasetLoader
 from computer_history import store
 from computer_history.sources import KNOWN_SOURCES
 from computer_history.sources.activitywatch import WINDOW_SOURCE
-from computer_history.store import source_summary, table_counts
+from computer_history.store import classification, source_summary, table_counts
 from computer_history.synthetic import (
     RENDERERS,
     CachedDataset,
@@ -145,7 +145,11 @@ def test_every_table_holds_rows_or_has_an_exemption(day: CachedDataset) -> None:
 
 
 def test_every_store_function_exemption_names_a_public_function_of_an_exempt_table() -> None:
-    unknown = sorted(name for name in STORE_FUNCTION_EXEMPTIONS if name not in store.__all__)
+    unknown = sorted(
+        name
+        for name in STORE_FUNCTION_EXEMPTIONS
+        if name not in {*store.__all__, *classification.__all__}
+    )
     assert not unknown, f"remove {unknown} from STORE_FUNCTION_EXEMPTIONS: no such store function"
     filled = sorted(
         name

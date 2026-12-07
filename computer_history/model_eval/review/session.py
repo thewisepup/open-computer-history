@@ -19,7 +19,8 @@ from computer_history.model_eval.window_files import (
     window_sets,
     write_window_file,
 )
-from computer_history.store import ListedProject, ProjectStatus, replace_atomically
+from computer_history.store import replace_atomically
+from computer_history.store.classification import ListedProject, ProjectStatus
 
 SESSION_KIND = "eval-review"
 SESSION_FORMAT = 1

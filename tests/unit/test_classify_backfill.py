@@ -31,8 +31,8 @@ from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
 from computer_history.cli import classify_backfill as cli_classify_backfill
 from computer_history.sources.capture_spool import agent_config_path
-from computer_history.store import (
-    Profile,
+from computer_history.store import Profile
+from computer_history.store.classification import (
     RunStatus,
     RunTotals,
     WindowOutcome,

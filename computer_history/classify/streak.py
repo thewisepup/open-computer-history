@@ -16,7 +16,7 @@ from computer_history.failures import LIBRARY_FAILURES, named
 from computer_history.host import Host
 from computer_history.logs import fields
 from computer_history.sources import FailureStreak, HealthFile, StreakAlert, StreakSubject
-from computer_history.store import CallCounts, recent_runs, run_call_counts
+from computer_history.store.classification import CallCounts, recent_runs, run_call_counts
 
 CLASSIFY_HEALTH_FILE_NAME = "classify-health.json"
 FAILED_RUNS_BEFORE_ALERT = 3

@@ -34,9 +34,9 @@ from computer_history.classify.client import wire_messages
 from computer_history.classify.digest import DIGEST_VERSION
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
-from computer_history.store import (
+from computer_history.store import Profile
+from computer_history.store.classification import (
     ClassificationCall,
-    Profile,
     ProjectStatus,
     RunStatus,
     RunTotals,

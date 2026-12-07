@@ -27,15 +27,12 @@ from computer_history.sources.capture_spool import (
     SpoolError,
     spool_backlog,
 )
-from computer_history.store import (
+from computer_history.store import SignalSpan, first_observation_at, get_progress, signals_between
+from computer_history.store.classification import (
     CLASSIFICATION_WINDOW,
-    SignalSpan,
     WindowOutcome,
     decided_window_starts,
-    first_observation_at,
-    get_progress,
     grid_floor,
-    signals_between,
 )
 
 STALLED_AFTER = timedelta(hours=2)

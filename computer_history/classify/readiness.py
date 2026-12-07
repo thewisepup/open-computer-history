@@ -13,7 +13,7 @@ from computer_history.classify.windows import (
     settled_range,
     settled_streams,
 )
-from computer_history.store import late_windows
+from computer_history.store.classification import late_windows
 
 
 class Unsettled(Enum):

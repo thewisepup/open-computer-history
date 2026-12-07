@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from typing import cast
 
+from computer_history.store.db import transaction
 from computer_history.store.timefmt import utc_iso
 from computer_history.text import match_key
 
@@ -65,10 +66,21 @@ def work_type_names(conn: sqlite3.Connection) -> dict[str, str]:
     return dict(conn.execute("SELECT match_key, name FROM work_types"))
 
 
-def insert_work_types(
-    conn: sqlite3.Connection, new: Sequence[NewWorkType], *, created_at: datetime
-) -> None:
-    """Insert the work types as active, within the caller's transaction."""
+def add_work_types(
+    conn: sqlite3.Connection,
+    resolve: Callable[[dict[str, str], list[ActiveWorkType]], Sequence[NewWorkType]],
+    *,
+    created_at: datetime,
+) -> list[NewWorkType]:
+    """Add the work types resolve picks, given the stored names and active types, in one
+    transaction or not at all."""
+    with transaction(conn):
+        new = list(resolve(work_type_names(conn), active_work_types(conn)))
+        _insert(conn, new, created_at)
+    return new
+
+
+def _insert(conn: sqlite3.Connection, new: Sequence[NewWorkType], created_at: datetime) -> None:
     ids = [
         cast(
             int,

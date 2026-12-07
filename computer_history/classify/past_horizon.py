@@ -16,14 +16,8 @@ from computer_history.classify.spend import (
 )
 from computer_history.classify.windows import SETTLED_STREAMS
 from computer_history.failures import CommandFailed
-from computer_history.store import (
-    Profile,
-    default_db_path,
-    failed_window_count,
-    first_observation_at,
-    grid_floor,
-    windows_to_do,
-)
+from computer_history.store import Profile, default_db_path, first_observation_at
+from computer_history.store.classification import failed_window_count, grid_floor, windows_to_do
 
 
 class PastHorizonRefused(CommandFailed):

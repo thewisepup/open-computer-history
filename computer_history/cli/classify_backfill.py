@@ -19,7 +19,8 @@ from computer_history.cli.classify import report_lines, run_health, window_arg
 from computer_history.cli.db import opened_store
 from computer_history.logs import fields
 from computer_history.sources.capture_spool import agent_config_path
-from computer_history.store import Purpose, reopen_failed_windows
+from computer_history.store import Purpose
+from computer_history.store.classification import reopen_failed_windows
 
 log = logging.getLogger(__name__)
 

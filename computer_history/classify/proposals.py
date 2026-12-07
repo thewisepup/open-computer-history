@@ -15,7 +15,7 @@ from computer_history.classify.labels import (
     ParsedLabel,
 )
 from computer_history.classify.work_types import NAME_PUNCTUATION
-from computer_history.store import add_proposed_project, project_for_name
+from computer_history.store.classification import add_proposed_project, project_for_name
 from computer_history.text import match_key
 
 MAX_PROPOSALS_PER_RUN = 3

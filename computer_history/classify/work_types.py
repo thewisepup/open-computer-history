@@ -10,15 +10,13 @@ from enum import Enum
 
 from computer_history.failures import CommandFailed
 from computer_history.logs import fields
-from computer_history.store import (
+from computer_history.store.classification import (
     ActiveWorkType,
     NewWorkType,
     StoredBlock,
     active_work_types,
+    add_work_types,
     blocks_between,
-    insert_work_types,
-    transaction,
-    work_type_names,
 )
 from computer_history.text import duration, match_key
 
@@ -115,9 +113,9 @@ def add_new_work_types(
     if not requested:
         raise WorkTypeRefused("no work type given")
     cleaned = [_cleaned(work_type) for work_type in requested]
-    with transaction(conn):
-        taken = work_type_names(conn)
-        known = {match_key(w.name): w.name for w in active_work_types(conn)}
+
+    def checked_against(taken: dict[str, str], active: list[ActiveWorkType]) -> list[NewWorkType]:
+        known = {match_key(w.name): w.name for w in active}
         for work_type in cleaned:
             key = match_key(work_type.name)
             if key in taken:
@@ -125,13 +123,14 @@ def add_new_work_types(
             if key in known:
                 raise WorkTypeRefused(f'"{work_type.name}" is given twice')
             known[key] = work_type.name
-        resolved = [_resolved(work_type, known) for work_type in cleaned]
-        try:
-            insert_work_types(conn, resolved, created_at=now)
-        except sqlite3.IntegrityError:
-            raise WorkTypeRefused(
-                "a work type with one of these names was added meanwhile; nothing stored"
-            ) from None
+        return [_resolved(work_type, known) for work_type in cleaned]
+
+    try:
+        resolved = add_work_types(conn, checked_against, created_at=now)
+    except sqlite3.IntegrityError:
+        raise WorkTypeRefused(
+            "a work type with one of these names was added meanwhile; nothing stored"
+        ) from None
     log.info("work types added", extra=fields(inserted=len(resolved)))
     return resolved
 

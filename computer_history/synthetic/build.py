@@ -20,13 +20,8 @@ from computer_history.classify import (
 )
 from computer_history.failures import CommandFailed
 from computer_history.sources import plan_all_backfills, poll, run_backfill
-from computer_history.store import (
-    CLASSIFICATION_WINDOW,
-    DATABASE_NAME,
-    connect,
-    content_digest,
-    sidecars,
-)
+from computer_history.store import DATABASE_NAME, connect, content_digest, sidecars
+from computer_history.store.classification import CLASSIFICATION_WINDOW
 from computer_history.synthetic.activitywatch import ActivityWatchRenderer
 from computer_history.synthetic.generate import DatasetInputs, generate_timeline
 from computer_history.synthetic.manifest import Manifest, true_answers

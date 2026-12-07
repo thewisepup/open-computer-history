@@ -5,18 +5,14 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from computer_history.cli.db import db_busy_hint, store_unavailable
+from computer_history.cli.db import db_busy_hint, opened_store
 from computer_history.sources import PROJECTION_VERSION, reproject_signals
-from computer_history.store import Purpose, RebuildAborted, RebuildDatabaseError, open_store
+from computer_history.store import Purpose, RebuildAborted, RebuildDatabaseError
 
 
 def cmd_rebuild_signals(args: argparse.Namespace) -> int:
     db_path: Path = args.database
-    store = open_store(db_path, Purpose.WRITE_EXISTING)
-    conn = store.conn
-    if conn is None:
-        return store_unavailable(store)
-    with store:
+    with opened_store(db_path, Purpose.WRITE_EXISTING) as conn:
         try:
             result = reproject_signals(conn, allow_shrink=args.allow_shrink)
         except RebuildAborted as exc:

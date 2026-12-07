@@ -65,7 +65,7 @@ def open_store(db_path: str | os.PathLike[str], purpose: Purpose) -> OpenedStore
     except NewerSchema as exc:
         return OpenedStore(path, StoreState.NEWER, supported, version=exc.version)
     except sqlite3.Error as exc:
-        state = StoreState.BUSY if _is_busy(exc) else StoreState.UNREADABLE
+        state = StoreState.BUSY if is_busy(exc) else StoreState.UNREADABLE
         return OpenedStore(path, state, supported, error=str(exc))
     except WalUnavailable as exc:
         return OpenedStore(path, StoreState.UNREADABLE, supported, error=str(exc))
@@ -86,6 +86,7 @@ def _open_for_read(path: Path, supported: int) -> OpenedStore:
     return OpenedStore(path, state, supported, version=version)
 
 
-def _is_busy(exc: sqlite3.Error) -> bool:
+def is_busy(exc: sqlite3.Error) -> bool:
+    """Whether the error is another connection holding the database's lock."""
     code = getattr(exc, "sqlite_errorcode", None)
     return code is not None and (code & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)

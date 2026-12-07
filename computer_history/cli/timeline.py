@@ -6,8 +6,8 @@ from datetime import date, datetime
 
 from computer_history.classify import UNASSIGNED, DayTimeline, TimelineEntry, day_timeline
 from computer_history.cli import formatting
-from computer_history.cli.db import store_unavailable
-from computer_history.store import Purpose, WindowOutcome, open_store, utc_iso
+from computer_history.cli.db import opened_store
+from computer_history.store import Purpose, WindowOutcome, utc_iso
 
 STRETCH_NAMES = {
     WindowOutcome.AFK: "AFK",
@@ -37,12 +37,8 @@ def date_arg(value: str) -> date:
 
 
 def cmd_timeline(args: argparse.Namespace) -> int:
-    store = open_store(args.database, Purpose.READ)
-    conn = store.conn
-    if conn is None:
-        return store_unavailable(store)
-    day = args.date or formatting.utc_now().astimezone().date()
-    with store:
+    with opened_store(args.database, Purpose.READ) as conn:
+        day = args.date or formatting.utc_now().astimezone().date()
         timeline = day_timeline(conn, day)
     if args.json:
         print(json.dumps(timeline_document(timeline), indent=2))

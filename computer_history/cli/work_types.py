@@ -27,14 +27,13 @@ from computer_history.classify import (
 )
 from computer_history.cli import formatting
 from computer_history.cli.classify import classifier_settings
-from computer_history.cli.db import opened_store, store_unavailable
+from computer_history.cli.db import opened_store
 from computer_history.host import COMMAND_NAME
 from computer_history.store import (
     ActiveWorkType,
     NewWorkType,
     Purpose,
     active_work_types,
-    open_store,
 )
 
 ADD_HELP = (
@@ -179,13 +178,9 @@ def cmd_add(args: argparse.Namespace) -> int:
         NewWorkType(d.name, d.definition or "", tuple(d.includes), tuple(d.excludes))
         for d in getattr(args, TYPES_DEST)
     ]
-    store = open_store(args.database, Purpose.WRITE_EXISTING)
-    conn = store.conn
-    if conn is None:
-        return store_unavailable(store)
-    settings = classifier_settings(args.database)
-    now = formatting.utc_now()
-    with store:
+    with opened_store(args.database, Purpose.WRITE_EXISTING) as conn:
+        settings = classifier_settings(args.database)
+        now = formatting.utc_now()
         added = add_new_work_types(conn, requested, now=now)
         names = ", ".join(formatting.printable(w.name) for w in added)
         print(f"Added {len(added)} work {formatting.plural('type', len(added))}: {names}")
@@ -233,11 +228,7 @@ def _confirmed() -> bool:
 
 
 def cmd_list(args: argparse.Namespace) -> int:
-    store = open_store(args.database, Purpose.READ)
-    conn = store.conn
-    if conn is None:
-        return store_unavailable(store)
-    with store:
+    with opened_store(args.database, Purpose.READ) as conn:
         found = active_work_types(conn)
     for line in list_lines(found):
         print(line)

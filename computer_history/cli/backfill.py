@@ -3,11 +3,10 @@ from __future__ import annotations
 import argparse
 import sqlite3
 import sys
-from contextlib import ExitStack
 from pathlib import Path
 
 from computer_history.cli import formatting
-from computer_history.cli.db import StoreUnavailable, db_busy_hint, opened_store
+from computer_history.cli.db import db_busy_hint, opened_store
 from computer_history.cli.formatting import duration, plural, when
 from computer_history.cli.sources import source_failed
 from computer_history.sources import (
@@ -24,7 +23,7 @@ from computer_history.sources import (
     plan_all_backfills,
     run_backfill,
 )
-from computer_history.store import Purpose, StoreState
+from computer_history.store import Purpose
 
 
 def cmd_backfill(args: argparse.Namespace) -> int:
@@ -34,15 +33,8 @@ def cmd_backfill(args: argparse.Namespace) -> int:
     if args.start is not None and args.end is not None and args.start >= args.end:
         print("--start must be before --end", file=sys.stderr)
         return 2
-    with ExitStack() as stack:
-        try:
-            conn = stack.enter_context(
-                opened_store(db_path, Purpose.READ if args.dry_run else Purpose.WRITE_EXISTING)
-            )
-        except StoreUnavailable as exc:
-            if exc.store.state is not StoreState.MISSING:
-                raise
-            conn = None
+    purpose = Purpose.READ if args.dry_run else Purpose.WRITE_EXISTING
+    with opened_store(db_path, purpose, allow_missing=True) as conn:
         planning = plan_all_backfills(conn, source, now=now, start=args.start, end=args.end)
         if planning.failure is not None:
             return _failed(planning.failure, f"cannot read {db_path}")

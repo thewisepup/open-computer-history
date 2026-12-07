@@ -4,7 +4,6 @@ import json
 import logging
 import re
 import sqlite3
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -396,12 +395,19 @@ def test_status_honors_aw_url(run: RunCli, monkeypatch: pytest.MonkeyPatch, db_p
     assert "ActivityWatch: http://127.0.0.1:5666/api/0 (sources:" in out
 
 
+CLASSIFIER_COMMANDS = [
+    ["timeline"],
+    ["work-types", "list"],
+    ["work-types", "add", "--type", "coding", "--definition", "writing code"],
+]
+
 EVERY_COMMAND = [
     ["ingest"],
     ["status"],
     ["rebuild-signals"],
     ["backfill"],
     ["backfill", "--dry-run"],
+    *CLASSIFIER_COMMANDS,
 ]
 
 
@@ -485,42 +491,24 @@ def test_every_command_reports_a_file_that_is_not_a_database(
     assert "Traceback" not in err
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        ["timeline"],
-        ["work-types", "list"],
-        ["work-types", "add", "--type", "coding", "--definition", "writing code"],
-    ],
-    ids=" ".join,
-)
-@pytest.mark.parametrize(
-    ("make_db", "reason"),
-    [
-        (None, "no database at {db}; run `computer-history ingest` first"),
-        (newer_db, "cannot use {db}: schema v{newer} is newer than this CLI understands"),
-        (
-            lambda db: db.write_bytes(b"not a database" * 100),
-            "cannot open {db}: file is not a database",
-        ),
-    ],
-    ids=["missing", "newer", "not-a-database"],
-)
-def test_classifier_commands_report_a_database_they_cannot_open(
-    run: RunCli,
-    db_path: Path,
-    command: list[str],
-    make_db: Callable[[Path], object] | None,
-    reason: str,
+@pytest.mark.parametrize("command", CLASSIFIER_COMMANDS, ids=" ".join)
+def test_classifier_commands_refuse_a_missing_db(
+    run: RunCli, db_path: Path, command: list[str]
 ) -> None:
-    if make_db is not None:
-        make_db(db_path)
     code, out, err = run_here(run, "--db-path", str(db_path), *command)
     assert code == 1
     assert after_profile_line(out) == ""
-    assert reason.format(db=db_path, newer=SUPPORTED + 1) in err
-    assert "Traceback" not in err
-    assert db_path.exists() is (make_db is not None)
+    assert f"no database at {db_path}; run `computer-history ingest` first" in err
+    assert not db_path.exists()
+
+
+def test_timeline_refuses_an_outdated_db(run: RunCli, db_path: Path) -> None:
+    outdated_db(db_path)
+    code, out, err = run_here(run, "--db-path", str(db_path), "timeline")
+    assert code == 1
+    assert after_profile_line(out) == ""
+    assert f"cannot read {db_path}: this CLI uses schema v{SUPPORTED}" in err
+    assert user_version(db_path) == SUPPORTED - 1
 
 
 @pytest.mark.parametrize(

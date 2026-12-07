@@ -2,8 +2,8 @@
 
 projects.py, work_types.py -> the projects and work types a window may be labelled with;
                               a name resolved to its project through merges, the model's
-                              proposed projects; insert_work_types, the user's new work types,
-                              in the caller's transaction
+                              proposed projects; add_work_types, the user's new work types
+                              checked against the stored ones and inserted, one transaction
 ledger.py                  -> the classified frontier (one row per decided classification
                               window, its window label and missing streams, late_windows:
                               those late data has reached) and classification_runs
@@ -96,7 +96,7 @@ from computer_history.store.classification.work_types import (
     ActiveWorkType,
     NewWorkType,
     active_work_types,
-    insert_work_types,
+    add_work_types,
     work_type_names,
 )
 
@@ -128,6 +128,7 @@ __all__ = [
     "WindowRecord",
     "active_work_types",
     "add_proposed_project",
+    "add_work_types",
     "blocks_between",
     "bootstrap_done_from",
     "bootstrap_relabel",
@@ -139,7 +140,6 @@ __all__ = [
     "finish_run",
     "grid_floor",
     "insert_call",
-    "insert_work_types",
     "late_windows",
     "ledger_rows",
     "listed_projects",

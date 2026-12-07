@@ -40,6 +40,7 @@ from computer_history.store.classification import (
     record_windows,
     start_run,
 )
+from computer_history.store.classification import work_types as store_work_types
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
 NO_TYPES_YET = "  work types    none yet, suggestions after a few hours of activity"
@@ -195,7 +196,7 @@ def test_a_name_taken_after_the_check_is_refused_and_nothing_is_stored(
         checked_in_transaction.append(read.in_transaction)
         return {}
 
-    monkeypatch.setattr(classify_work_types, "work_type_names", stale_names)
+    monkeypatch.setattr(store_work_types, "work_type_names", stale_names)
 
     with pytest.raises(classify_work_types.WorkTypeRefused, match="added meanwhile"):
         add_new_work_types(

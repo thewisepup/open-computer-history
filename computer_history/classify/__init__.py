@@ -79,6 +79,7 @@ signals.py   refuse while the signals were projected by an older projection vers
 run_lock.py  one run at a time: a lock file beside the database, which a second run waits
              up to a minute for and then gives up, and which the OS lets go when a run dies;
              a backfill marks it, and the hourly run skips at once instead of waiting
+hourly.py    one hourly run: counted on the failure streak, then the needs-you items notified
 streak.py    each run counted on its own failure streak (a file beside the database):
              failed when no model call brought back a reply, ok once one did, neither
              when it made no call or, unless a call answered, when it timed out or could
@@ -139,7 +140,6 @@ from computer_history.classify.audit import (
     WindowAudit,
     inspect_window,
     prompt_messages,
-    prune_expired_calls,
     recent_run_audits,
 )
 from computer_history.classify.bootstrap import (
@@ -172,6 +172,7 @@ from computer_history.classify.client import (
 )
 from computer_history.classify.digest import window_key
 from computer_history.classify.frontier import FrontierState, Unsettled, frontier_state
+from computer_history.classify.hourly import hourly_run
 from computer_history.classify.labels import (
     MIN_CONFIDENCE,
     NEW_PROJECT,
@@ -187,7 +188,6 @@ from computer_history.classify.needs_you import (
     NeedsYouKind,
     needs_you,
     needs_you_text,
-    notify_needs_you,
 )
 from computer_history.classify.past_horizon import (
     PastHorizonPlan,
@@ -227,9 +227,7 @@ from computer_history.classify.spend import (
 from computer_history.classify.startup import StartupGate
 from computer_history.classify.streak import (
     FAILED_RUNS_BEFORE_ALERT,
-    classify_counted,
     classify_health_file,
-    classify_streak,
 )
 from computer_history.classify.suggest import (
     LeftOut,
@@ -345,20 +343,18 @@ __all__ = [
     "build_request",
     "captured_text",
     "classification_batches",
-    "classify_counted",
     "classify_health_file",
     "classify_once",
     "classify_range",
-    "classify_streak",
     "current_cap",
     "day_timeline",
     "failed_to_retry",
     "frontier_state",
     "holding_run_lock",
+    "hourly_run",
     "inspect_window",
     "needs_you",
     "needs_you_text",
-    "notify_needs_you",
     "observe_windows",
     "offer_bootstrap",
     "parse_labels",
@@ -367,7 +363,6 @@ __all__ = [
     "project_choices",
     "project_name",
     "prompt_messages",
-    "prune_expired_calls",
     "read_api_key",
     "read_settings",
     "recent_run_audits",

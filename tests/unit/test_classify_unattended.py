@@ -120,13 +120,20 @@ class FakeClock:
         self.now += seconds
 
 
-def counted(conn: sqlite3.Connection, model: ModelClient, host: FakeHost, db_path: Path) -> object:
+def run_hourly(
+    conn: sqlite3.Connection, model: ModelClient, host: FakeHost, db_path: Path
+) -> object:
     """One hourly run with the default classifier settings, its client answering as model."""
     settings = read_settings(db_path.parent / "missing-config.json")
+
+    def client_for(key: str) -> ModelClient:
+        assert key == KEY
+        return model
+
     return hourly_run(
         conn,
         host,
-        lambda key: model,
+        client_for,
         db_path=db_path,
         profile=Profile.DEV,
         now=NOW,
@@ -315,7 +322,7 @@ def test_a_run_that_makes_no_call_neither_counts_nor_ends_the_streak(
 ) -> None:
     for _ in range(FAILED_RUNS_BEFORE_ALERT - 1):
         with pytest.raises(ClassifyFailed):
-            counted(conn, timing_out(), host, db_path)
+            run_hourly(conn, timing_out(), host, db_path)
     run_id = start_run(
         conn,
         started_at=NOW,
@@ -331,13 +338,13 @@ def test_a_run_that_makes_no_call_neither_counts_nor_ends_the_streak(
         now=NOW,
     )
 
-    assert counted(conn, FakeModel(), host, db_path) is not None
+    assert run_hourly(conn, FakeModel(), host, db_path) is not None
     assert failures(db_path) == FAILED_RUNS_BEFORE_ALERT - 1
 
     morning.active(10, 15)
     morning.settle(15)
     with pytest.raises(ClassifyFailed):
-        counted(conn, timing_out(), host, db_path)
+        run_hourly(conn, timing_out(), host, db_path)
     assert host.notifications == [FAILING]
 
 
@@ -390,7 +397,7 @@ def test_only_a_network_failure_in_the_first_minutes_after_a_wake_is_spared_the_
     woken.settle(55)
 
     with pytest.raises(ClassifyFailed) as failed:
-        counted(conn, model(), host, db_path)
+        run_hourly(conn, model(), host, db_path)
 
     assert failed.type is raised
     assert failures(db_path) == failed_runs

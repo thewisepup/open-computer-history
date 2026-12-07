@@ -33,10 +33,8 @@ def hourly_run(
     cap: SpendCap,
     text_budget: int,
 ) -> RunReport | StartupGate | None:
-    """One hourly classification run: the call audit pruned before the profile's API key is
-    needed, the run made with the client client_for builds from that key and counted on its
-    failure streak, then the needs-you items notified however the run ended. Without a key it
-    raises ClassifierOff, counted on nothing and notifying nothing."""
+    """One hourly classification run, counted on the failure streak, with the needs-you items
+    notified afterwards."""
     prune_expired_calls(conn, now)
     client = client_for(require_api_key(host, profile))
     streak = classify_streak(db_path, partial(notify_streak, host))

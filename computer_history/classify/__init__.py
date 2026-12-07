@@ -79,9 +79,7 @@ signals.py   refuse while the signals were projected by an older projection vers
 run_lock.py  one run at a time: a lock file beside the database, which a second run waits
              up to a minute for and then gives up, and which the OS lets go when a run dies;
              a backfill marks it, and the hourly run skips at once instead of waiting
-hourly.py    one hourly run: the call audit pruned before the API key is needed, the run made
-             with the client built from that key and counted on the failure streak, then the
-             needs-you items notified however it ended
+hourly.py    one hourly run: counted on the failure streak, then the needs-you items notified
 streak.py    each run counted on its own failure streak (a file beside the database):
              failed when no model call brought back a reply, ok once one did, neither
              when it made no call or, unless a call answered, when it timed out or could

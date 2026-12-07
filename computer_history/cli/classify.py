@@ -4,7 +4,6 @@ import argparse
 import logging
 from collections.abc import Callable, Mapping
 from datetime import datetime
-from functools import partial
 from pathlib import Path
 
 from computer_history.classify import (
@@ -16,22 +15,18 @@ from computer_history.classify import (
     SourceHealth,
     StartupGate,
     WindowAudit,
-    classify_counted,
-    classify_streak,
     holding_run_lock,
+    hourly_run,
     inspect_window,
-    notify_needs_you,
     prompt_messages,
-    prune_expired_calls,
     read_settings,
     recent_run_audits,
-    require_api_key,
     window_key,
 )
 from computer_history.cli import formatting
 from computer_history.cli.db import db_path_after_command, opened_store
 from computer_history.logs import fields
-from computer_history.sources import notify_streak, resolve_spool_path
+from computer_history.sources import resolve_spool_path
 from computer_history.sources.capture_spool import agent_config_path
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
@@ -147,32 +142,18 @@ def _classify_once(
         opened_store(args.database, Purpose.WRITE_EXISTING) as conn,
     ):
         now = formatting.utc_now()
-        health = source_health(args, now)
-        prune_expired_calls(conn, now)
-        client = OpenRouterClient(require_api_key(args.host, args.profile))
-        streak = classify_streak(args.database, partial(notify_streak, args.host))
-        try:
-            return classify_counted(
-                conn,
-                client,
-                args.host,
-                streak,
-                now=now,
-                health=health,
-                horizon=settings.horizon,
-                cap=settings.cap,
-                text_budget=settings.text_budget,
-            )
-        finally:
-            notify_needs_you(
-                conn,
-                args.database,
-                args.profile,
-                args.host,
-                now=now,
-                horizon=settings.horizon,
-                cap=settings.cap,
-            )
+        return hourly_run(
+            conn,
+            args.host,
+            OpenRouterClient,
+            db_path=args.database,
+            profile=args.profile,
+            now=now,
+            health=source_health(args, now),
+            horizon=settings.horizon,
+            cap=settings.cap,
+            text_budget=settings.text_budget,
+        )
 
 
 def source_health(args: argparse.Namespace, now: datetime) -> SourceHealth:

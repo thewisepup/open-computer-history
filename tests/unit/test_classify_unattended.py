@@ -29,10 +29,9 @@ from computer_history.classify import (
     ModelUnreachable,
     RunBusy,
     SourceHealth,
-    classify_counted,
     classify_health_file,
-    classify_streak,
     holding_run_lock,
+    hourly_run,
     read_settings,
 )
 from computer_history.classify import run_lock as classify_run_lock
@@ -45,7 +44,7 @@ from computer_history.classify.run import (
 )
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
-from computer_history.sources import FailureStreak, HealthFile, StreakAlert
+from computer_history.sources import HealthFile
 from computer_history.sources.capture_spool import RecordKind
 from computer_history.store import (
     DecidedWindow,
@@ -121,22 +120,33 @@ class FakeClock:
         self.now += seconds
 
 
-def counted(
-    conn: sqlite3.Connection, model: ModelClient, streak: FailureStreak, db_path: Path
+def run_hourly(
+    conn: sqlite3.Connection, model: ModelClient, host: FakeHost, db_path: Path
 ) -> object:
-    """One run through classify_counted with the default classifier settings."""
+    """One hourly run with the default classifier settings, its client answering as model."""
     settings = read_settings(db_path.parent / "missing-config.json")
-    return classify_counted(
+
+    def client_for(key: str) -> ModelClient:
+        assert key == KEY
+        return model
+
+    return hourly_run(
         conn,
-        model,
-        FakeHost(),
-        streak,
+        host,
+        client_for,
+        db_path=db_path,
+        profile=Profile.DEV,
         now=NOW,
         health=SourceHealth(db_path.parent / "spool"),
         horizon=settings.horizon,
         cap=settings.cap,
         text_budget=settings.text_budget,
     )
+
+
+def failures(db_path: Path) -> int:
+    saved = classify_health_file(db_path).read()
+    return 0 if saved is None else saved.consecutive_failures
 
 
 def timing_out() -> FakeModel:
@@ -308,13 +318,11 @@ def test_a_run_without_the_api_key_is_not_counted(
 
 
 def test_a_run_that_makes_no_call_neither_counts_nor_ends_the_streak(
-    conn: sqlite3.Connection, db_path: Path, morning: History
+    conn: sqlite3.Connection, db_path: Path, morning: History, host: FakeHost
 ) -> None:
-    alerts: list[StreakAlert] = []
-    streak = classify_streak(db_path, alerts.append)
     for _ in range(FAILED_RUNS_BEFORE_ALERT - 1):
         with pytest.raises(ClassifyFailed):
-            counted(conn, timing_out(), streak, db_path)
+            run_hourly(conn, timing_out(), host, db_path)
     run_id = start_run(
         conn,
         started_at=NOW,
@@ -330,14 +338,14 @@ def test_a_run_that_makes_no_call_neither_counts_nor_ends_the_streak(
         now=NOW,
     )
 
-    assert counted(conn, FakeModel(), streak, db_path) is not None
-    assert streak.failures == FAILED_RUNS_BEFORE_ALERT - 1
+    assert run_hourly(conn, FakeModel(), host, db_path) is not None
+    assert failures(db_path) == FAILED_RUNS_BEFORE_ALERT - 1
 
     morning.active(10, 15)
     morning.settle(15)
     with pytest.raises(ClassifyFailed):
-        counted(conn, timing_out(), streak, db_path)
-    assert [alert.message for alert in alerts] == [FAILING]
+        run_hourly(conn, timing_out(), host, db_path)
+    assert host.notifications == [FAILING]
 
 
 class AnswersOnceThenTimesOut(ModelClient):
@@ -361,7 +369,7 @@ def unauthorized() -> FakeModel:
 
 
 @pytest.mark.parametrize(
-    ("model", "raised", "failures"),
+    ("model", "raised", "failed_runs"),
     [
         (timing_out, FailedAfterStart, FAILED_RUNS_BEFORE_ALERT - 1),
         (unreachable, FailedAfterStart, FAILED_RUNS_BEFORE_ALERT - 1),
@@ -373,12 +381,12 @@ def unauthorized() -> FakeModel:
 def test_only_a_network_failure_in_the_first_minutes_after_a_wake_is_spared_the_streak(
     conn: sqlite3.Connection,
     db_path: Path,
+    host: FakeHost,
     model: Callable[[], ModelClient],
     raised: type[ClassifyFailed],
-    failures: int,
+    failed_runs: int,
 ) -> None:
-    alerts: list[StreakAlert] = []
-    streak = classify_streak(db_path, alerts.append)
+    streak = classify_streak_module.classify_streak(db_path, lambda alert: None)
     for _ in range(FAILED_RUNS_BEFORE_ALERT - 1):
         streak.failed(NOW, "ClassifyFailed: a model call failed (ModelTimeout)")
     woken = History(conn, NOW - timedelta(hours=1))
@@ -389,13 +397,11 @@ def test_only_a_network_failure_in_the_first_minutes_after_a_wake_is_spared_the_
     woken.settle(55)
 
     with pytest.raises(ClassifyFailed) as failed:
-        counted(conn, model(), streak, db_path)
+        run_hourly(conn, model(), host, db_path)
 
     assert failed.type is raised
-    assert streak.failures == failures
-    assert [alert.message for alert in alerts] == (
-        [FAILING] if failures >= FAILED_RUNS_BEFORE_ALERT else []
-    )
+    assert failures(db_path) == failed_runs
+    assert host.notifications == ([FAILING] if failed_runs >= FAILED_RUNS_BEFORE_ALERT else [])
 
 
 @pytest.fixture

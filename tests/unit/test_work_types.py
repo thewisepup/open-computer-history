@@ -27,7 +27,7 @@ from computer_history.classify.prompt import MAX_BATCH_WINDOWS
 from computer_history.classify.spend import call_estimate
 from computer_history.cli import app as cli_app
 from computer_history.cli import work_types as cli_work_types
-from computer_history.store import (
+from computer_history.store.classification import (
     CLASSIFICATION_WINDOW,
     DecidedWindow,
     NewWorkType,

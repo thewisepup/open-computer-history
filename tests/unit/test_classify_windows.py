@@ -55,14 +55,14 @@ from computer_history.sources.capture_spool import (
     WINDOW_TEXT_SOURCE,
     RecordKind,
 )
-from computer_history.store import (
+from computer_history.store.classification import (
     NewWorkType,
     WindowOutcome,
     blocks_between,
     queue_bootstrap,
     window_record,
 )
-from computer_history.store.ledger import MAX_WINDOW_ATTEMPTS
+from computer_history.store.classification.ledger import MAX_WINDOW_ATTEMPTS
 from computer_history.watchdog import Check, Finding, Reason, Verdict, WatchdogFile, WatchdogState
 
 ACTIVITYWATCH = tuple(sorted((AFK_SOURCE, WEB_SOURCE, WINDOW_SOURCE)))

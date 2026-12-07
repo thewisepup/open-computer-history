@@ -28,9 +28,9 @@ from computer_history.cli.db import db_path_after_command, opened_store
 from computer_history.logs import fields
 from computer_history.sources import resolve_spool_path
 from computer_history.sources.capture_spool import agent_config_path
-from computer_history.store import (
+from computer_history.store import Purpose
+from computer_history.store.classification import (
     CLASSIFICATION_WINDOW,
-    Purpose,
     RunKind,
     RunRecord,
     StoredCall,

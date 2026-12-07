@@ -9,7 +9,7 @@ from computer_history.sources.activitywatch import (
     AFK_STABILITY_MARGIN_SECONDS,
     STABILITY_MARGIN_SECONDS,
 )
-from computer_history.store import NewWorkType
+from computer_history.store.classification import NewWorkType
 from computer_history.synthetic.timeline import AFFECTED_STREAMS, Fault, FaultKind, Timeline
 
 SETTLE_AFTER = timedelta(seconds=max(STABILITY_MARGIN_SECONDS, AFK_STABILITY_MARGIN_SECONDS) + 60)

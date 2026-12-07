@@ -29,12 +29,8 @@ from computer_history.cli import formatting
 from computer_history.cli.classify import classifier_settings
 from computer_history.cli.db import opened_store
 from computer_history.host import COMMAND_NAME
-from computer_history.store import (
-    ActiveWorkType,
-    NewWorkType,
-    Purpose,
-    active_work_types,
-)
+from computer_history.store import Purpose
+from computer_history.store.classification import ActiveWorkType, NewWorkType, active_work_types
 
 ADD_HELP = (
     "Add one or several work types, each opened by --type NAME (1-3 words, lowercase) and"

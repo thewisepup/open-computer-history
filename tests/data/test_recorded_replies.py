@@ -40,13 +40,8 @@ from computer_history.classify.labels import (
 from computer_history.cli import dev as cli_dev
 from computer_history.cli.dev import recorded_lines
 from computer_history.model_eval import EVAL_API_KEY_SERVICE, NO_EVAL_API_KEY
-from computer_history.store import (
-    CLASSIFICATION_WINDOW,
-    connect_immutable,
-    to_utc,
-    utc_iso,
-    window_record,
-)
+from computer_history.store import connect_immutable, to_utc, utc_iso
+from computer_history.store.classification import CLASSIFICATION_WINDOW, window_record
 from computer_history.synthetic import (
     CachedDataset,
     Dataset,

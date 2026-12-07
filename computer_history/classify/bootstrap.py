@@ -20,7 +20,12 @@ from computer_history.classify.spend import (
     spend,
     window_means,
 )
-from computer_history.store import CapLimit, bootstrap_relabel, queue_bootstrap, relabel_extent
+from computer_history.store.classification import (
+    CapLimit,
+    bootstrap_relabel,
+    queue_bootstrap,
+    relabel_extent,
+)
 
 ASK_ABOVE_USD = 2.0
 MAX_DAYS_AT_CAP = 3650

@@ -31,7 +31,11 @@ from computer_history.model_eval.window_files import (
     WindowSource,
     eval_folder,
 )
-from computer_history.store import CLASSIFICATION_WINDOW, active_work_types, listed_projects
+from computer_history.store.classification import (
+    CLASSIFICATION_WINDOW,
+    active_work_types,
+    listed_projects,
+)
 
 PRELABEL_MODEL = "anthropic/claude-opus-5.5"
 REAL_DOMAIN = "real"

@@ -45,7 +45,7 @@ from computer_history.classify.run import BATCH_ATTEMPTS
 from computer_history.classify.windows import observe_windows
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
-from computer_history.store import (
+from computer_history.store.classification import (
     DecidedWindow,
     NewWorkType,
     WindowLabel,
@@ -55,7 +55,7 @@ from computer_history.store import (
     record_windows,
     start_run,
 )
-from computer_history.store.ledger import MAX_WINDOW_ATTEMPTS
+from computer_history.store.classification.ledger import MAX_WINDOW_ATTEMPTS
 
 MORNING = datetime(2026, 11, 17, 18, 0, tzinfo=UTC)
 LATE_EVENING = datetime(2026, 11, 18, 7, 30, tzinfo=UTC)

@@ -25,9 +25,9 @@ from computer_history.classify.proposals import (
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
 from computer_history.logs import LOG_LEVEL_ENV_VAR
-from computer_history.store import (
+from computer_history.store import Profile
+from computer_history.store.classification import (
     NewWorkType,
-    Profile,
     ProjectStatus,
     ProposedProject,
     WindowLabel,

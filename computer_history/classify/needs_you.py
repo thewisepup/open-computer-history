@@ -14,7 +14,8 @@ from computer_history.classify.spend import SpendCap, period_start
 from computer_history.failures import LIBRARY_FAILURES, named
 from computer_history.host import Host, HostError
 from computer_history.logs import fields
-from computer_history.store import CapLimit, Profile, capped_runs_since, replace_atomically
+from computer_history.store import Profile, replace_atomically
+from computer_history.store.classification import CapLimit, capped_runs_since
 
 NEEDS_YOU_FILE_NAME = "needs-you.json"
 MONTHS_LOOKED_AT = 3

@@ -10,14 +10,14 @@ from enum import Enum
 
 from computer_history.failures import CommandFailed
 from computer_history.logs import fields
-from computer_history.store import (
+from computer_history.store import transaction
+from computer_history.store.classification import (
     ActiveWorkType,
     NewWorkType,
     StoredBlock,
     active_work_types,
     blocks_between,
     insert_work_types,
-    transaction,
     work_type_names,
 )
 from computer_history.text import duration, match_key

@@ -23,16 +23,12 @@ from computer_history.sources.capture_spool import (
     capture_coverage,
     stored_records,
 )
-from computer_history.store import (
+from computer_history.store import Gap, connect, connect_immutable, find_gaps, payload_values
+from computer_history.store.classification import (
     CLASSIFICATION_WINDOW,
-    Gap,
     WindowOutcome,
     blocks_between,
-    connect,
-    connect_immutable,
-    find_gaps,
     ledger_rows,
-    payload_values,
 )
 from computer_history.synthetic import DATABASE_NAME, MANIFEST_NAME, Dataset, Manifest, Totals
 from computer_history.synthetic.activitywatch import HOST

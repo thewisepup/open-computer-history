@@ -18,7 +18,8 @@ from store_answers import expected_blocks, expected_outcomes, stored_blocks, sto
 from computer_history.classify.labels import NEW_PROJECT
 from computer_history.classify.prompt import HANDLE_PREFIX
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN
-from computer_history.store import (
+from computer_history.store import connect, connect_immutable
+from computer_history.store.classification import (
     CLASSIFICATION_WINDOW,
     CallCounts,
     CapLimit,
@@ -29,8 +30,6 @@ from computer_history.store import (
     StoredCall,
     WindowOutcome,
     blocks_between,
-    connect,
-    connect_immutable,
     cost_per_token,
     failed_windows,
     grid_floor,
@@ -47,7 +46,7 @@ from computer_history.store import (
     window_calls,
     window_record,
 )
-from computer_history.store.blocks import BlockStatus
+from computer_history.store.classification.blocks import BlockStatus
 from computer_history.synthetic import Dataset, DatasetInputs, FaultKind, build_dataset
 from computer_history.synthetic.answer_key import spelled
 from computer_history.synthetic.runs import RunReason

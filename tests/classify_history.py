@@ -25,12 +25,10 @@ from computer_history.store import (
     Observation,
     Profile,
     ProgressUpdate,
-    ProjectStatus,
-    WindowOutcome,
     insert_observations,
-    ledger_rows,
     utc_iso,
 )
+from computer_history.store.classification import ProjectStatus, WindowOutcome, ledger_rows
 
 ZONE = "America/Los_Angeles"
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)

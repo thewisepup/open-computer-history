@@ -48,15 +48,12 @@ from computer_history.model_eval.window_files import (
 )
 from computer_history.review_page import KEYMAP, REVIEW_HOST, review_app
 from computer_history.review_page import app as review_page_app
-from computer_history.store import (
+from computer_history.store import INSTALL_MARKER_NAME, VERSIONS_FOLDER_NAME, Profile, data_folder
+from computer_history.store.classification import (
     CLASSIFICATION_WINDOW,
-    INSTALL_MARKER_NAME,
-    VERSIONS_FOLDER_NAME,
     ActiveWorkType,
     ListedProject,
-    Profile,
     ProjectStatus,
-    data_folder,
 )
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)

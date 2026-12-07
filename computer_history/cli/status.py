@@ -74,7 +74,6 @@ from computer_history.status import (
     status_report,
 )
 from computer_history.store import (
-    MAX_WINDOW_ATTEMPTS,
     MIN_GAP_SECONDS,
     STATUS_WINDOW,
     Gap,
@@ -86,6 +85,7 @@ from computer_history.store import (
     default_db_path,
     open_store,
 )
+from computer_history.store.classification import MAX_WINDOW_ATTEMPTS
 from computer_history.watchdog import REOPEN_LIMIT, Finding, Reason, WatchdogFile
 
 MAX_GAPS_SHOWN = 10

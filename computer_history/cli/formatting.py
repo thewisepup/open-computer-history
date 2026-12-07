@@ -5,7 +5,8 @@ from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 
 from computer_history.stable import RELEASE_GATE, GateVerdict, version_name
-from computer_history.store import CLASSIFICATION_WINDOW, DatabaseCopy
+from computer_history.store import DatabaseCopy
+from computer_history.store.classification import CLASSIFICATION_WINDOW
 from computer_history.text import duration
 from computer_history.watchdog import Check, Finding, Reason, Verdict
 

@@ -9,7 +9,7 @@ from datetime import datetime
 from computer_history.classify import MAX_PROPOSALS_PER_RUN, MIN_CONFIDENCE
 from computer_history.sources.activitywatch import WEB_SOURCE, WINDOW_SOURCE
 from computer_history.sources.capture_spool import CAPTURE_TOLERANCE, RecordKind
-from computer_history.store import (
+from computer_history.store.classification import (
     CLASSIFICATION_WINDOW,
     MAX_BLOCK_TAGS,
     WindowOutcome,

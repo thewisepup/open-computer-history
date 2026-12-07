@@ -16,7 +16,7 @@ from computer_history.classify.client import (
     wire_messages,
 )
 from computer_history.classify.digest import DIGEST_VERSION
-from computer_history.store import (
+from computer_history.store.classification import (
     CallCounts,
     ClassificationCall,
     RunRecord,

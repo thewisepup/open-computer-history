@@ -20,7 +20,8 @@ from computer_history.classify import (
     ModelRequest,
     Usage,
 )
-from computer_history.store import CLASSIFICATION_WINDOW, to_utc
+from computer_history.store import to_utc
+from computer_history.store.classification import CLASSIFICATION_WINDOW
 from computer_history.synthetic.timeline import Stretch, Timeline
 from computer_history.text import match_key
 

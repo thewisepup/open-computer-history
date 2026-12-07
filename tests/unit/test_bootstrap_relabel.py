@@ -17,7 +17,7 @@ from computer_history.classify.bootstrap import days_at_cap
 from computer_history.classify.spend import Reserve, Spend, fresh_reserve, relabel_cap
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
-from computer_history.store import (
+from computer_history.store.classification import (
     CLASSIFICATION_WINDOW,
     DecidedWindow,
     RunStatus,
@@ -32,7 +32,7 @@ from computer_history.store import (
     record_windows,
     start_run,
 )
-from computer_history.store.blocks import BlockStatus
+from computer_history.store.classification.blocks import BlockStatus
 
 DAY = 24 * 60
 EDGE = 6 * DAY

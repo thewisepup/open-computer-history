@@ -14,12 +14,12 @@ from computer_history.classify.windows import (
     pending_windows,
     settled_range,
 )
-from computer_history.store import (
+from computer_history.store import get_progress
+from computer_history.store.classification import (
     FailedWindows,
     RunKind,
     RunRecord,
     failed_windows,
-    get_progress,
     recent_runs,
 )
 

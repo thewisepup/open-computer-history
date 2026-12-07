@@ -17,7 +17,7 @@ from computer_history.classify.labels import (
 )
 from computer_history.classify.windows import CapturedText, WindowActivity
 from computer_history.classify.work_types import work_type_line
-from computer_history.store import ActiveWorkType, ListedProject, ProjectStatus
+from computer_history.store.classification import ActiveWorkType, ListedProject, ProjectStatus
 
 SCHEMA_NAME = "window_labels"
 MAX_BATCH_WINDOWS = 6

@@ -61,7 +61,7 @@ from computer_history.classify.windows import (
 from computer_history.failures import CommandFailed
 from computer_history.host import HostError, Notifier
 from computer_history.logs import Fields, Outcome, fields, unit
-from computer_history.store import (
+from computer_history.store.classification import (
     CLASSIFICATION_WINDOW,
     ActiveWorkType,
     BootstrapRelabel,

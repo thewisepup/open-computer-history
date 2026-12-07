@@ -8,9 +8,9 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 
-from computer_history.store.blocks import BlockStatus
+from computer_history.store.classification.blocks import BlockStatus
+from computer_history.store.classification.ledger import CLASSIFICATION_WINDOW, WindowOutcome
 from computer_history.store.db import transaction
-from computer_history.store.ledger import CLASSIFICATION_WINDOW, WindowOutcome
 from computer_history.store.timefmt import to_utc, utc_iso
 
 

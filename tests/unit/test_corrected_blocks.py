@@ -18,19 +18,19 @@ from hypothesis import strategies as st
 
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
-from computer_history.store import (
+from computer_history.store import connect
+from computer_history.store.classification import (
     CLASSIFICATION_WINDOW,
     DecidedWindow,
     WindowLabel,
     WindowOutcome,
     blocks_between,
-    connect,
     ledger_rows,
     record_correction,
     record_windows,
     start_run,
 )
-from computer_history.store.blocks import BlockStatus, CorrectionOverlaps
+from computer_history.store.classification.blocks import BlockStatus, CorrectionOverlaps
 
 START = datetime(2026, 11, 17, 18, 0, tzinfo=UTC)
 SLOTS = 24

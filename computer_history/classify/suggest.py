@@ -42,7 +42,8 @@ from computer_history.classify.work_types import (
 from computer_history.failures import CommandFailed
 from computer_history.logs import Fields, Run, unit
 from computer_history.sources.activitywatch import WEB_SOURCE, WINDOW_SOURCE
-from computer_history.store import (
+from computer_history.store import signals_between
+from computer_history.store.classification import (
     ActiveWorkType,
     NewWorkType,
     RunStatus,
@@ -50,7 +51,6 @@ from computer_history.store import (
     StoredBlock,
     finish_run,
     project_for_name,
-    signals_between,
     start_run,
     work_type_names,
 )

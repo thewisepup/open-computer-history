@@ -16,14 +16,8 @@ from computer_history.classify import (
     window_key,
 )
 from computer_history.failures import CommandFailed
-from computer_history.store import (
-    ActiveWorkType,
-    ListedProject,
-    Profile,
-    ProjectStatus,
-    data_folder,
-    replace_atomically,
-)
+from computer_history.store import Profile, data_folder, replace_atomically
+from computer_history.store.classification import ActiveWorkType, ListedProject, ProjectStatus
 
 FILE_KIND = "labelled-windows"
 FILE_FORMAT = 1

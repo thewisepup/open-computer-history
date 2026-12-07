@@ -20,7 +20,8 @@ from computer_history.classify import (
     project_name,
 )
 from computer_history.failures import CommandFailed
-from computer_history.store import connect_immutable, to_utc, window_record
+from computer_history.store import connect_immutable, to_utc
+from computer_history.store.classification import window_record
 from computer_history.synthetic.answer_key import AskedWindows, asked_windows, window_answer
 from computer_history.synthetic.build import build_timeline
 from computer_history.synthetic.generate import DatasetInputs, generate_timeline

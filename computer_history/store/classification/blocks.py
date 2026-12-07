@@ -14,8 +14,7 @@ from datetime import datetime
 from enum import Enum
 
 from computer_history.logs import fields
-from computer_history.store.db import transaction
-from computer_history.store.ledger import (
+from computer_history.store.classification.ledger import (
     CLASSIFICATION_WINDOW,
     DecidedWindow,
     LedgerRow,
@@ -27,6 +26,7 @@ from computer_history.store.ledger import (
     insert_windows,
     ledger_rows,
 )
+from computer_history.store.db import transaction
 from computer_history.store.timefmt import to_utc, utc_iso
 
 MAX_BLOCK_TAGS = 8

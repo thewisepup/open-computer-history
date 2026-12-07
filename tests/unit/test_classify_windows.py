@@ -774,6 +774,36 @@ def test_status_shows_the_startup_gate_holding_runs_exactly_when_a_run_waits_for
     assert (model.requests == []) is held
 
 
+@pytest.mark.parametrize("agent_dead", [False, True])
+def test_status_and_the_run_agree_on_the_spool_wait_by_the_watchdogs_saved_agent_finding(
+    classify: Classify,
+    status: Status,
+    db_path: Path,
+    spool: Path,
+    recent: History,
+    agent_dead: bool,
+) -> None:
+    recent.active(0, 20)
+    recent.settle(20)
+    recent.moment(21, RecordKind.SLEPT)
+    (spool / "open.part").write_text(spool_line(None, recent.at(22)) + "\n")
+    watchdog_says(db_path, *([(Check.CAPTURE_AGENT, recent.at(22))] if agent_dead else []))
+    held_line = (
+        "  held          after a start or wake, no model call before"
+        f" {formatting.when(recent.at(21) + STARTUP_WAIT)} at the latest: waiting for the spool"
+        " to drain"
+    )
+
+    lines = section(status(), "Classification:")
+    model = LabellingModel()
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    held = not agent_dead
+    assert [line for line in lines if line.startswith("  held")] == ([held_line] if held else [])
+    assert (model.requests == []) is held
+
+
 def test_activitywatch_silent_since_a_wake_holds_runs_for_half_an_hour_then_windows_are_marked(
     classify: Classify, conn: sqlite3.Connection, db_path: Path, pin_now: PinNow, recent: History
 ) -> None:

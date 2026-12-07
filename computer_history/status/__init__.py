@@ -11,6 +11,8 @@ watchdog's assess: the capture agent, ActivityWatch, the backend
     |    stable install, LaunchAgents, stable watchdog state
     v        v
 report.py    builds StatusReport from both, writing nothing
+    +-- source_health.py  what classification reads of the sources from the saved
+    |                     watchdog state, alike for status and the classify run
     |
     v
 the status command in cli/ prints it
@@ -27,6 +29,7 @@ from computer_history.status.report import (
     StoreDetails,
     status_report,
 )
+from computer_history.status.source_health import source_health
 
 __all__ = [
     "ApiKeyState",
@@ -37,5 +40,6 @@ __all__ = [
     "SavedWatchdog",
     "StatusReport",
     "StoreDetails",
+    "source_health",
     "status_report",
 ]

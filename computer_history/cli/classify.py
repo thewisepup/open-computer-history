@@ -28,6 +28,7 @@ from computer_history.cli.db import db_path_after_command, opened_store
 from computer_history.logs import fields
 from computer_history.sources import resolve_spool_path
 from computer_history.sources.capture_spool import agent_config_path
+from computer_history.status import source_health
 from computer_history.store import (
     CLASSIFICATION_WINDOW,
     Purpose,
@@ -37,7 +38,7 @@ from computer_history.store import (
     WindowOutcome,
     WindowRecord,
 )
-from computer_history.watchdog import WatchdogFile, source_health
+from computer_history.watchdog import WatchdogFile
 
 DEFAULT_RUNS_SHOWN = 20
 

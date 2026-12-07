@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from computer_history.classify.bootstrap import BootstrapProgress, bootstrap_progress
 from computer_history.classify.readiness import Unsettled, readiness
 from computer_history.classify.spend import SpendCap
-from computer_history.classify.startup import StartupGate
+from computer_history.classify.startup import StartupGate, startup_gate
 from computer_history.classify.windows import SourceHealth
 from computer_history.store import (
     FailedWindows,
@@ -41,7 +41,7 @@ def frontier_state(
 ) -> FrontierState:
     """Read where classification stands, writing nothing."""
     newest = recent_runs(conn, 1, RunKind.CLASSIFY)
-    ready = readiness(conn, now, health, now - horizon)
+    ready = readiness(conn, now, health, startup_gate(conn, now, health), now - horizon)
     until, backlog, span = None, None, ready.span
     if span is not None:
         backlog = len(ready.pending)

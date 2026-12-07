@@ -13,13 +13,7 @@ from computer_history.watchdog.assessment import Assessment, assess
 from computer_history.watchdog.checks import Check, Finding, Reason, Verdict
 from computer_history.watchdog.reopening import REOPEN_LIMIT, recent_reopens
 from computer_history.watchdog.run import WatchdogRun, WatchPaths, watch_once
-from computer_history.watchdog.state import (
-    WatchdogFile,
-    WatchdogState,
-    running_since,
-    source_health,
-    stopped,
-)
+from computer_history.watchdog.state import WatchdogFile, WatchdogState, running_since, stopped
 from computer_history.watchdog.thresholds import read_thresholds
 
 __all__ = [
@@ -37,7 +31,6 @@ __all__ = [
     "read_thresholds",
     "recent_reopens",
     "running_since",
-    "source_health",
     "stopped",
     "watch_once",
 ]

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
 
-from computer_history.classify.startup import StartupGate, startup_gate
+from computer_history.classify.startup import StartupGate
 from computer_history.classify.windows import (
     SettledSpan,
     SourceHealth,
@@ -25,8 +25,8 @@ class Unsettled(Enum):
 
 @dataclass(frozen=True)
 class Readiness:
-    """What classification can take now: the startup gate, the settled span or why there is
-    none, and in it the windows still to do and the others late data has reached."""
+    """What classification can take now: the startup gate, the settled span or why none has
+    settled, and in it the windows still to do and the others late data has reached."""
 
     gate: StartupGate
     span: SettledSpan | None
@@ -36,14 +36,22 @@ class Readiness:
 
 
 def readiness(
-    conn: sqlite3.Connection, now: datetime, health: SourceHealth, earliest: datetime
+    conn: sqlite3.Connection,
+    now: datetime,
+    health: SourceHealth,
+    gate: StartupGate,
+    earliest: datetime,
+    end: datetime | None = None,
 ) -> Readiness:
-    """Read what classification can take now from the window holding the earliest instant on,
-    writing nothing."""
-    gate = startup_gate(conn, now, health)
+    """Read what classification can take now past the startup gate read, from the window holding
+    the earliest instant on and before the end when given, writing nothing."""
     span = settled_range(conn, now, health, gate.since, earliest)
     if span is None:
         return Readiness(gate, None, _unsettled(conn, earliest))
+    if end is not None and end < span.end:
+        if end <= span.start:
+            return Readiness(gate, None)
+        span = replace(span, end=end)
     pending = tuple(pending_windows(conn, span.start, span.end))
     fresh = set(pending)
     late = tuple(s for s in late_windows(conn, span.start, span.end) if s not in fresh)

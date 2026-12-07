@@ -30,10 +30,10 @@ the day's blocks read back.
       |               the limit a call would cross, whether a full call would cross one
       |               now, and the lower limits a re-label stops at, keeping a day of fresh
       |               windows and a full call in reserve
-      +-- readiness.py  what a run can take now, read alike by the run and status: the
-      |               startup gate, the settled span or why there is none (nothing settled,
-      |               or all before the horizon), its windows still to do and those late
-      |               data has reached
+      +-- readiness.py  what a run can take now past the startup gate, read alike by the
+      |               run and status: the settled span (cut at a backfill's end) or why
+      |               none has settled (nothing, or all before the horizon), its windows
+      |               still to do and those late data has reached
       +-- startup.py  the startup gate: for half an hour at most after the newest start
       |               or wake, wait while records from before it or the wake's own are in
       |               the spool, and until ActivityWatch has answered since

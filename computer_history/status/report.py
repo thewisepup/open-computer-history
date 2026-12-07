@@ -60,6 +60,7 @@ from computer_history.stable import (
     last_update_log_entry,
     pointed,
 )
+from computer_history.status.source_health import source_health
 from computer_history.store import (
     MIN_GAP_SECONDS,
     STATUS_WINDOW,
@@ -81,7 +82,6 @@ from computer_history.watchdog import (
     read_thresholds,
     recent_reopens,
     running_since,
-    source_health,
     stopped,
 )
 
@@ -228,7 +228,7 @@ def status_report(
             db_path,
             conn,
             now,
-            source_health(spool, previous, now, assessment.findings),
+            source_health(spool, previous, now),
         ),
         backups=backups,
         backups_overdue=backups.overdue(now),

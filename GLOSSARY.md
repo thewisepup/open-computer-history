@@ -324,7 +324,7 @@ _Avoid_: Boot, resume
 
 **Readiness**:
 What classification can take right now: whether the startup gate holds runs and until when, the settled span or why there is none (nothing settled, or all of it before the horizon), and in it the windows still to do and those late data has reached. A run and `status` read the same one, so status says a run is held exactly when the run waits.
-_Avoid_: Frontier (that is the ledger), backlog, queue
+_Avoid_: Frontier (that is the ledger), queue
 
 **Block**:
 A continuous stretch of time carrying exactly one project and one work type.

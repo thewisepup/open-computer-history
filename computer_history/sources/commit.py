@@ -7,7 +7,13 @@ from enum import Enum
 
 from computer_history.sources.contract import Pull, SourceUnavailable
 from computer_history.sources.projection import PROJECTION_VERSION
-from computer_history.store import ProgressUpdate, Projector, UnclaimedSource, insert_observations
+from computer_history.store import (
+    ProgressUpdate,
+    Projector,
+    UnclaimedSource,
+    insert_observations,
+    is_busy,
+)
 
 __all__ = [
     "Committed",
@@ -94,14 +100,9 @@ def failure_of(stream: str | None, exc: Exception) -> StreamFailure:
     elif isinstance(exc, UnclaimedSource | StrayObservation):
         kind = FailureKind.ADAPTER
     elif isinstance(exc, sqlite3.Error):
-        kind = FailureKind.DATABASE_BUSY if _busy(exc) else FailureKind.DATABASE
+        kind = FailureKind.DATABASE_BUSY if is_busy(exc) else FailureKind.DATABASE
     else:
         return StreamFailure(
             stream, f"unexpected {type(exc).__name__}", FailureKind.UNEXPECTED, exc
         )
     return StreamFailure(stream, str(exc), kind, exc)
-
-
-def _busy(exc: sqlite3.Error) -> bool:
-    code: int | None = getattr(exc, "sqlite_errorcode", None)
-    return code is not None and code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)

@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path
 
 from computer_history.cli import formatting
-from computer_history.cli.db import db_busy_hint, store_unavailable
+from computer_history.cli.db import db_busy_hint, opened_store
 from computer_history.cli.sources import source_failed, unavailable_on
 from computer_history.logs import fields
 from computer_history.sources import (
@@ -27,7 +27,7 @@ from computer_history.sources import (
     resolve_spool_path,
     watch,
 )
-from computer_history.store import Purpose, SpoolHold, open_store
+from computer_history.store import Purpose, SpoolHold
 
 log = logging.getLogger(__name__)
 
@@ -39,11 +39,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     spool_path = resolve_spool_path(args.spool_path, db_path, args.profile)
     hold = SpoolHold.beside(db_path)
     sources = [ActivityWatch(AWClient(args.aw_url)), CaptureSpool(spool_path, hold=hold)]
-    store = open_store(db_path, Purpose.WRITE)
-    conn = store.conn
-    if conn is None:
-        return store_unavailable(store)
-    with store:
+    with opened_store(db_path, Purpose.WRITE) as conn:
         if args.watch:
             streak = FailureStreak(
                 HealthFile.beside(db_path), notify=partial(notify_streak, args.host)

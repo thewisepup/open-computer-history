@@ -4,8 +4,9 @@ import argparse
 import sqlite3
 import sys
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
+from typing import Literal, overload
 
 from computer_history.store import (
     DATABASE_NAME,
@@ -42,12 +43,26 @@ class StoreUnavailable(Exception):
         self.store = store
 
 
+@overload
+def opened_store(
+    database: Path, purpose: Purpose, *, allow_missing: Literal[False] = False
+) -> AbstractContextManager[sqlite3.Connection]: ...
+
+
+@overload
+def opened_store(
+    database: Path, purpose: Purpose, *, allow_missing: Literal[True]
+) -> AbstractContextManager[sqlite3.Connection | None]: ...
+
+
 @contextmanager
-def opened_store(database: Path, purpose: Purpose) -> Generator[sqlite3.Connection]:
+def opened_store(
+    database: Path, purpose: Purpose, *, allow_missing: bool = False
+) -> Generator[sqlite3.Connection | None]:
     """The database's connection for the block, closed after it, raising StoreUnavailable when
-    it cannot be opened."""
+    it cannot be opened; with allow_missing, a database that does not exist yields None."""
     store = open_store(database, purpose)
-    if store.conn is None:
+    if store.conn is None and not (allow_missing and store.state is StoreState.MISSING):
         raise StoreUnavailable(store)
     with store:
         yield store.conn

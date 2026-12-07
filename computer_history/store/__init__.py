@@ -116,7 +116,7 @@ from computer_history.store.observations import (
     first_observation_at,
     insert_observations,
 )
-from computer_history.store.opening import OpenedStore, Purpose, StoreState, open_store
+from computer_history.store.opening import OpenedStore, Purpose, StoreState, is_busy, open_store
 from computer_history.store.paths import (
     DATABASE_NAME,
     DB_ENV_VAR,
@@ -280,6 +280,7 @@ __all__ = [
     "insert_call",
     "insert_observations",
     "insert_work_types",
+    "is_busy",
     "late_windows",
     "latest_payload_value",
     "ledger_rows",

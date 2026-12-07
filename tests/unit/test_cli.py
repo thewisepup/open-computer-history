@@ -395,12 +395,19 @@ def test_status_honors_aw_url(run: RunCli, monkeypatch: pytest.MonkeyPatch, db_p
     assert "ActivityWatch: http://127.0.0.1:5666/api/0 (sources:" in out
 
 
+CLASSIFIER_COMMANDS = [
+    ["timeline"],
+    ["work-types", "list"],
+    ["work-types", "add", "--type", "coding", "--definition", "writing code"],
+]
+
 EVERY_COMMAND = [
     ["ingest"],
     ["status"],
     ["rebuild-signals"],
     ["backfill"],
     ["backfill", "--dry-run"],
+    *CLASSIFIER_COMMANDS,
 ]
 
 
@@ -482,6 +489,26 @@ def test_every_command_reports_a_file_that_is_not_a_database(
     assert f"cannot open {db_path}: file is not a database" in err
     assert "Is another process writing" not in err
     assert "Traceback" not in err
+
+
+@pytest.mark.parametrize("command", CLASSIFIER_COMMANDS, ids=" ".join)
+def test_classifier_commands_refuse_a_missing_db(
+    run: RunCli, db_path: Path, command: list[str]
+) -> None:
+    code, out, err = run_here(run, "--db-path", str(db_path), *command)
+    assert code == 1
+    assert after_profile_line(out) == ""
+    assert f"no database at {db_path}; run `computer-history ingest` first" in err
+    assert not db_path.exists()
+
+
+def test_timeline_refuses_an_outdated_db(run: RunCli, db_path: Path) -> None:
+    outdated_db(db_path)
+    code, out, err = run_here(run, "--db-path", str(db_path), "timeline")
+    assert code == 1
+    assert after_profile_line(out) == ""
+    assert f"cannot read {db_path}: this CLI uses schema v{SUPPORTED}" in err
+    assert user_version(db_path) == SUPPORTED - 1
 
 
 @pytest.mark.parametrize(

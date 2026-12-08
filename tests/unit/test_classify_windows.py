@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -17,7 +18,7 @@ from classify_history import (
     add_project,
     outcomes,
 )
-from cli_output import PinNow, RunCli
+from cli_output import STATUS, PinNow, RunCli, section
 from fake_host import FakeHost
 from fake_model import (
     FakeModel,
@@ -701,6 +702,106 @@ def test_after_the_watchdog_starts_activitywatch_must_answer_before_a_run_labels
     assert code == 0, err
     assert model.requests == []
     assert out[1:] == gate_lines(started, GateWait.ACTIVITYWATCH)
+
+
+class Status(Protocol):
+    def __call__(self, *flags: str) -> list[str]: ...
+
+
+@pytest.fixture
+def status(run: RunCli, db_path: Path, spool: Path, classify: Classify) -> Status:
+    def go(*flags: str) -> list[str]:
+        code, out, err = run(
+            cli_app.CODE_LOCATION,
+            *STATUS,
+            *flags,
+            "--spool-path",
+            str(spool),
+            "--db-path",
+            str(db_path),
+            host=FakeHost(keychain=dict(KEYED_HOST)),
+        )
+        assert code == 0, err
+        return out
+
+    return go
+
+
+@pytest.mark.parametrize(
+    ("started", "held"),
+    [("wake", True), ("watchdog-start", True), ("watchdog-running-a-day", False)],
+)
+def test_status_shows_the_startup_gate_holding_runs_exactly_when_a_run_waits_for_it(
+    classify: Classify,
+    status: Status,
+    db_path: Path,
+    recent: History,
+    started: str,
+    held: bool,
+) -> None:
+    recent.active(0, 20)
+    recent.settle(20)
+    since = NOW - timedelta(minutes=5)
+    if started == "wake":
+        recent.moment(25, RecordKind.WOKE)
+    else:
+        if started == "watchdog-running-a-day":
+            since = NOW - timedelta(days=1)
+        WatchdogFile.beside(db_path).write(WatchdogState(ran_at=NOW, watching_since=since))
+    held_line = (
+        "  held          after a start or wake, no model call before"
+        f" {formatting.when(since + STARTUP_WAIT)} at the latest: waiting for ActivityWatch to"
+        " answer"
+    )
+
+    lines = section(status(), "Classification:")
+    frontier = json.loads("\n".join(status("--json")))["classification"]["frontier"]
+    model = LabellingModel()
+    code, out, err = classify(model)
+
+    assert code == 0, err
+    assert [line for line in lines if line.startswith("  held")] == ([held_line] if held else [])
+    assert frontier["held"] == (
+        {
+            "since": since.astimezone(UTC).isoformat(),
+            "waits": ["activitywatch"],
+            "ends_by": (since + STARTUP_WAIT).astimezone(UTC).isoformat(),
+        }
+        if held
+        else None
+    )
+    assert (out[1:] == gate_lines(since, GateWait.ACTIVITYWATCH)) is held
+    assert (model.requests == []) is held
+
+
+@pytest.mark.parametrize("agent_dead", [False, True])
+def test_status_and_the_run_agree_on_the_spool_wait_by_the_watchdogs_saved_agent_finding(
+    classify: Classify,
+    status: Status,
+    db_path: Path,
+    spool: Path,
+    recent: History,
+    agent_dead: bool,
+) -> None:
+    recent.active(0, 20)
+    recent.settle(20)
+    recent.moment(21, RecordKind.SLEPT)
+    (spool / "open.part").write_text(spool_line(None, recent.at(22)) + "\n")
+    watchdog_says(db_path, *([(Check.CAPTURE_AGENT, recent.at(22))] if agent_dead else []))
+    held_line = (
+        "  held          after a start or wake, no model call before"
+        f" {formatting.when(recent.at(21) + STARTUP_WAIT)} at the latest: waiting for the spool"
+        " to drain"
+    )
+
+    lines = section(status(), "Classification:")
+    model = LabellingModel()
+    code, _, err = classify(model)
+
+    assert code == 0, err
+    held = not agent_dead
+    assert [line for line in lines if line.startswith("  held")] == ([held_line] if held else [])
+    assert (model.requests == []) is held
 
 
 def test_activitywatch_silent_since_a_wake_holds_runs_for_half_an_hour_then_windows_are_marked(

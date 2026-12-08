@@ -322,6 +322,10 @@ _Avoid_: Warm-up, cooldown, grace period
 The newest moment the Mac came back: its newest `woke` record, stored or still in the spool, or when the running watchdog last started after a break. Stall clocks count only awake time, leaving out each stretch from a `slept` record to the next record or the watchdog's start.
 _Avoid_: Boot, resume
 
+**Readiness**:
+What classification can take right now: whether the startup gate holds runs and until when, the settled span or why there is none (nothing settled, or all of it before the horizon), and in it the windows still to do and those late data has reached. A run and `status` read the same one, so status says a run is held exactly when the run waits.
+_Avoid_: Frontier (that is the ledger), queue
+
 **Block**:
 A continuous stretch of time carrying exactly one project and one work type.
 _Avoid_: Session, segment, entry, span

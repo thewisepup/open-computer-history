@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 from pathlib import Path
-from typing import TypeVar
+from typing import NamedTuple, TypeVar
 from urllib.parse import urlsplit
 
 from computer_history.classify.awake import awake_for
@@ -133,6 +133,24 @@ class SettledSpan:
         return tuple(sorted(s for s, since in self.missing_since.items() if since < end))
 
 
+class SettledStream(NamedTuple):
+    """An ActivityWatch stream that has settled, how far, and when its ingest last moved."""
+
+    stream: str
+    until: datetime
+    moved_at: datetime
+
+
+def settled_streams(conn: sqlite3.Connection) -> list[SettledStream]:
+    """The ActivityWatch streams that have settled any time."""
+    return [
+        SettledStream(stream, progress.settled_until, progress.advanced_at)
+        for stream in SETTLED_STREAMS
+        if (progress := get_progress(conn, stream)) is not None
+        and progress.settled_until is not None
+    ]
+
+
 def settled_range(
     conn: sqlite3.Connection,
     now: datetime,
@@ -143,12 +161,7 @@ def settled_range(
     """The whole windows every working stream has settled, from where history begins but no
     earlier than the window holding the earliest instant, with the missing streams in them, or
     None when ActivityWatch has settled nothing."""
-    settled = [
-        (stream, progress.settled_until, progress.advanced_at)
-        for stream in SETTLED_STREAMS
-        if (progress := get_progress(conn, stream)) is not None
-        and progress.settled_until is not None
-    ]
+    settled = settled_streams(conn)
     first = first_observation_at(conn, SETTLED_STREAMS)
     if not settled or first is None:
         return None

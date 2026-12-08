@@ -15,7 +15,7 @@ from computer_history.classify import (
     require_api_key,
 )
 from computer_history.cli import formatting
-from computer_history.cli.classify import report_lines, source_health, window_arg
+from computer_history.cli.classify import report_lines, run_health, window_arg
 from computer_history.cli.db import opened_store
 from computer_history.logs import fields
 from computer_history.sources.capture_spool import agent_config_path
@@ -93,7 +93,7 @@ def cmd_classify_backfill(args: argparse.Namespace) -> int:
             start=plan.to_do.start,
             end=plan.to_do.end,
             now=now,
-            health=source_health(args, now),
+            health=run_health(args, now),
             cap=settings.cap,
             text_budget=settings.text_budget,
         )

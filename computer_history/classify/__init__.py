@@ -30,6 +30,10 @@ the day's blocks read back.
       |               the limit a call would cross, whether a full call would cross one
       |               now, and the lower limits a re-label stops at, keeping a day of fresh
       |               windows and a full call in reserve
+      +-- readiness.py  what a run can take now past the startup gate, read alike by the
+      |               run and status: the settled span (cut at a backfill's end) or why
+      |               none has settled (nothing, or all before the horizon), its windows
+      |               still to do and those late data has reached
       +-- startup.py  the startup gate: for half an hour at most after the newest start
       |               or wake, wait while records from before it or the wake's own are in
       |               the spool, and until ActivityWatch has answered since
@@ -85,8 +89,9 @@ streak.py    each run counted on its own failure streak (a file beside the datab
              when it made no call or, unless a call answered, when it timed out or could
              not reach OpenRouter in the first minutes after a start or wake; the streak
              notifies after 3 failed runs in a row
-frontier.py  for status: the last run, where settled time stops being classified, the
-             windows still to do or why none are, the failed windows no run tries again, and
+frontier.py  for status, from the readiness a run reads: the last run, where settled time
+             stops being classified, the windows still to do or why none are, the startup
+             gate while it holds runs, the failed windows no run tries again, and
              the bootstrap re-label's days done
 bootstrap.py the bootstrap re-label work-types add offers: queued once, at most $2 at once
              and above that only when confirmed, after its estimate (windows, tokens and cost
@@ -171,7 +176,7 @@ from computer_history.classify.client import (
     post_json,
 )
 from computer_history.classify.digest import window_key
-from computer_history.classify.frontier import FrontierState, Unsettled, frontier_state
+from computer_history.classify.frontier import FrontierState, frontier_state
 from computer_history.classify.hourly import hourly_run
 from computer_history.classify.labels import (
     MIN_CONFIDENCE,
@@ -196,6 +201,7 @@ from computer_history.classify.past_horizon import (
 )
 from computer_history.classify.prompt import HANDLE_PREFIX, Hint, build_request, project_choices
 from computer_history.classify.proposals import MAX_PROPOSALS_PER_RUN, project_name
+from computer_history.classify.readiness import Unsettled
 from computer_history.classify.run import (
     MAX_BATCH_GAP,
     ClassifyFailed,
@@ -224,7 +230,7 @@ from computer_history.classify.spend import (
     current_cap,
     spend,
 )
-from computer_history.classify.startup import StartupGate
+from computer_history.classify.startup import GateWait, StartupGate
 from computer_history.classify.streak import (
     FAILED_RUNS_BEFORE_ALERT,
     classify_health_file,
@@ -302,6 +308,7 @@ __all__ = [
     "ClassifyFailed",
     "DayTimeline",
     "FrontierState",
+    "GateWait",
     "Hint",
     "HttpAnswer",
     "InvalidReply",

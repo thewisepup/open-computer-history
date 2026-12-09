@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 
-from computer_history.sources import CaptureLiveness, IngestHealth
+from computer_history.sources import CaptureLiveness, StreakHealth
 from computer_history.sources.capture_spool import Liveness, Span, liveness
 
 
@@ -74,7 +74,7 @@ def judge_capture_agent(
 
 
 def judge_backend(
-    health: IngestHealth | None,
+    health: StreakHealth | None,
     *,
     now: datetime,
     active: Iterable[Span],

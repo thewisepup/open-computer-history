@@ -31,8 +31,8 @@ from computer_history.sources import (
     CaptureHealth,
     HealthFile,
     HealthUnreadable,
-    IngestHealth,
     ProjectionState,
+    StreakHealth,
     capture_health,
     projection_state,
 )
@@ -163,7 +163,7 @@ class ClassificationDetails:
     work_types: int | None = None
     nudge: WorkTypeNudge | None = None
     frontier: FrontierState | None = None
-    streak: IngestHealth | None = None
+    streak: StreakHealth | None = None
     streak_error: str | None = None
     needs_you: tuple[NeedsYou, ...] | None = None
 

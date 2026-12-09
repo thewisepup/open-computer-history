@@ -10,8 +10,8 @@ from typing import Any
 from computer_history.sources import (
     HealthFile,
     HealthUnreadable,
-    IngestHealth,
     SourceUnavailable,
+    StreakHealth,
     active_spans,
     capture_liveness,
 )
@@ -35,7 +35,7 @@ class Assessment:
     backend: Finding
     watched_since: datetime
     unreachable_since: datetime | None
-    health: IngestHealth | None = None
+    health: StreakHealth | None = None
     health_error: str | None = None
     aw_sources: tuple[str, ...] | None = None
     buckets: Mapping[str, Any] | None = None

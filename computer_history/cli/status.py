@@ -41,8 +41,8 @@ from computer_history.sources import (
     AWClient,
     CaptureHealth,
     HealthFile,
-    IngestHealth,
     ProjectionState,
+    StreakHealth,
     resolve_spool_path,
 )
 from computer_history.sources.capture_spool import (
@@ -431,7 +431,7 @@ def _print_watchdog(saved: SavedWatchdog, now: datetime) -> None:
 
 
 def _ingest(
-    health: IngestHealth | None, error: str | None, db_path: Path, now: datetime
+    health: StreakHealth | None, error: str | None, db_path: Path, now: datetime
 ) -> tuple[str | None, str]:
     if error is not None:
         return None, f"Ingest:        cannot read {HealthFile.beside(db_path).path}: {error}"
@@ -445,7 +445,7 @@ def _ingest(
     return banner, f"{line}\n  last success  {last}"
 
 
-def _ingest_state(health: IngestHealth) -> str:
+def _ingest_state(health: StreakHealth) -> str:
     if not health.consecutive_failures or health.failing_since is None:
         return "ok"
     return f"FAILING since {when(health.failing_since)} ({health.consecutive_failures:,} cycles)"

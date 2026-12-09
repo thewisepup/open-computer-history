@@ -23,10 +23,10 @@ from computer_history.sources import (
     FailureStreak,
     HealthFile,
     HealthUnreadable,
-    IngestHealth,
     IngestOutcome,
     Recovery,
     StreakAlert,
+    StreakHealth,
     StreamFailure,
     failure_of,
     runner,
@@ -56,7 +56,7 @@ class Recorder:
         return FailureStreak(self.file, notify=self.notified.append)
 
     @property
-    def saved(self) -> IngestHealth:
+    def saved(self) -> StreakHealth:
         health = self.file.read()
         assert health is not None
         return health
@@ -88,7 +88,7 @@ def test_a_streak_notifies_at_the_threshold_then_hourly_then_once_recovered(
 
     assert recovery == Recovery(failed_cycles=7, failing_since=T0)
     assert seen.notified[-1] == StreakAlert(7, ended=True)
-    assert seen.saved == IngestHealth(
+    assert seen.saved == StreakHealth(
         alerted + ALERT_REPEAT + MINUTE, last_success_at=alerted + ALERT_REPEAT + MINUTE
     )
 
@@ -107,15 +107,15 @@ def test_every_cycle_saves_the_health_with_the_error_and_the_last_success(
     seen: Recorder,
 ) -> None:
     streak = seen.streak()
-    saved: list[IngestHealth] = []
+    saved: list[StreakHealth] = []
     for cycle in (ok(T0), failed(T0 + MINUTE), failed(T0 + 2 * MINUTE, "database is locked")):
         streak.record(cycle)
         saved.append(seen.saved)
 
     assert saved == [
-        IngestHealth(T0, last_success_at=T0),
-        IngestHealth(T0 + MINUTE, 1, T0 + MINUTE, T0, f"aw-afk: {NO_TABLE}"),
-        IngestHealth(T0 + 2 * MINUTE, 2, T0 + MINUTE, T0, "aw-afk: database is locked"),
+        StreakHealth(T0, last_success_at=T0),
+        StreakHealth(T0 + MINUTE, 1, T0 + MINUTE, T0, f"aw-afk: {NO_TABLE}"),
+        StreakHealth(T0 + 2 * MINUTE, 2, T0 + MINUTE, T0, "aw-afk: database is locked"),
     ]
 
 
@@ -166,7 +166,7 @@ def test_a_watch_loops_failure_streak_notifies_through_the_host(
 
 
 def test_a_restarted_watch_continues_the_saved_streak(seen: Recorder) -> None:
-    seen.file.write(IngestHealth(T0 + 3 * MINUTE, 4, T0, T0 - MINUTE, f"aw-afk: {NO_TABLE}"))
+    seen.file.write(StreakHealth(T0 + 3 * MINUTE, 4, T0, T0 - MINUTE, f"aw-afk: {NO_TABLE}"))
 
     seen.streak().record(failed(T0 + 4 * MINUTE))
 
@@ -186,7 +186,7 @@ def test_an_unreadable_health_file_is_logged_and_the_streak_starts_afresh(
 
     [warning] = logged(caplog, "ingest health unreadable, starting afresh")
     assert "Expecting value" in str(warning["error"])
-    assert seen.saved == IngestHealth(T0, 1, T0, None, f"aw-afk: {NO_TABLE}")
+    assert seen.saved == StreakHealth(T0, 1, T0, None, f"aw-afk: {NO_TABLE}")
 
 
 def test_a_health_file_that_cannot_be_saved_is_logged_and_the_loop_goes_on(
@@ -204,9 +204,9 @@ def test_the_health_file_round_trips_and_is_replaced_whole(tmp_path: Path) -> No
     file = HealthFile.beside(tmp_path / "history.db")
     assert file.path == tmp_path / "ingest-health.json"
     assert file.read() is None
-    health = IngestHealth(T0 + MINUTE, 3, T0, T0 - MINUTE, f"aw-afk: {NO_TABLE}", T0)
+    health = StreakHealth(T0 + MINUTE, 3, T0, T0 - MINUTE, f"aw-afk: {NO_TABLE}", T0)
 
-    file.write(IngestHealth(T0, last_success_at=T0))
+    file.write(StreakHealth(T0, last_success_at=T0))
     file.write(health)
 
     assert file.read() == health
@@ -327,7 +327,7 @@ def test_status_reports_a_failing_ingest_first(
     db_path: Path, run: RunCli, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     HealthFile.beside(db_path).write(
-        IngestHealth(T0 + 1070 * MINUTE, 1071, T0, T0 - MINUTE, f"aw-afk: {NO_TABLE}"),
+        StreakHealth(T0 + 1070 * MINUTE, 1071, T0, T0 - MINUTE, f"aw-afk: {NO_TABLE}"),
     )
 
     monkeypatch.setattr(cli_formatting, "utc_now", lambda: T0 + 1071 * MINUTE)

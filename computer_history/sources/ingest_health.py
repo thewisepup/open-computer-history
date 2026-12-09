@@ -21,9 +21,9 @@ __all__ = [
     "FailureStreak",
     "HealthFile",
     "HealthUnreadable",
-    "IngestHealth",
     "Recovery",
     "StreakAlert",
+    "StreakHealth",
     "StreakSubject",
     "notify_streak",
 ]
@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
-class IngestHealth:
+class StreakHealth:
     """The watch loop's last cycle and its current failure streak."""
 
     cycle_at: datetime
@@ -66,7 +66,7 @@ class HealthFile:
     def beside(cls, db_path: Path, name: str = HEALTH_FILE_NAME) -> HealthFile:
         return cls(db_path.parent / name)
 
-    def read(self) -> IngestHealth | None:
+    def read(self) -> StreakHealth | None:
         """The saved health, or None if no watch loop has saved one yet."""
         try:
             return _parsed(self.path.read_text(encoding="utf-8"))
@@ -77,7 +77,7 @@ class HealthFile:
         except (OSError, ValueError) as exc:
             raise HealthUnreadable(str(exc)) from exc
 
-    def write(self, health: IngestHealth) -> None:
+    def write(self, health: StreakHealth) -> None:
         """Replace the file in one step."""
         fields = asdict(health).items()
         doc = {k: v.isoformat() if isinstance(v, datetime) else v for k, v in fields}
@@ -85,13 +85,13 @@ class HealthFile:
         replace_atomically(self.path, lambda staged: staged.write_text(text, encoding="utf-8"))
 
 
-def _parsed(text: str) -> IngestHealth:
+def _parsed(text: str) -> StreakHealth:
     doc = json.loads(text)
     try:
         unavailable = doc.get("sources_unavailable", False)
         if not isinstance(unavailable, bool):
             raise TypeError(f"sources_unavailable is {unavailable!r}, not true or false")
-        return IngestHealth(
+        return StreakHealth(
             cycle_at=to_utc(doc["cycle_at"]),
             consecutive_failures=int(doc["consecutive_failures"]),
             failing_since=_time(doc.get("failing_since")),
@@ -195,7 +195,7 @@ class FailureStreak:
         recovery = None
         if before is not None and before.failing_since is not None and failures:
             recovery = Recovery(failures, before.failing_since)
-        self.health = IngestHealth(at, last_success_at=at)
+        self.health = StreakHealth(at, last_success_at=at)
         if before is not None and before.alerted_at is not None:
             self._send(StreakAlert(failures, ended=True, subject=self._subject))
         self._save(self.health)
@@ -209,7 +209,7 @@ class FailureStreak:
         due = failures + 1 >= self._subject.alert_after and (
             alerted is None or at - alerted >= self._subject.repeat
         )
-        self.health = IngestHealth(
+        self.health = StreakHealth(
             at,
             failures + 1,
             since or at,
@@ -222,7 +222,7 @@ class FailureStreak:
             self._send(StreakAlert(failures + 1, subject=self._subject))
         self._save(self.health)
 
-    def _save(self, health: IngestHealth) -> None:
+    def _save(self, health: StreakHealth) -> None:
         try:
             self._file.write(health)
         except OSError as exc:

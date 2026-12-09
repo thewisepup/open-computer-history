@@ -5,7 +5,8 @@ from collections.abc import Callable
 
 from computer_history.logs import Fields, fields
 from computer_history.sources.commit import FailureKind
-from computer_history.sources.ingest_health import FailureStreak
+from computer_history.sources.failure_streak import FailureStreak
+from computer_history.sources.ingest_health import count_cycle
 from computer_history.sources.runner import CycleSummary, IngestOutcome
 
 __all__ = ["CycleReporter"]
@@ -33,7 +34,7 @@ class CycleReporter:
         self._seen: set[Cause] = set()
 
     def __call__(self, summary: CycleSummary, delay: float | None = None) -> None:
-        recovery = None if self._streak is None else self._streak.record(summary)
+        recovery = None if self._streak is None else count_cycle(self._streak, summary)
         record: Fields = {
             "duration_ms": round(summary.duration_s * 1000),
             "streams": {name: _counts(o) for name, o in summary.outcomes.items()},

@@ -17,18 +17,20 @@ from computer_history.host import ALERT_REPEAT
 from computer_history.logs import LOG_FILE_NAME, configure
 from computer_history.sources import (
     ALERT_AFTER_FAILURES,
+    INGEST_STREAK,
     CycleReporter,
     CycleSummary,
     FailureKind,
     FailureStreak,
-    HealthFile,
-    HealthUnreadable,
     IngestOutcome,
     Recovery,
     StreakAlert,
     StreakHealth,
     StreamFailure,
+    count_cycle,
     failure_of,
+    ingest_health_file,
+    ingest_streak,
     runner,
 )
 from computer_history.watchdog import Check
@@ -49,16 +51,16 @@ def failed(at: datetime, error: str = NO_TABLE) -> CycleSummary:
 
 class Recorder:
     def __init__(self, folder: Path) -> None:
-        self.file = HealthFile.beside(folder / "history.db")
+        self.db = folder / "history.db"
         self.notified: list[StreakAlert] = []
 
     def streak(self) -> FailureStreak:
-        return FailureStreak(self.file, notify=self.notified.append)
+        return ingest_streak(self.db, self.notified.append)
 
     @property
     def saved(self) -> StreakHealth:
-        health = self.file.read()
-        assert health is not None
+        health, unreadable = ingest_health_file(self.db).read()
+        assert unreadable is None and health is not None
         return health
 
 
@@ -67,81 +69,52 @@ def seen(tmp_path: Path) -> Recorder:
     return Recorder(tmp_path)
 
 
-def test_a_streak_notifies_at_the_threshold_then_hourly_then_once_recovered(
-    seen: Recorder,
-) -> None:
-    streak = seen.streak()
-    streak.record(ok(T0 - MINUTE))
-    for n in range(ALERT_AFTER_FAILURES - 1):
-        streak.record(failed(T0 + n * MINUTE))
-    assert seen.notified == []
-
-    streak.record(failed(T0 + (ALERT_AFTER_FAILURES - 1) * MINUTE))
-    assert seen.notified == [StreakAlert(ALERT_AFTER_FAILURES)]
-    alerted = T0 + (ALERT_AFTER_FAILURES - 1) * MINUTE
-    streak.record(failed(alerted + ALERT_REPEAT - MINUTE))
-    assert len(seen.notified) == 1
-    streak.record(failed(alerted + ALERT_REPEAT))
-    assert seen.notified[-1] == StreakAlert(7)
-
-    recovery = streak.record(ok(alerted + ALERT_REPEAT + MINUTE))
-
-    assert recovery == Recovery(failed_cycles=7, failing_since=T0)
-    assert seen.notified[-1] == StreakAlert(7, ended=True)
-    assert seen.saved == StreakHealth(
-        alerted + ALERT_REPEAT + MINUTE, last_success_at=alerted + ALERT_REPEAT + MINUTE
-    )
+def test_ingest_health_sits_beside_the_database(tmp_path: Path) -> None:
+    assert ingest_health_file(tmp_path / "history.db").path == tmp_path / "ingest-health.json"
 
 
-def test_a_short_streak_ends_without_any_notification(seen: Recorder, tmp_path: Path) -> None:
-    streak = seen.streak()
-    streak.record(failed(T0))
-    streak.record(failed(T0 + MINUTE))
-
-    assert streak.record(ok(T0 + 2 * MINUTE)) == Recovery(2, T0)
-    assert seen.notified == []
-    assert Recorder(tmp_path / "fresh").streak().record(ok(T0)) is None
-
-
-def test_every_cycle_saves_the_health_with_the_error_and_the_last_success(
-    seen: Recorder,
-) -> None:
+def test_a_cycle_counts_ok_or_failed_with_each_streams_error(seen: Recorder) -> None:
     streak = seen.streak()
     saved: list[StreakHealth] = []
-    for cycle in (ok(T0), failed(T0 + MINUTE), failed(T0 + 2 * MINUTE, "database is locked")):
-        streak.record(cycle)
+    two = (
+        StreamFailure("aw-afk", NO_TABLE, FailureKind.DATABASE_BUSY),
+        StreamFailure(None, "database is locked", FailureKind.DATABASE),
+    )
+    for cycle in (ok(T0), failed(T0 + MINUTE), CycleSummary(T0 + 2 * MINUTE, {}, two)):
+        count_cycle(streak, cycle)
         saved.append(seen.saved)
 
     assert saved == [
         StreakHealth(T0, last_success_at=T0),
         StreakHealth(T0 + MINUTE, 1, T0 + MINUTE, T0, f"aw-afk: {NO_TABLE}"),
-        StreakHealth(T0 + 2 * MINUTE, 2, T0 + MINUTE, T0, "aw-afk: database is locked"),
+        StreakHealth(
+            T0 + 2 * MINUTE, 2, T0 + MINUTE, T0, f"aw-afk: {NO_TABLE}; database is locked"
+        ),
     ]
+    assert count_cycle(streak, ok(T0 + 3 * MINUTE)) == Recovery(2, T0 + MINUTE)
 
 
-def test_a_restart_mid_streak_neither_notifies_again_early_nor_misses_the_recovery(
-    seen: Recorder,
-) -> None:
-    first = seen.streak()
+def test_a_cycle_whose_every_failure_is_an_unavailable_source_says_so(seen: Recorder) -> None:
+    streak = seen.streak()
+    down = StreamFailure("aw-afk", "connection refused", FailureKind.SOURCE)
+    busy = StreamFailure("aw-window", NO_TABLE, FailureKind.DATABASE_BUSY)
+
+    count_cycle(streak, CycleSummary(T0, {}, (down,)))
+    assert seen.saved.sources_unavailable
+    count_cycle(streak, CycleSummary(T0 + MINUTE, {}, (down, busy)))
+    assert not seen.saved.sources_unavailable
+
+
+def test_the_ingest_streak_alerts_after_five_cycles_naming_ingest(seen: Recorder) -> None:
+    streak = seen.streak()
     for n in range(ALERT_AFTER_FAILURES):
-        first.record(failed(T0 + n * MINUTE))
-    assert seen.notified == [StreakAlert(ALERT_AFTER_FAILURES)]
-    assert seen.saved.alerted_at == T0 + (ALERT_AFTER_FAILURES - 1) * MINUTE
+        count_cycle(streak, failed(T0 + n * MINUTE))
 
-    restarted = seen.streak()
-    restarted.record(failed(T0 + ALERT_AFTER_FAILURES * MINUTE))
-    restarted.record(ok(T0 + (ALERT_AFTER_FAILURES + 1) * MINUTE))
-
-    assert seen.notified == [
-        StreakAlert(ALERT_AFTER_FAILURES),
-        StreakAlert(ALERT_AFTER_FAILURES + 1, ended=True),
-    ]
-    assert seen.saved.alerted_at is None
-
-
-def test_an_alert_names_the_streak_and_never_its_error() -> None:
-    assert StreakAlert(5).message == "ingest failing for 5 cycles. Run `computer-history status`."
-    assert StreakAlert(5, ended=True).message == "ingest recovered."
+    assert seen.notified == [StreakAlert(INGEST_STREAK, ALERT_AFTER_FAILURES)]
+    assert seen.notified[0].message == (
+        "ingest failing for 5 cycles. Run `computer-history status`."
+    )
+    assert INGEST_STREAK.repeat == ALERT_REPEAT
 
 
 def test_a_watch_loops_failure_streak_notifies_through_the_host(
@@ -162,86 +135,7 @@ def test_a_watch_loops_failure_streak_notifies_through_the_host(
     )
 
     assert code == 0, err
-    assert host.notifications == [StreakAlert(ALERT_AFTER_FAILURES).message]
-
-
-def test_a_restarted_watch_continues_the_saved_streak(seen: Recorder) -> None:
-    seen.file.write(StreakHealth(T0 + 3 * MINUTE, 4, T0, T0 - MINUTE, f"aw-afk: {NO_TABLE}"))
-
-    seen.streak().record(failed(T0 + 4 * MINUTE))
-
-    assert seen.saved.consecutive_failures == ALERT_AFTER_FAILURES
-    assert seen.saved.failing_since == T0
-    assert seen.saved.last_success_at == T0 - MINUTE
-    assert len(seen.notified) == 1
-
-
-def test_an_unreadable_health_file_is_logged_and_the_streak_starts_afresh(
-    seen: Recorder, caplog: pytest.LogCaptureFixture
-) -> None:
-    seen.file.path.write_text("not json")
-
-    streak = seen.streak()
-    streak.record(failed(T0))
-
-    [warning] = logged(caplog, "ingest health unreadable, starting afresh")
-    assert "Expecting value" in str(warning["error"])
-    assert seen.saved == StreakHealth(T0, 1, T0, None, f"aw-afk: {NO_TABLE}")
-
-
-def test_a_health_file_that_cannot_be_saved_is_logged_and_the_loop_goes_on(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    streak = FailureStreak(HealthFile(tmp_path / "missing" / "h.json"), notify=None)
-
-    streak.record(failed(T0))
-
-    [warning] = logged(caplog, "failure streak not saved")
-    assert "No such file or directory" in str(warning["error"])
-
-
-def test_the_health_file_round_trips_and_is_replaced_whole(tmp_path: Path) -> None:
-    file = HealthFile.beside(tmp_path / "history.db")
-    assert file.path == tmp_path / "ingest-health.json"
-    assert file.read() is None
-    health = StreakHealth(T0 + MINUTE, 3, T0, T0 - MINUTE, f"aw-afk: {NO_TABLE}", T0)
-
-    file.write(StreakHealth(T0, last_success_at=T0))
-    file.write(health)
-
-    assert file.read() == health
-    assert [p.name for p in tmp_path.iterdir()] == [file.path.name]
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "not json",
-        "[" * 100_000,
-        "[1, 2]",
-        '{"cycle_at": "2026-11-19"}',
-        '{"cycle_at": "2026-11-19T20:07:00", "consecutive_failures": 0}',
-        '{"cycle_at": "2026-11-19T20:07:00+00:00", "consecutive_failures": 1,'
-        ' "failing_since": "2026-11-19T20:00:00"}',
-        '{"cycle_at": "2026-11-19T20:07:00+00:00", "consecutive_failures": 1,'
-        ' "sources_unavailable": "yes"}',
-    ],
-    ids=[
-        "not-json",
-        "nested-past-the-parser-limit",
-        "not-an-object",
-        "incomplete",
-        "naive-cycle",
-        "naive-since",
-        "unavailable-not-a-bool",
-    ],
-)
-def test_an_unreadable_health_file_raises_health_unreadable(tmp_path: Path, text: str) -> None:
-    file = HealthFile(tmp_path / "ingest-health.json")
-    file.path.write_text(text)
-
-    with pytest.raises(HealthUnreadable):
-        file.read()
+    assert host.notifications == [StreakAlert(INGEST_STREAK, ALERT_AFTER_FAILURES).message]
 
 
 def test_the_cycle_record_counts_every_stream_and_times_the_cycle(
@@ -326,7 +220,7 @@ def test_a_one_shot_cycle_record_stays_off_stderr_but_reaches_the_log_file(
 def test_status_reports_a_failing_ingest_first(
     db_path: Path, run: RunCli, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    HealthFile.beside(db_path).write(
+    ingest_health_file(db_path).write(
         StreakHealth(T0 + 1070 * MINUTE, 1071, T0, T0 - MINUTE, f"aw-afk: {NO_TABLE}"),
     )
 

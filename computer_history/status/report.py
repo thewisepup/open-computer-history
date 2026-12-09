@@ -29,11 +29,10 @@ from computer_history.classify import (
 from computer_history.host import Host, HostError
 from computer_history.sources import (
     CaptureHealth,
-    HealthFile,
-    HealthUnreadable,
     ProjectionState,
     StreakHealth,
     capture_health,
+    ingest_health_file,
     projection_state,
 )
 from computer_history.sources.activitywatch import AWApi
@@ -207,7 +206,7 @@ def status_report(
         conn,
         client,
         spool=spool,
-        health=HealthFile.beside(db_path),
+        health=ingest_health_file(db_path),
         silent_after=read_thresholds(agent_config_path(db_path)).silent_after,
         watched_since=now - STATUS_WINDOW if running is None else running,
         unreachable_since=previous.unreachable_since,
@@ -254,10 +253,7 @@ def _classification(
         error = None
     except HostError as exc:
         key, error = ApiKeyState.UNREADABLE, str(exc)
-    try:
-        streak, streak_error = classify_health_file(db_path).read(), None
-    except HealthUnreadable as exc:
-        streak, streak_error = None, str(exc)
+    streak, streak_error = classify_health_file(db_path).read()
     if conn is None:
         return ClassificationDetails(
             service,

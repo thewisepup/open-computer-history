@@ -9,7 +9,7 @@ from fake_host import FakeHost, gate_runs, installed_package
 
 from computer_history.classify import API_KEY_SERVICES
 from computer_history.cli import ingest as cli_ingest
-from computer_history.sources import HealthFile, runner
+from computer_history.sources import ingest_health_file, runner
 from computer_history.stable import (
     ACTIVITYWATCH_AT_LOGIN,
     BACKEND,
@@ -74,8 +74,8 @@ def test_a_failed_cycle_is_recorded_with_why_and_status_leads_with_it(
 
     _, out, _ = run(code, *STATUS, host=host)
 
-    health = HealthFile.beside(live / DATABASE_NAME).read()
-    assert health is not None and health.last_error is not None
+    health, unreadable = ingest_health_file(live / DATABASE_NAME).read()
+    assert unreadable is None and health is not None and health.last_error is not None
     assert not health.ok and health.sources_unavailable
     assert "ActivityWatch" in health.last_error
     assert out[1].startswith("!! ingest is FAILING since ")

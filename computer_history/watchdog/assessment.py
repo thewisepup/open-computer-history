@@ -9,7 +9,6 @@ from typing import Any
 
 from computer_history.sources import (
     HealthFile,
-    HealthUnreadable,
     SourceUnavailable,
     StreakHealth,
     active_spans,
@@ -85,10 +84,7 @@ def assess(
         capture = Finding(
             Check.CAPTURE_AGENT, Verdict.UNKNOWN, Reason.UNREADABLE, detail=store_error
         )
-    try:
-        cycle, health_error = health.read(), None
-    except HealthUnreadable as exc:
-        cycle, health_error = None, str(exc)
+    cycle, health_error = health.read()
     if health_error is not None:
         backend = Finding(Check.BACKEND, Verdict.UNKNOWN, Reason.UNREADABLE, detail=health_error)
     else:

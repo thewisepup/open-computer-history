@@ -44,7 +44,7 @@ from computer_history.classify.run import (
 )
 from computer_history.cli import app as cli_app
 from computer_history.cli import classify as cli_classify
-from computer_history.sources import HealthFile
+from computer_history.sources import ingest_health_file
 from computer_history.sources.capture_spool import RecordKind
 from computer_history.store import Profile
 from computer_history.store.classification import (
@@ -145,7 +145,7 @@ def run_hourly(
 
 
 def failures(db_path: Path) -> int:
-    saved = classify_health_file(db_path).read()
+    saved, _ = classify_health_file(db_path).read()
     return 0 if saved is None else saved.consecutive_failures
 
 
@@ -199,7 +199,7 @@ def test_classify_once_gives_up_while_another_run_holds_the_lock(
         code, out, err = cli("classify", "--once", model=FakeModel())
 
     assert (code, out[1:], err) == (1, [], BUSY)
-    assert classify_health_file(db_path).read() is None
+    assert classify_health_file(db_path).read() == (None, None)
     assert host.notifications == []
     assert cli("classify", "--once", model=LabellingModel())[0] == 0
 
@@ -259,12 +259,12 @@ def test_hourly_runs_with_no_answered_call_notify_once_at_the_third(
         assert host.notifications == ([FAILING] if hour + 1 >= FAILED_RUNS_BEFORE_ALERT else [])
 
     assert host.notifications == [FAILING]
-    saved = classify_health_file(db_path).read()
+    saved, _ = classify_health_file(db_path).read()
     assert saved is not None
     assert saved.consecutive_failures == FAILED_RUNS_BEFORE_ALERT + 3
     assert saved.last_error is not None
     assert saved.last_error.startswith("ClassifyFailed: a model call failed (ModelTimeout)")
-    assert not HealthFile.beside(db_path).path.exists()
+    assert not ingest_health_file(db_path).path.exists()
 
 
 def test_an_ok_run_ends_the_streak_and_says_so_once_it_had_notified(
@@ -276,7 +276,7 @@ def test_an_ok_run_ends_the_streak_and_says_so_once_it_had_notified(
     assert cli("classify", "--once", model=LabellingModel())[0] == 0
 
     assert host.notifications == [FAILING, RECOVERED]
-    saved = classify_health_file(db_path).read()
+    saved, _ = classify_health_file(db_path).read()
     assert saved is not None
     assert (saved.consecutive_failures, saved.last_success_at) == (0, NOW)
 
@@ -293,7 +293,7 @@ def test_a_run_whose_reply_was_rejected_is_not_a_failed_run(
     cli("classify", "--once", model=timing_out())
 
     assert host.notifications == []
-    saved = classify_health_file(db_path).read()
+    saved, _ = classify_health_file(db_path).read()
     assert saved is not None
     assert saved.consecutive_failures == 1
 
@@ -314,7 +314,7 @@ def test_a_run_without_the_api_key_is_not_counted(
 
     assert cli("classify", "--once", model=FakeModel())[0] == 1
 
-    assert classify_health_file(db_path).read() is None
+    assert classify_health_file(db_path).read() == (None, None)
 
 
 def test_a_run_that_makes_no_call_neither_counts_nor_ends_the_streak(
@@ -506,7 +506,7 @@ def test_a_run_that_cannot_be_counted_still_fails_with_its_own_error(
     assert [r.getMessage() for r in caplog.records if r.levelname == "WARNING"] == [
         "classification run not counted"
     ]
-    assert classify_health_file(db_path).read() is None
+    assert classify_health_file(db_path).read() == (None, None)
 
 
 def test_status_says_when_all_settled_time_is_older_than_the_horizon(

@@ -288,7 +288,7 @@ def test_the_hourly_run_skips_at_once_while_a_backfill_holds_the_lock(
         "Skipped: a classify-backfill run holds the run lock; the next hourly run takes what it"
         " leaves."
     ]
-    assert classify_health_file(db_path).read() is None
+    assert classify_health_file(db_path).read() == (None, None)
     assert cli("classify", "--once", model=LabellingModel())[1][1].startswith("Classified")
 
 

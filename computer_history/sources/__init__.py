@@ -11,11 +11,12 @@ capture_spool/   the same for the capture spool's ax-text and screenshot streams
   runner.py      poll every stream of every source, once or in the watch loop,
       |          pulling again while a pull says there is more; a source that
       |          fails, expectedly or not, skips only its own streams
-  ingest_health.py  the health file beside the database (the watch loop's last
-      |          cycle and failure streak), read with one error when unreadable;
-      |          the streak carries on from it, rewrites it after every cycle and
-      |          alerts through the host adapter when it lasts and when it ends;
-      |          classification counts its runs on a streak of its own the same way
+  ingest_health.py  the watch loop's failure streak, counted once per cycle
+      |   +-- failure_streak.py  failures in a row in a health file beside the
+      |                     database, read as (health, why unreadable); carried on
+      |                     from it, rewritten after every attempt, alerting through
+      |                     the host adapter when it lasts and when it ends;
+      |                     classification counts its runs on one of its own
   cycle_report.py   each cycle's one log record, counted toward that streak
       |
   backfill.py    plan a stream's history in chunks, then ingest them oldest first
@@ -67,16 +68,21 @@ from computer_history.sources.contract import (
     StreamProjector,
 )
 from computer_history.sources.cycle_report import CycleReporter
-from computer_history.sources.ingest_health import (
-    ALERT_AFTER_FAILURES,
+from computer_history.sources.failure_streak import (
     FailureStreak,
     HealthFile,
-    HealthUnreadable,
-    IngestHealth,
     Recovery,
     StreakAlert,
+    StreakHealth,
     StreakSubject,
     notify_streak,
+)
+from computer_history.sources.ingest_health import (
+    ALERT_AFTER_FAILURES,
+    INGEST_STREAK,
+    count_cycle,
+    ingest_health_file,
+    ingest_streak,
 )
 from computer_history.sources.projection import (
     KNOWN_SOURCES,
@@ -97,6 +103,7 @@ from computer_history.sources.runner import (
 __all__ = [
     "ALERT_AFTER_FAILURES",
     "BACKFILL_CHUNK",
+    "INGEST_STREAK",
     "KNOWN_SOURCES",
     "POLL_INTERVAL_SECONDS",
     "PROJECTION_VERSION",
@@ -115,9 +122,7 @@ __all__ = [
     "FailureKind",
     "FailureStreak",
     "HealthFile",
-    "HealthUnreadable",
     "HistorySource",
-    "IngestHealth",
     "IngestOutcome",
     "ProjectionState",
     "Pull",
@@ -125,6 +130,7 @@ __all__ = [
     "Source",
     "SourceUnavailable",
     "StreakAlert",
+    "StreakHealth",
     "StreakSubject",
     "StreamFailure",
     "StreamProjector",
@@ -133,7 +139,10 @@ __all__ = [
     "capture_health",
     "capture_liveness",
     "commit_pull",
+    "count_cycle",
     "failure_of",
+    "ingest_health_file",
+    "ingest_streak",
     "newest_record",
     "notify_streak",
     "plan_all_backfills",

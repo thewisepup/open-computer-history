@@ -187,7 +187,7 @@ _Avoid_: Cursor, watermark, offset, checkpoint
 _Avoid_: Uptime, backend heartbeat, watch heartbeat (the capture agent's heartbeat is its own record)
 
 **Failure streak**:
-The run of watch-loop cycles that failed in a row. It notifies once it reaches five cycles, at most hourly while it lasts, and once when an ok cycle ends it; it never names the error.
+The run of attempts that failed in a row, kept in a health file beside the database. The watch loop's counts cycles in the ingest health: it notifies once it reaches five cycles, at most hourly while it lasts, and once when an ok cycle ends it. Classification runs keep their own beside it, notifying at three failed runs and at most daily. A notification never names the error.
 _Avoid_: Outage, incident, error count
 
 ### Coverage and time

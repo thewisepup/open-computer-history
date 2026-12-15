@@ -15,8 +15,9 @@ from computer_history.cli.formatting import release_gate_lines
 from computer_history.cli.sources import AW_CHECK_TIMEOUT_SECONDS
 from computer_history.sources import (
     AWClient,
-    HealthFile,
+    StreakHealth,
     active_time,
+    ingest_health_file,
     newest_record,
 )
 from computer_history.sources.activitywatch import AWApi
@@ -66,6 +67,11 @@ def _active_between(
         return active_time(conn, client, start, end)
 
 
+def _last_cycle(database: Path) -> StreakHealth | None:
+    health, _ = ingest_health_file(database).read()
+    return health
+
+
 def cmd_update(args: argparse.Namespace) -> int:
     layout = stable_layout()
     client = AWClient(args.aw_url, timeout=AW_CHECK_TIMEOUT_SECONDS)
@@ -73,7 +79,7 @@ def cmd_update(args: argparse.Namespace) -> int:
         report = update(
             args.host,
             layout,
-            last_cycle=HealthFile.beside(layout.database).read,
+            last_cycle=partial(_last_cycle, layout.database),
             newest_record=partial(
                 _newest_record, layout.database, default_spool_path(layout.database)
             ),

@@ -34,7 +34,7 @@ def classify_health_file(db_path: Path) -> HealthFile:
 
 def classify_streak(db_path: Path, notify: Callable[[StreakAlert], None]) -> FailureStreak:
     """The classification runs' failure streak, kept in its own file beside the database."""
-    return FailureStreak(classify_health_file(db_path), notify=notify, subject=CLASSIFY_STREAK)
+    return FailureStreak(classify_health_file(db_path), CLASSIFY_STREAK, notify=notify)
 
 
 def classify_counted(

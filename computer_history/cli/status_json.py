@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TypeAlias, cast
 
 from computer_history.cli.formatting import db_bytes
-from computer_history.sources import CaptureHealth, HealthFile, ProjectionState
+from computer_history.sources import CaptureHealth, ProjectionState, ingest_health_file
 from computer_history.sources.activitywatch import AFK_SOURCE
 from computer_history.sources.capture_spool import WINDOW_TEXT_SOURCE
 from computer_history.stable import AgentStatus, BackupInventory, KeptBackup
@@ -58,7 +58,7 @@ def status_document(
             "sources": _plain(assessment.aw_sources),
         },
         "ingest": {
-            "health_file": str(HealthFile.beside(store.path).path),
+            "health_file": str(ingest_health_file(store.path).path),
             "error": assessment.health_error,
             "health": _plain(assessment.health),
             "ok": None if assessment.health is None else assessment.health.ok,

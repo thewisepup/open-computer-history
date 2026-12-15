@@ -23,7 +23,7 @@ from computer_history.host import (
     JobState,
     check_keychain_names,
 )
-from computer_history.sources import HealthFile, IngestHealth
+from computer_history.sources import HealthFile, StreakHealth
 from computer_history.sources.capture_spool import RecordKind
 from computer_history.stable import (
     BACKEND,
@@ -72,9 +72,9 @@ def completes_a_cycle(
     def start(_: FakeHost) -> None:
         now = datetime.now(UTC)
         if error is None:
-            health.write(IngestHealth(now, last_success_at=now))
+            health.write(StreakHealth(now, last_success_at=now))
             return
-        cycle = IngestHealth(now, 1, now, last_error=error, sources_unavailable=sources_unavailable)
+        cycle = StreakHealth(now, 1, now, last_error=error, sources_unavailable=sources_unavailable)
         health.write(cycle)
 
     return start

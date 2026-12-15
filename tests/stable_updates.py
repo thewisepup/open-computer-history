@@ -8,7 +8,7 @@ from cli_output import RunCli
 from db_states import writer
 from fake_host import BackendStart, FakeHost, FakeHostOptions, gate_runs, installed_package
 
-from computer_history.sources import HealthFile
+from computer_history.sources import HealthFile, ingest_health_file
 from computer_history.stable import BACKEND, Layout, stable_layout
 from computer_history.store import DATABASE_NAME, sidecars
 
@@ -30,7 +30,7 @@ def stable_code(layout: Layout) -> Path:
 
 
 def health(layout: Layout) -> HealthFile:
-    return HealthFile.beside(layout.database)
+    return ingest_health_file(layout.database)
 
 
 def updating(layout: Layout, *starts: BackendStart, **options: Unpack[FakeHostOptions]) -> FakeHost:

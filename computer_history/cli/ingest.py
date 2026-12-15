@@ -18,10 +18,9 @@ from computer_history.sources import (
     CycleReporter,
     CycleSummary,
     FailureKind,
-    FailureStreak,
-    HealthFile,
     IngestOutcome,
     StreamFailure,
+    ingest_streak,
     notify_streak,
     poll,
     resolve_spool_path,
@@ -41,9 +40,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     sources = [ActivityWatch(AWClient(args.aw_url)), CaptureSpool(spool_path, hold=hold)]
     with opened_store(db_path, Purpose.WRITE) as conn:
         if args.watch:
-            streak = FailureStreak(
-                HealthFile.beside(db_path), notify=partial(notify_streak, args.host)
-            )
+            streak = ingest_streak(db_path, partial(notify_streak, args.host))
             log.info(
                 "watching (Ctrl-C to stop)",
                 extra=fields(

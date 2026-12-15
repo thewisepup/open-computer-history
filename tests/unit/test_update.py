@@ -576,7 +576,7 @@ def test_a_backend_whose_first_cycle_fails_keeps_holding(
     assert code == 0
     assert hold.exists()
     assert (spool / SPOOL_FILE).exists()
-    written = health(layout).read()
+    written, _ = health(layout).read()
     assert written is not None
     assert written.sources_unavailable
 

@@ -9,9 +9,8 @@ from typing import Any
 
 from computer_history.sources import (
     HealthFile,
-    HealthUnreadable,
-    IngestHealth,
     SourceUnavailable,
+    StreakHealth,
     active_spans,
     capture_liveness,
 )
@@ -35,7 +34,7 @@ class Assessment:
     backend: Finding
     watched_since: datetime
     unreachable_since: datetime | None
-    health: IngestHealth | None = None
+    health: StreakHealth | None = None
     health_error: str | None = None
     aw_sources: tuple[str, ...] | None = None
     buckets: Mapping[str, Any] | None = None
@@ -85,10 +84,7 @@ def assess(
         capture = Finding(
             Check.CAPTURE_AGENT, Verdict.UNKNOWN, Reason.UNREADABLE, detail=store_error
         )
-    try:
-        cycle, health_error = health.read(), None
-    except HealthUnreadable as exc:
-        cycle, health_error = None, str(exc)
+    cycle, health_error = health.read()
     if health_error is not None:
         backend = Finding(Check.BACKEND, Verdict.UNKNOWN, Reason.UNREADABLE, detail=health_error)
     else:

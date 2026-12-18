@@ -16,3 +16,5 @@ loopback and has no authentication.
   `computer-history` command, with examples.
 - [capture-agent/README.md](capture-agent/README.md): the Swift capture
   agent's build, install and test commands, and its spool record format.
+
+<!-- Test PR created from the Windows PC server on 2026-12-17. -->

@@ -9,6 +9,7 @@ Everything runs on your Mac, is read-only toward ActivityWatch, binds only to
 loopback and has no authentication.
 
 - [AGENTS.md](AGENTS.md): start here, for setup, checks and where things are.
+- [Check stages](docs/agents/checks.md) explains when each check runs.
 - [docs/](docs/): the design ([DESIGN.md](docs/DESIGN.md)), the milestones
   ([milestones.md](docs/milestones.md)) and the product requirements
   ([PRD.md](docs/PRD.md)).
